@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Employees — Workforce Clarity</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>body{font-family:'Inter',sans-serif;}.material-symbols-outlined{font-family:'Material Symbols Outlined';font-weight:normal;font-style:normal;font-size:20px;line-height:1;display:inline-block;white-space:nowrap;}</style>
+</head>
+<body data-page="employees" class="bg-slate-50">
+<div id="app-shell"></div>
+
+<script src="js/api.js"></script>
+<script src="js/shell.js"></script>
+<script>
+let devicesCache = [];
+let shiftsCache = [];
+
+async function load(search = '') {
+  const el = document.getElementById('page-content');
+  const [empData, devData, shiftData] = await Promise.all([
+    Api.get('/api/employees' + (search ? `?search=${encodeURIComponent(search)}` : '')),
+    Api.get('/api/devices'),
+    Api.get('/api/shifts'),
+  ]);
+  devicesCache = devData.devices;
+  shiftsCache = shiftData.shifts;
+
+  const rows = empData.employees.map(e => `
+    <tr class="border-b border-slate-100 hover:bg-slate-50">
+      <td class="py-3 px-4">
+        <div class="font-medium text-slate-900">${e.name}</div>
+        <div class="text-xs text-slate-400">${e.empCode}</div>
+      </td>
+      <td class="py-3 px-4 text-sm text-slate-600">${e.department}</td>
+      <td class="py-3 px-4 text-sm text-slate-600">${e.role}</td>
+      <td class="py-3 px-4">
+        <select onchange="assignShift(${e.id}, this.value)" class="h-8 px-2 border border-slate-300 rounded-lg text-xs max-w-[180px]">
+          <option value="">No shift assigned</option>
+          ${shiftsCache.map(s => `<option value="${s.id}" ${e.shiftId === s.id ? 'selected' : ''}>${s.name}</option>`).join('')}
+        </select>
+      </td>
+      <td class="py-3 px-4">
+        <span class="text-xs px-2 py-0.5 rounded-full ${e.status === 'Active' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}">${e.status}</span>
+      </td>
+      <td class="py-3 px-4 text-sm text-slate-500">${e.lastCheckIn || '—'}</td>
+      <td class="py-3 px-4 text-right">
+        <button onclick="toggleStatus(${e.id}, '${e.status}')" class="text-xs text-indigo-600 font-medium mr-3">${e.status === 'Active' ? 'Deactivate' : 'Activate'}</button>
+        <button onclick="removeEmployee(${e.id}, '${e.name.replace(/'/g, "\\'")}')" class="text-xs text-red-600 font-medium">Delete</button>
+      </td>
+    </tr>`).join('');
+
+  el.innerHTML = `
+    <div class="flex items-center justify-between mb-6">
+      <div>
+        <h1 class="text-2xl font-bold text-slate-900">Employees <span class="text-base font-normal text-slate-400">(${empData.total} total)</span></h1>
+        <p class="text-sm text-slate-500">Manage your team, their shift, and attendance setup</p>
+      </div>
+      <button onclick="openAddModal()" class="h-10 px-4 inline-flex items-center bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg">+ Add Employee</button>
+    </div>
+
+    <div class="bg-white border border-slate-200 rounded-xl overflow-hidden">
+      <div class="p-4 border-b border-slate-100">
+        <input id="search-input" type="text" placeholder="Search by name, ID, or department..." value="${search}"
+          class="w-full max-w-sm h-9 px-3 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-100" />
+      </div>
+      <table class="w-full text-left">
+        <thead class="bg-slate-50 text-xs uppercase text-slate-500">
+          <tr><th class="py-3 px-4">Employee</th><th class="py-3 px-4">Department</th><th class="py-3 px-4">Role</th><th class="py-3 px-4">Shift</th><th class="py-3 px-4">Status</th><th class="py-3 px-4">Last Check-in</th><th class="py-3 px-4"></th></tr>
+        </thead>
+        <tbody>${rows || '<tr><td colspan="7" class="py-6 text-center text-slate-400">No employees found.</td></tr>'}</tbody>
+      </table>
+    </div>
+
+    <div id="add-modal" class="hidden fixed inset-0 bg-slate-900/40 flex items-center justify-center z-50">
+      <div class="bg-white rounded-xl p-6 w-full max-w-md">
+        <h2 class="text-lg font-semibold text-slate-900 mb-4">Add Employee</h2>
+        <form id="add-form" class="space-y-3">
+          <input required name="name" placeholder="Full name" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+          <input required name="department" placeholder="Department" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+          <input required name="role" placeholder="Role / Title" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+          <input required name="baseSalary" type="number" placeholder="Base monthly salary (₹)" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+          <select name="shiftId" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm">
+            <option value="">No shift assigned (defaults to Mon-Sat, Sun off)</option>
+            ${shiftsCache.map(s => `<option value="${s.id}">${s.name}</option>`).join('')}
+          </select>
+          <select name="assignedDeviceId" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm">
+            <option value="">No device assigned</option>
+            ${devicesCache.map(d => `<option value="${d.id}">${d.name}</option>`).join('')}
+          </select>
+          <p id="add-error" class="text-sm text-red-600 hidden"></p>
+          <div class="flex justify-end gap-2 pt-2">
+            <button type="button" onclick="closeAddModal()" class="h-10 px-4 border border-slate-300 rounded-lg text-sm">Cancel</button>
+            <button type="submit" class="h-10 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium">Add Employee</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  `;
+
+  document.getElementById('search-input').addEventListener('input', (e) => {
+    clearTimeout(window._searchDebounce);
+    window._searchDebounce = setTimeout(() => load(e.target.value), 250);
+  });
+  document.getElementById('add-form').addEventListener('submit', submitAdd);
+}
+
+function openAddModal() { document.getElementById('add-modal').classList.remove('hidden'); }
+function closeAddModal() { document.getElementById('add-modal').classList.add('hidden'); }
+
+async function submitAdd(e) {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const body = Object.fromEntries(fd.entries());
+  const errEl = document.getElementById('add-error');
+  try {
+    await Api.post('/api/employees', body);
+    closeAddModal();
+    load();
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.classList.remove('hidden');
+  }
+}
+
+async function assignShift(id, shiftId) {
+  await Api.put(`/api/employees/${id}`, { shiftId: shiftId ? Number(shiftId) : null });
+  load();
+}
+
+async function toggleStatus(id, currentStatus) {
+  await Api.put(`/api/employees/${id}`, { status: currentStatus === 'Active' ? 'Inactive' : 'Active' });
+  load();
+}
+
+async function removeEmployee(id, name) {
+  if (!confirm(`Remove ${name} from the system? This cannot be undone.`)) return;
+  await Api.del(`/api/employees/${id}`);
+  load();
+}
+
+load();
+</script>
+</body>
+</html>

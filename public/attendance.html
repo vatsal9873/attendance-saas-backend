@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Attendance Records — Workforce Clarity</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>body{font-family:'Inter',sans-serif;}.material-symbols-outlined{font-family:'Material Symbols Outlined';font-weight:normal;font-style:normal;font-size:20px;line-height:1;display:inline-block;white-space:nowrap;}</style>
+</head>
+<body data-page="attendance" class="bg-slate-50">
+<div id="app-shell"></div>
+
+<script src="js/api.js"></script>
+<script src="js/shell.js"></script>
+<script>
+const statusColors = {
+  'Present': 'bg-emerald-50 text-emerald-700',
+  'Absent': 'bg-red-50 text-red-700',
+  'Late': 'bg-amber-50 text-amber-700',
+  'On Leave': 'bg-slate-100 text-slate-500',
+};
+
+async function load(filter, date) {
+  const el = document.getElementById('page-content');
+  const params = new URLSearchParams();
+  if (filter && filter !== 'all') params.set('filter', filter);
+  if (date) params.set('date', date);
+  const data = await Api.get('/api/attendance?' + params.toString());
+
+  const rows = data.attendance.slice(0, 60).map(a => `
+    <tr class="border-b border-slate-100 hover:bg-slate-50">
+      <td class="py-3 px-4">
+        <div class="font-medium text-slate-900">${a.employee ? a.employee.name : 'Unknown'}</div>
+        <div class="text-xs text-slate-400">${a.employee ? a.employee.empCode : ''} · ${a.employee ? a.employee.department : ''}</div>
+      </td>
+      <td class="py-3 px-4 text-sm text-slate-600">${a.date}</td>
+      <td class="py-3 px-4 text-sm text-slate-600">${a.firstIn || '—'}</td>
+      <td class="py-3 px-4 text-sm text-slate-600">${a.lastOut || (a.note === 'Active shift' ? 'Active shift' : '—')}</td>
+      <td class="py-3 px-4 text-sm text-slate-600">${a.effectiveMinutes ? Math.floor(a.effectiveMinutes/60)+'h '+(a.effectiveMinutes%60)+'m' : '—'}</td>
+      <td class="py-3 px-4"><span class="text-xs px-2 py-0.5 rounded-full ${statusColors[a.status] || 'bg-slate-100 text-slate-500'}">${a.status}</span>${a.isHalfDay ? ' <span class="text-[10px] text-amber-600 font-medium">½ day</span>' : ''}</td>
+      <td class="py-3 px-4 text-right">
+        ${a.correctionRequested
+          ? `<button onclick="approveCorrection(${a.id})" class="text-xs text-indigo-600 font-medium">Approve Correction</button>`
+          : (!a.lastOut && a.status === 'Present' ? `<button onclick="requestCorrection(${a.id})" class="text-xs text-slate-500 font-medium">Fix missing out-punch</button>` : '')}
+      </td>
+    </tr>`).join('');
+
+  el.innerHTML = `
+    <div class="flex items-center justify-between mb-6">
+      <div>
+        <h1 class="text-2xl font-bold text-slate-900">Attendance Records &amp; Corrections</h1>
+        <p class="text-sm text-slate-500">${data.total} record(s) matching current filter</p>
+      </div>
+      <button onclick="Api.downloadFile('/api/reports/export.csv','attendance.csv')" class="h-10 px-4 inline-flex items-center border border-slate-300 text-sm font-medium rounded-lg">⬇ Export CSV</button>
+    </div>
+
+    <div class="flex gap-2 mb-4">
+      <button onclick="load('all')" class="filter-btn px-4 py-2 rounded-lg text-sm font-medium bg-indigo-600 text-white" data-f="all">All</button>
+      <button onclick="load('needs-approval')" class="filter-btn px-4 py-2 rounded-lg text-sm font-medium bg-white border border-slate-300 text-slate-600" data-f="needs-approval">Needs Approval</button>
+      <button onclick="load('issues')" class="filter-btn px-4 py-2 rounded-lg text-sm font-medium bg-white border border-slate-300 text-slate-600" data-f="issues">Issues</button>
+    </div>
+
+    <div class="bg-white border border-slate-200 rounded-xl overflow-hidden">
+      <table class="w-full text-left">
+        <thead class="bg-slate-50 text-xs uppercase text-slate-500">
+          <tr><th class="py-3 px-4">Employee</th><th class="py-3 px-4">Date</th><th class="py-3 px-4">First In</th><th class="py-3 px-4">Last Out</th><th class="py-3 px-4">Hours</th><th class="py-3 px-4">Status</th><th class="py-3 px-4"></th></tr>
+        </thead>
+        <tbody>${rows || '<tr><td colspan="7" class="py-6 text-center text-slate-400">No records match this filter.</td></tr>'}</tbody>
+      </table>
+    </div>
+  `;
+
+  document.querySelectorAll('.filter-btn').forEach(b => {
+    if (b.dataset.f === (filter || 'all')) { b.classList.add('bg-indigo-600','text-white'); b.classList.remove('bg-white','border','border-slate-300','text-slate-600'); }
+  });
+}
+
+async function requestCorrection(id) {
+  const proposedOut = prompt('Enter the correct out-punch time (HH:MM):');
+  if (!proposedOut) return;
+  const reason = prompt('Reason for this correction?') || 'Manual correction';
+  await Api.post(`/api/attendance/${id}/correction`, { reason, proposedOut });
+  load('needs-approval');
+}
+
+async function approveCorrection(id) {
+  await Api.post(`/api/attendance/${id}/approve-correction`, {});
+  load('all');
+}
+
+load('all');
+</script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+node_modules/
+server.log
+*.log
+.env
+server/data.json
+.neon
+.env.local
+offline_punch_queue.json
+.DS_Store
+Thumbs.db

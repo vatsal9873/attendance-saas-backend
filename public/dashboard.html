@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dashboard — Workforce Clarity</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>body{font-family:'Inter',sans-serif;}.material-symbols-outlined{font-family:'Material Symbols Outlined';font-weight:normal;font-style:normal;font-size:20px;line-height:1;display:inline-block;white-space:nowrap;}</style>
+</head>
+<body data-page="dashboard" class="bg-slate-50">
+<div id="app-shell"></div>
+
+<script src="js/api.js"></script>
+<script src="js/shell.js"></script>
+<script>
+async function load() {
+  const el = document.getElementById('page-content');
+  el.innerHTML = '<p class="text-slate-400">Loading...</p>';
+  const s = await Api.get('/api/dashboard/summary');
+
+  const maxDay = Math.max(...s.weeklyTrend.map(d => d.present), 1);
+  const bars = s.weeklyTrend.map(d => `
+    <div class="flex flex-col items-center gap-1 flex-1">
+      <div class="w-full flex flex-col justify-end h-32">
+        <div class="bg-indigo-500 rounded-t" style="height:${(d.present / maxDay) * 100}%"></div>
+      </div>
+      <span class="text-[11px] text-slate-400">${d.label}</span>
+    </div>`).join('');
+
+  const activity = s.recentActivity.length ? s.recentActivity.map(a => `
+    <div class="flex items-center justify-between py-2.5 border-b border-slate-100 last:border-0">
+      <div class="text-sm"><span class="font-semibold text-slate-800">${a.employee}</span>
+        <span class="text-slate-500"> — ${a.status}${a.firstIn ? ' at ' + a.firstIn : ''}</span></div>
+    </div>`).join('') : '<p class="text-sm text-slate-400">No activity yet today.</p>';
+
+  const devices = s.devices.map(d => `
+    <div class="flex items-center justify-between py-2">
+      <span class="text-sm font-medium text-slate-700">${d.name}</span>
+      <span class="text-xs px-2 py-0.5 rounded-full ${d.status === 'Online' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'}">${d.status}</span>
+    </div>`).join('');
+
+  el.innerHTML = `
+    <div class="flex items-center justify-between mb-6">
+      <div>
+        <h1 class="text-2xl font-bold text-slate-900">Dashboard</h1>
+        <p class="text-sm text-slate-500">Here's how today looks</p>
+      </div>
+      <a href="employees.html" class="h-10 px-4 inline-flex items-center bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg">+ Add Employee</a>
+    </div>
+
+    <div class="grid grid-cols-4 gap-4 mb-6">
+      <div class="bg-white border border-slate-200 rounded-xl p-5">
+        <p class="text-xs text-slate-500 mb-1">Present Today</p>
+        <p class="text-3xl font-bold text-slate-900">${s.presentToday}</p>
+      </div>
+      <div class="bg-white border border-slate-200 rounded-xl p-5">
+        <p class="text-xs text-slate-500 mb-1">Absent Today</p>
+        <p class="text-3xl font-bold text-slate-900">${s.absentToday}</p>
+      </div>
+      <div class="bg-white border border-slate-200 rounded-xl p-5">
+        <p class="text-xs text-slate-500 mb-1">Late Today</p>
+        <p class="text-3xl font-bold text-slate-900">${s.lateToday}</p>
+      </div>
+      <div class="bg-white border border-slate-200 rounded-xl p-5">
+        <p class="text-xs text-slate-500 mb-1">Total Employees</p>
+        <p class="text-3xl font-bold text-slate-900">${s.totalEmployees}</p>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-3 gap-6">
+      <div class="col-span-2 space-y-6">
+        <div class="bg-white border border-slate-200 rounded-xl p-5">
+          <h2 class="font-semibold text-slate-900 mb-4">Attendance This Week</h2>
+          <div class="flex gap-3">${bars}</div>
+        </div>
+        <div class="bg-white border border-slate-200 rounded-xl p-5">
+          <div class="flex items-center justify-between mb-2">
+            <h2 class="font-semibold text-slate-900">Recent Activity</h2>
+            <a href="attendance.html" class="text-xs text-indigo-600 font-medium">View full log →</a>
+          </div>
+          ${activity}
+        </div>
+      </div>
+      <div class="space-y-6">
+        <div class="bg-white border border-slate-200 rounded-xl p-5">
+          <h2 class="font-semibold text-slate-900 mb-3">Needs Your Attention</h2>
+          <a href="leave.html" class="block text-sm text-slate-700 py-1.5 hover:text-indigo-600">📋 ${s.needsAttention.pendingLeaveCount} leave request(s) waiting</a>
+          <a href="devices.html" class="block text-sm text-slate-700 py-1.5 hover:text-indigo-600">${s.needsAttention.offlineDeviceCount ? '🔴' : '✅'} ${s.needsAttention.offlineDeviceCount} device(s) offline${s.needsAttention.offlineDevices.length ? ': ' + s.needsAttention.offlineDevices.join(', ') : ''}</a>
+        </div>
+        <div class="bg-white border border-slate-200 rounded-xl p-5">
+          <div class="flex items-center justify-between mb-2">
+            <h2 class="font-semibold text-slate-900">Devices at a Glance</h2>
+            <a href="devices.html" class="text-xs text-indigo-600 font-medium">+ Add</a>
+          </div>
+          ${devices}
+        </div>
+      </div>
+    </div>
+  `;
+}
+load();
+</script>
+</body>
+</html>

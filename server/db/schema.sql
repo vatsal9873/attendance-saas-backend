@@ -1,0 +1,179 @@
+-- ============================================================================
+-- Multi-Tenant Biometric Attendance SaaS Database Schema (PostgreSQL)
+-- ============================================================================
+
+-- Enable UUID extension if available
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+
+-- 1. TENANTS (Client Organizations / Companies)
+CREATE TABLE IF NOT EXISTS tenants (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    slug VARCHAR(64) UNIQUE NOT NULL,
+    name VARCHAR(255) NOT NULL,
+    plan_tier VARCHAR(50) NOT NULL DEFAULT 'free',      -- 'free', 'starter', 'pro', 'enterprise'
+    status VARCHAR(50) NOT NULL DEFAULT 'active',        -- 'active', 'trial', 'suspended'
+    max_employees INT NOT NULL DEFAULT 25,
+    max_devices INT NOT NULL DEFAULT 2,
+    billing_email VARCHAR(255),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 2. SUBSCRIPTIONS & BILLING
+CREATE TABLE IF NOT EXISTS subscriptions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    plan_tier VARCHAR(50) NOT NULL DEFAULT 'starter',
+    status VARCHAR(50) NOT NULL DEFAULT 'trialing',      -- 'trialing', 'active', 'past_due', 'canceled'
+    billing_cycle VARCHAR(20) NOT NULL DEFAULT 'monthly', -- 'monthly', 'yearly'
+    amount NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+    currency VARCHAR(10) NOT NULL DEFAULT 'INR',
+    current_period_start TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    current_period_end TIMESTAMPTZ,
+    provider VARCHAR(50) DEFAULT 'manual',               -- 'manual', 'razorpay', 'stripe'
+    provider_sub_id VARCHAR(255),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 3. USERS (SaaS SuperAdmin & Tenant Staff)
+-- tenant_id IS NULL for SuperAdmin (SaaS owner)
+CREATE TABLE IF NOT EXISTS users (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID REFERENCES tenants(id) ON DELETE CASCADE,
+    email VARCHAR(255) UNIQUE NOT NULL,
+    password_hash VARCHAR(255) NOT NULL,
+    name VARCHAR(255) NOT NULL,
+    role VARCHAR(50) NOT NULL DEFAULT 'viewer',          -- 'superadmin', 'owner', 'admin', 'manager', 'viewer', 'employee'
+    title VARCHAR(255),
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 4. BIOMETRIC DEVICES (Physical Hardware at Tenant Locations)
+CREATE TABLE IF NOT EXISTS devices (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    name VARCHAR(255) NOT NULL,
+    serial_number VARCHAR(100) NOT NULL,
+    device_type VARCHAR(50) NOT NULL DEFAULT 'fingerprint', -- 'fingerprint', 'face', 'rfid', 'hybrid'
+    api_key_hash VARCHAR(255) NOT NULL,                  -- Hashed device secret for punch ingestion
+    location VARCHAR(255),
+    status VARCHAR(50) NOT NULL DEFAULT 'offline',       -- 'online', 'offline'
+    ip_address VARCHAR(45),
+    last_heartbeat TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT unique_tenant_device_serial UNIQUE (tenant_id, serial_number)
+);
+
+-- 5. SHIFTS & WORK SCHEDULES
+CREATE TABLE IF NOT EXISTS shifts (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    name VARCHAR(255) NOT NULL,
+    grace_period_minutes INT NOT NULL DEFAULT 10,
+    schedule JSONB NOT NULL,                             -- Day-wise rules: { mon: { working: true, start: "09:00", end: "18:00", isHalfDay: false }, ... }
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 6. EMPLOYEES
+CREATE TABLE IF NOT EXISTS employees (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    emp_code VARCHAR(50) NOT NULL,
+    name VARCHAR(255) NOT NULL,
+    email VARCHAR(255),
+    phone VARCHAR(50),
+    department VARCHAR(100),
+    role VARCHAR(100),
+    base_salary NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    shift_id UUID REFERENCES shifts(id) ON DELETE SET NULL,
+    assigned_device_id UUID REFERENCES devices(id) ON DELETE SET NULL,
+    biometric_pin VARCHAR(50),                           -- Hardware PIN/ID stored on the biometric machine
+    status VARCHAR(50) NOT NULL DEFAULT 'Active',        -- 'Active', 'Inactive', 'Resigned'
+    date_joined DATE NOT NULL DEFAULT CURRENT_DATE,
+    leave_balances JSONB NOT NULL DEFAULT '{"sick":{"total":12,"used":0},"casual":{"total":10,"used":0},"paid":{"total":15,"used":0}}',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT unique_tenant_emp_code UNIQUE (tenant_id, emp_code)
+);
+
+-- 7. PUNCH LOGS (Raw Biometric Events from Hardware)
+CREATE TABLE IF NOT EXISTS punch_logs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    device_id UUID REFERENCES devices(id) ON DELETE SET NULL,
+    employee_id UUID NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    punch_time TIMESTAMPTZ NOT NULL,
+    punch_type VARCHAR(20) NOT NULL DEFAULT 'auto',       -- 'in', 'out', 'auto'
+    verify_mode VARCHAR(50) NOT NULL DEFAULT 'fingerprint', -- 'fingerprint', 'face', 'rfid', 'manual'
+    raw_payload JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 8. DAILY ATTENDANCE (Aggregated / Evaluated Daily Summaries)
+CREATE TABLE IF NOT EXISTS daily_attendance (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    employee_id UUID NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    work_date DATE NOT NULL,
+    shift_id UUID REFERENCES shifts(id) ON DELETE SET NULL,
+    status VARCHAR(50) NOT NULL,                         -- 'Present', 'Late', 'Half Day', 'Absent', 'On Leave', 'Off'
+    first_in TIMESTAMPTZ,
+    last_out TIMESTAMPTZ,
+    effective_minutes INT NOT NULL DEFAULT 0,
+    expected_minutes INT NOT NULL DEFAULT 0,
+    overtime_minutes INT NOT NULL DEFAULT 0,
+    late_minutes INT NOT NULL DEFAULT 0,
+    is_half_day BOOLEAN NOT NULL DEFAULT FALSE,
+    correction_requested BOOLEAN NOT NULL DEFAULT FALSE,
+    note TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT unique_tenant_emp_daily UNIQUE (tenant_id, employee_id, work_date)
+);
+
+-- 9. LEAVE REQUESTS
+CREATE TABLE IF NOT EXISTS leave_requests (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    employee_id UUID NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    leave_type VARCHAR(50) NOT NULL,                     -- 'Sick Leave', 'Casual Leave', 'Paid Leave', 'Unpaid Leave'
+    start_date DATE NOT NULL,
+    end_date DATE NOT NULL,
+    days_count NUMERIC(4, 1) NOT NULL,
+    reason TEXT,
+    status VARCHAR(50) NOT NULL DEFAULT 'Pending',       -- 'Pending', 'Approved', 'Rejected'
+    applied_on DATE NOT NULL DEFAULT CURRENT_DATE,
+    reviewed_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    reviewed_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 10. PAYROLL RUNS
+CREATE TABLE IF NOT EXISTS payroll_runs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    period_month VARCHAR(7) NOT NULL,                    -- e.g. '2026-09'
+    total_payout NUMERIC(14, 2) NOT NULL DEFAULT 0.00,
+    status VARCHAR(50) NOT NULL DEFAULT 'Draft',         -- 'Draft', 'Finalized', 'Paid'
+    summary JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    finalized_at TIMESTAMPTZ,
+    CONSTRAINT unique_tenant_payroll_period UNIQUE (tenant_id, period_month)
+);
+
+-- ============================================================================
+-- Performance Indexes for Real-Time Querying & Strict Tenant Isolation
+-- ============================================================================
+CREATE INDEX IF NOT EXISTS idx_users_tenant ON users(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_employees_tenant ON employees(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_employees_biometric ON employees(tenant_id, biometric_pin);
+CREATE INDEX IF NOT EXISTS idx_devices_tenant ON devices(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_punch_logs_tenant_time ON punch_logs(tenant_id, punch_time DESC);
+CREATE INDEX IF NOT EXISTS idx_punch_logs_emp ON punch_logs(employee_id, punch_time DESC);
+CREATE INDEX IF NOT EXISTS idx_attendance_tenant_date ON daily_attendance(tenant_id, work_date DESC);
+CREATE INDEX IF NOT EXISTS idx_attendance_emp_date ON daily_attendance(employee_id, work_date);
+CREATE INDEX IF NOT EXISTS idx_leaves_tenant ON leave_requests(tenant_id, status);

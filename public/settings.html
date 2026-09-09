@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Settings — Workforce Clarity</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>body{font-family:'Inter',sans-serif;}.material-symbols-outlined{font-family:'Material Symbols Outlined';font-weight:normal;font-style:normal;font-size:20px;line-height:1;display:inline-block;white-space:nowrap;}</style>
+</head>
+<body data-page="settings" class="bg-slate-50">
+<div id="app-shell"></div>
+
+<script src="js/api.js"></script>
+<script src="js/shell.js"></script>
+<script>
+const ROLE_INFO = {
+  Owner: { color: 'bg-indigo-50 text-indigo-700', desc: 'Full access, including billing and removing other logins' },
+  Admin: { color: 'bg-violet-50 text-violet-700', desc: 'Full day-to-day access; can add/remove team logins' },
+  Manager: { color: 'bg-amber-50 text-amber-700', desc: 'Can manage employees, attendance, leave and payroll' },
+  Viewer: { color: 'bg-slate-100 text-slate-600', desc: 'Read-only access to dashboards and reports' },
+};
+
+async function load() {
+  const el = document.getElementById('page-content');
+  const [companyData, usersData] = await Promise.all([
+    Api.get('/api/settings/company'),
+    Api.get('/api/users'),
+  ]);
+  const c = companyData.company;
+  const pct = Math.round((companyData.activeStaffCount / c.maxStaff) * 100);
+  const me = Api.user();
+  const canManageAccess = me && ['Owner', 'Admin'].includes(me.role);
+
+  const userRows = usersData.users.map(u => `
+    <tr class="border-b border-slate-100">
+      <td class="py-3 px-4">
+        <div class="font-medium text-slate-900">${u.name}${u.id === me.id ? ' <span class="text-xs text-slate-400">(you)</span>' : ''}</div>
+        <div class="text-xs text-slate-400">${u.email}</div>
+      </td>
+      <td class="py-3 px-4 text-sm text-slate-600">${u.title || '—'}</td>
+      <td class="py-3 px-4">
+        <span class="text-xs px-2 py-0.5 rounded-full ${(ROLE_INFO[u.role]||{}).color || 'bg-slate-100 text-slate-600'}">${u.role}</span>
+      </td>
+      <td class="py-3 px-4 text-right">
+        ${canManageAccess && u.id !== me.id ? `<button onclick="revokeAccess(${u.id}, '${u.name.replace(/'/g,"\\'")}')" class="text-xs text-red-600 font-medium">Revoke Access</button>` : ''}
+      </td>
+    </tr>`).join('');
+
+  el.innerHTML = `
+    <h1 class="text-2xl font-bold text-slate-900 mb-1">Settings</h1>
+    <p class="text-sm text-slate-500 mb-6">Manage your company profile, subscription, and team access</p>
+
+    <div class="grid grid-cols-2 gap-6 mb-8">
+      <div class="bg-white border border-slate-200 rounded-xl p-5">
+        <h2 class="font-semibold text-slate-900 mb-4">Company Profile</h2>
+        <form id="company-form" class="space-y-3">
+          <div>
+            <label class="text-xs text-slate-500 block mb-1">Company Name</label>
+            <input name="name" value="${c.name}" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+          </div>
+          <div>
+            <label class="text-xs text-slate-500 block mb-1">Billing Address</label>
+            <input name="billingAddress" value="${c.billingAddress}" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+          </div>
+          <button type="submit" class="h-10 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg">Save Changes</button>
+          <p id="saved-msg" class="text-sm text-emerald-600 hidden">Saved ✓</p>
+        </form>
+      </div>
+
+      <div class="bg-indigo-600 text-white rounded-xl p-5">
+        <div class="flex items-center justify-between mb-3">
+          <span class="text-xs font-semibold bg-white/20 px-2 py-0.5 rounded-full">${c.plan} Plan</span>
+          <span class="text-xs text-indigo-200">Renews ${c.renewsOn}</span>
+        </div>
+        <p class="text-3xl font-bold mb-1">₹${c.monthlyPrice.toLocaleString('en-IN')}<span class="text-sm font-normal">/month</span></p>
+        <p class="text-sm text-indigo-100 mb-4">Includes up to ${c.maxStaff} staff members</p>
+        <div class="w-full bg-white/20 rounded-full h-2 mb-1">
+          <div class="bg-white rounded-full h-2" style="width:${pct}%"></div>
+        </div>
+        <p class="text-xs text-indigo-100">${companyData.activeStaffCount} of ${c.maxStaff} staff slots used (${pct}%)</p>
+      </div>
+    </div>
+
+    <div class="flex items-center justify-between mb-3">
+      <div>
+        <h2 class="font-semibold text-slate-900">Team &amp; Access</h2>
+        <p class="text-xs text-slate-500">${usersData.total} login(s) with access to this dashboard</p>
+      </div>
+      ${canManageAccess ? `<button onclick="openAddModal()" class="h-10 px-4 inline-flex items-center bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg">+ Add Team Member</button>` : ''}
+    </div>
+
+    <div class="bg-white border border-slate-200 rounded-xl overflow-hidden mb-2">
+      <table class="w-full text-left">
+        <thead class="bg-slate-50 text-xs uppercase text-slate-500">
+          <tr><th class="py-3 px-4">Name</th><th class="py-3 px-4">Title</th><th class="py-3 px-4">Role</th><th class="py-3 px-4"></th></tr>
+        </thead>
+        <tbody>${userRows}</tbody>
+      </table>
+    </div>
+    <div class="text-xs text-slate-400 space-x-3">
+      ${Object.entries(ROLE_INFO).map(([role, info]) => `<span><span class="font-medium text-slate-500">${role}:</span> ${info.desc}</span>`).join(' · ')}
+    </div>
+
+    <div id="add-modal" class="hidden fixed inset-0 bg-slate-900/40 flex items-center justify-center z-50">
+      <div class="bg-white rounded-xl p-6 w-full max-w-md">
+        <h2 class="text-lg font-semibold text-slate-900 mb-4">Add Team Member</h2>
+        <form id="add-form" class="space-y-3">
+          <input required name="name" placeholder="Full name" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+          <input required name="email" type="email" placeholder="Work email" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+          <input name="title" placeholder="Title (e.g. HR Manager)" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+          <select required name="role" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm">
+            <option value="Admin">Admin — full access, can manage team logins</option>
+            <option value="Manager">Manager — employees, attendance, leave, payroll</option>
+            <option value="Viewer">Viewer — read-only dashboards and reports</option>
+            <option value="Owner">Owner — full access including billing</option>
+          </select>
+          <input required name="password" type="password" placeholder="Temporary password (min 8 characters)" minlength="8" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+          <p class="text-xs text-slate-400">Share this password with them directly — they can log in immediately with it. (A proper "invite by email" flow is a good next upgrade before going live with real customers.)</p>
+          <p id="add-error" class="text-sm text-red-600 hidden"></p>
+          <div class="flex justify-end gap-2 pt-2">
+            <button type="button" onclick="closeAddModal()" class="h-10 px-4 border border-slate-300 rounded-lg text-sm">Cancel</button>
+            <button type="submit" class="h-10 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium">Create Login</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  `;
+
+  document.getElementById('company-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = Object.fromEntries(new FormData(e.target).entries());
+    await Api.put('/api/settings/company', body);
+    const msg = document.getElementById('saved-msg');
+    msg.classList.remove('hidden');
+    setTimeout(() => msg.classList.add('hidden'), 2000);
+  });
+
+  const addForm = document.getElementById('add-form');
+  if (addForm) addForm.addEventListener('submit', submitAdd);
+}
+
+function openAddModal() { document.getElementById('add-modal').classList.remove('hidden'); }
+function closeAddModal() { document.getElementById('add-modal').classList.add('hidden'); }
+
+async function submitAdd(e) {
+  e.preventDefault();
+  const body = Object.fromEntries(new FormData(e.target).entries());
+  const errEl = document.getElementById('add-error');
+  errEl.classList.add('hidden');
+  try {
+    await Api.post('/api/users', body);
+    closeAddModal();
+    load();
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.classList.remove('hidden');
+  }
+}
+
+async function revokeAccess(id, name) {
+  if (!confirm(`Revoke ${name}'s access to this dashboard? They will no longer be able to log in.`)) return;
+  try {
+    await Api.del(`/api/users/${id}`);
+    load();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+load();
+</script>
+</body>
+</html>
