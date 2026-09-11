@@ -43,6 +43,7 @@ router.post('/login', async (req, res) => {
     }
 
     const token = generateToken(user);
+    const capitalize = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
     res.json({
       token,
@@ -50,7 +51,7 @@ router.post('/login', async (req, res) => {
         id: user.id,
         email: user.email,
         name: user.name,
-        role: user.role,
+        role: capitalize(user.role),
         title: user.title,
         tenantId: user.tenant_id,
         tenantName: user.tenant_name || 'SaaS Global',
@@ -64,85 +65,9 @@ router.post('/login', async (req, res) => {
   }
 });
 
-// 2. SaaS Tenant Registration / Onboarding
-router.post('/register-tenant', async (req, res) => {
-  const { companyName, slug, ownerName, email, password } = req.body;
-
-  if (!companyName || !ownerName || !email || !password) {
-    return res.status(400).json({ error: 'Company name, owner name, email, and password are required.' });
-  }
-
-  const cleanSlug = (slug || companyName.toLowerCase().replace(/[^a-z0-9]/g, '-')).substring(0, 64);
-
-  try {
-    // Check if email already registered
-    const existingUser = await query('SELECT id FROM users WHERE LOWER(email) = LOWER($1)', [email.trim()]);
-    if (existingUser.rows.length > 0) {
-      return res.status(400).json({ error: 'A user with this email address already exists.' });
-    }
-
-    // Check slug uniqueness
-    const existingSlug = await query('SELECT id FROM tenants WHERE slug = $1', [cleanSlug]);
-    if (existingSlug.rows.length > 0) {
-      return res.status(400).json({ error: 'Organization identifier/slug already taken. Please choose another.' });
-    }
-
-    const passwordHash = await bcrypt.hash(password, 10);
-
-    // Create Tenant
-    const tenantRes = await query(
-      `INSERT INTO tenants (slug, name, plan_tier, status, max_employees, max_devices, billing_email)
-       VALUES ($1, $2, 'free', 'trial', 25, 2, $3)
-       RETURNING *`,
-      [cleanSlug, companyName, email]
-    );
-    const newTenant = tenantRes.rows[0];
-
-    // Create Subscription
-    await query(
-      `INSERT INTO subscriptions (tenant_id, plan_tier, status, billing_cycle, amount, currency, current_period_end)
-       VALUES ($1, 'free', 'trialing', 'monthly', 0.00, 'INR', NOW() + INTERVAL '14 days')`,
-      [newTenant.id]
-    );
-
-    // Create Tenant Owner User
-    const userRes = await query(
-      `INSERT INTO users (tenant_id, email, password_hash, name, role, title)
-       VALUES ($1, $2, $3, $4, 'owner', 'Company Admin')
-       RETURNING id, tenant_id, email, name, role, title`,
-      [newTenant.id, email.trim(), passwordHash, ownerName]
-    );
-    const newUser = userRes.rows[0];
-
-    // Seed default Shift
-    const defaultSchedule = {
-      mon: { working: true, start: '09:00', end: '18:00', isHalfDay: false },
-      tue: { working: true, start: '09:00', end: '18:00', isHalfDay: false },
-      wed: { working: true, start: '09:00', end: '18:00', isHalfDay: false },
-      thu: { working: true, start: '09:00', end: '18:00', isHalfDay: false },
-      fri: { working: true, start: '09:00', end: '18:00', isHalfDay: false },
-      sat: { working: true, start: '09:00', end: '18:00', isHalfDay: false },
-      sun: { working: false }
-    };
-    await query(
-      `INSERT INTO shifts (tenant_id, name, grace_period_minutes, schedule)
-       VALUES ($1, 'Default General Shift (09:00 - 18:00)', 10, $2)`,
-      [newTenant.id, JSON.stringify(defaultSchedule)]
-    );
-
-    const token = generateToken(newUser);
-
-    res.status(201).json({
-      message: 'Tenant registered successfully.',
-      token,
-      tenant: newTenant,
-      user: newUser
-    });
-  } catch (err) {
-    console.error('[Register Tenant Error]', err);
-    res.status(500).json({ error: 'Failed to create organization account.' });
-  }
-});
+// Tenant self-registration has been deliberately removed — new companies are created
+// only by a platform admin via POST /api/v1/saas/tenants (see saas_routes.js), which is
+// already superadmin-gated and does the same tenant+subscription+owner setup properly.
 
 // 3. Get Current User Profile & Tenant Info
 router.get('/me', verifyToken, async (req, res) => {
@@ -161,7 +86,7 @@ router.get('/me', verifyToken, async (req, res) => {
       return res.status(404).json({ error: 'User not found.' });
     }
 
-    res.json(userRes.rows[0]);
+    res.json({ user: userRes.rows[0] });
   } catch (err) {
     console.error('[Get /me Error]', err);
     res.status(500).json({ error: 'Failed to fetch user profile.' });

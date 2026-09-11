@@ -32,7 +32,7 @@ function summarizeDays(days) {
 
 async function load() {
   const el = document.getElementById('page-content');
-  const data = await Api.get('/api/shifts');
+  const data = await Api.get('/api/v1/shifts');
 
   const cards = data.shifts.map(s => `
     <div class="bg-white border border-slate-200 rounded-xl p-5">
@@ -141,7 +141,7 @@ function openCreateModal() {
 }
 
 async function openEditModal(id) {
-  const data = await Api.get('/api/shifts');
+  const data = await Api.get('/api/v1/shifts');
   const shift = data.shifts.find(s => s.id === id);
   if (!shift) return;
   editingShiftId = id;
@@ -162,9 +162,9 @@ async function submitShift(e) {
   errEl.classList.add('hidden');
   try {
     if (editingShiftId) {
-      await Api.put(`/api/shifts/${editingShiftId}`, { name, days });
+      await Api.put(`/api/v1/shifts/${editingShiftId}`, { name, days });
     } else {
-      await Api.post('/api/shifts', { name, days });
+      await Api.post('/api/v1/shifts', { name, days });
     }
     closeModal();
     load();
@@ -180,7 +180,7 @@ async function deleteShift(id, assignedCount) {
     return;
   }
   if (!confirm('Delete this shift?')) return;
-  await Api.del(`/api/shifts/${id}`);
+  await Api.del(`/api/v1/shifts/${id}`);
   load();
 }
 

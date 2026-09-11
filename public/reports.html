@@ -22,7 +22,7 @@ function isoDaysAgo(n) {
 
 async function render(rows) {
   const el = document.getElementById('page-content');
-  const empData = await Api.get('/api/employees');
+  const empData = await Api.get('/api/v1/employees');
   const departments = [...new Set(empData.employees.map(e => e.department))];
 
   const tableRows = (rows || []).map(r => `
@@ -79,12 +79,12 @@ function currentParams() {
 }
 
 async function generate() {
-  const data = await Api.get('/api/reports/summary?' + currentParams().toString());
+  const data = await Api.get('/api/v1/reports/summary?' + currentParams().toString());
   render(data.rows);
 }
 
 async function downloadCsv() {
-  await Api.downloadFile('/api/reports/export.csv?' + currentParams().toString(), 'attendance_report.csv');
+  await Api.downloadFile('/api/v1/reports/export.csv?' + currentParams().toString(), 'attendance_report.csv');
 }
 
 render([]).then(generate);

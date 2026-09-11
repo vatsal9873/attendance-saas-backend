@@ -23,7 +23,7 @@ let selectedMonth = currentMonth();
 
 async function load() {
   const el = document.getElementById('page-content');
-  const data = await Api.get(`/api/payroll?month=${selectedMonth}`);
+  const data = await Api.get(`/api/v1/payroll?month=${selectedMonth}`);
 
   const rows = data.rows.map(r => `
     <tr class="border-b border-slate-100">
@@ -75,7 +75,7 @@ async function load() {
 }
 
 async function runPayroll() {
-  await Api.post('/api/payroll/run', { month: selectedMonth });
+  await Api.post('/api/v1/payroll/run', { month: selectedMonth });
   alert('Payroll run and locked for ' + selectedMonth);
   load();
 }

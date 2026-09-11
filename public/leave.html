@@ -20,9 +20,9 @@ let employeesCache = [];
 async function load() {
   const el = document.getElementById('page-content');
   const [pendingData, allData, empData] = await Promise.all([
-    Api.get('/api/leave?status=Pending'),
-    Api.get('/api/leave'),
-    Api.get('/api/employees'),
+    Api.get('/api/v1/leave?status=Pending'),
+    Api.get('/api/v1/leave'),
+    Api.get('/api/v1/employees'),
   ]);
   employeesCache = empData.employees;
 
@@ -121,13 +121,13 @@ function closeApplyModal() { document.getElementById('apply-modal').classList.ad
 async function submitApply(e) {
   e.preventDefault();
   const body = Object.fromEntries(new FormData(e.target).entries());
-  await Api.post('/api/leave', body);
+  await Api.post('/api/v1/leave', body);
   closeApplyModal();
   load();
 }
 
-async function approve(id) { await Api.post(`/api/leave/${id}/approve`, {}); load(); }
-async function reject(id) { await Api.post(`/api/leave/${id}/reject`, {}); load(); }
+async function approve(id) { await Api.post(`/api/v1/leave/${id}/approve`, {}); load(); }
+async function reject(id) { await Api.post(`/api/v1/leave/${id}/reject`, {}); load(); }
 
 load();
 </script>

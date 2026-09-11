@@ -38,16 +38,30 @@ router.get('/stats', async (req, res) => {
 router.get('/tenants', async (req, res) => {
   try {
     const tenantsRes = await query(`
-      SELECT t.*,
-             (SELECT COUNT(*)::int FROM employees WHERE tenant_id = t.id) AS employee_count,
-             (SELECT COUNT(*)::int FROM devices WHERE tenant_id = t.id) AS device_count,
-             (SELECT COUNT(*)::int FROM users WHERE tenant_id = t.id) AS user_count,
-             s.plan_tier AS sub_tier, s.status AS sub_status, s.current_period_end
+      SELECT t.*, s.plan_tier AS sub_tier, s.status AS sub_status, s.current_period_end
       FROM tenants t
       LEFT JOIN subscriptions s ON s.tenant_id = t.id
       ORDER BY t.created_at DESC
     `);
-    res.json(tenantsRes.rows);
+    // Counts computed in JS rather than correlated subqueries — portable across whichever
+    // Postgres-compatible engine is behind `query` (real Postgres, or pg-mem for local dev).
+    const [employeesRes, devicesRes, usersRes] = await Promise.all([
+      query('SELECT tenant_id FROM employees'),
+      query('SELECT tenant_id FROM devices'),
+      query('SELECT tenant_id FROM users WHERE tenant_id IS NOT NULL'),
+    ]);
+    const countBy = (rows) => rows.reduce((acc, r) => { acc[r.tenant_id] = (acc[r.tenant_id] || 0) + 1; return acc; }, {});
+    const employeeCounts = countBy(employeesRes.rows);
+    const deviceCounts = countBy(devicesRes.rows);
+    const userCounts = countBy(usersRes.rows);
+
+    const tenants = tenantsRes.rows.map(t => ({
+      ...t,
+      employee_count: employeeCounts[t.id] || 0,
+      device_count: deviceCounts[t.id] || 0,
+      user_count: userCounts[t.id] || 0,
+    }));
+    res.json({ tenants, total: tenants.length });
   } catch (err) {
     console.error('[SaaS Tenants Error]', err);
     res.status(500).json({ error: 'Failed to list tenant organizations.' });

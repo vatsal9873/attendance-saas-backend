@@ -8,9 +8,10 @@ function hashApiKey(key) {
 }
 
 async function seed() {
-  console.log('[Seed] Ensuring schema is up to date...');
-  await migrate();
-
+  // migrate() has already run once in index.js's boot sequence immediately before this is
+  // called — re-running it here was redundant, and (only under pg-mem, the local-testing
+  // in-memory Postgres) reapplying CREATE TABLE IF NOT EXISTS against tables that already
+  // exist trips a real limitation in that tool. Real Postgres/Neon doesn't have this issue.
   console.log('[Seed] Cleaning old records...');
   // Wipe tables in reverse dependency order
   await query('DELETE FROM daily_attendance');
@@ -168,7 +169,9 @@ async function seed() {
 }
 
 if (require.main === module) {
-  seed()
+  // Running `npm run seed` directly (not via the server's boot sequence) — migrate first.
+  migrate()
+    .then(() => seed())
     .then(() => process.exit(0))
     .catch((err) => {
       console.error('[Seed Error]', err);

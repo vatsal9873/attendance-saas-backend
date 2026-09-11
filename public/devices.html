@@ -19,7 +19,7 @@ let employeesCache = [];
 
 async function load() {
   const el = document.getElementById('page-content');
-  const [devData, empData] = await Promise.all([Api.get('/api/devices'), Api.get('/api/employees')]);
+  const [devData, empData] = await Promise.all([Api.get('/api/v1/devices'), Api.get('/api/v1/employees')]);
   employeesCache = empData.employees;
 
   const cards = devData.devices.map(d => `
@@ -81,20 +81,20 @@ function closeAddModal() { document.getElementById('add-modal').classList.add('h
 async function submitAdd(e) {
   e.preventDefault();
   const body = Object.fromEntries(new FormData(e.target).entries());
-  await Api.post('/api/devices', body);
+  await Api.post('/api/v1/devices', body);
   closeAddModal();
   load();
 }
 
 async function simulatePunch(deviceId) {
   const employeeId = document.getElementById(`emp-select-${deviceId}`).value;
-  const res = await Api.post(`/api/devices/${deviceId}/punch`, { employeeId: Number(employeeId) });
+  const res = await Api.post(`/api/v1/devices/${deviceId}/punch`, { employeeId: Number(employeeId) });
   alert(`Punch recorded: ${res.attendance.status} — in: ${res.attendance.firstIn || '—'}, out: ${res.attendance.lastOut || 'still active'}`);
   load();
 }
 
 async function setOnline(id) {
-  await Api.put(`/api/devices/${id}`, { status: 'Online' });
+  await Api.put(`/api/v1/devices/${id}`, { status: 'Online' });
   load();
 }
 

@@ -25,8 +25,8 @@ const ROLE_INFO = {
 async function load() {
   const el = document.getElementById('page-content');
   const [companyData, usersData] = await Promise.all([
-    Api.get('/api/settings/company'),
-    Api.get('/api/users'),
+    Api.get('/api/v1/company'),
+    Api.get('/api/v1/users'),
   ]);
   const c = companyData.company;
   const pct = Math.round((companyData.activeStaffCount / c.maxStaff) * 100);
@@ -131,7 +131,7 @@ async function load() {
   document.getElementById('company-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(e.target).entries());
-    await Api.put('/api/settings/company', body);
+    await Api.put('/api/v1/company', body);
     const msg = document.getElementById('saved-msg');
     msg.classList.remove('hidden');
     setTimeout(() => msg.classList.add('hidden'), 2000);
@@ -150,7 +150,7 @@ async function submitAdd(e) {
   const errEl = document.getElementById('add-error');
   errEl.classList.add('hidden');
   try {
-    await Api.post('/api/users', body);
+    await Api.post('/api/v1/users', body);
     closeAddModal();
     load();
   } catch (err) {
@@ -162,7 +162,7 @@ async function submitAdd(e) {
 async function revokeAccess(id, name) {
   if (!confirm(`Revoke ${name}'s access to this dashboard? They will no longer be able to log in.`)) return;
   try {
-    await Api.del(`/api/users/${id}`);
+    await Api.del(`/api/v1/users/${id}`);
     load();
   } catch (err) {
     alert(err.message);

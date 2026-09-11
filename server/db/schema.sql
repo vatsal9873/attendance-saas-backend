@@ -10,8 +10,10 @@ CREATE TABLE IF NOT EXISTS tenants (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     slug VARCHAR(64) UNIQUE NOT NULL,
     name VARCHAR(255) NOT NULL,
-    plan_tier VARCHAR(50) NOT NULL DEFAULT 'free',      -- 'free', 'starter', 'pro', 'enterprise'
-    status VARCHAR(50) NOT NULL DEFAULT 'active',        -- 'active', 'trial', 'suspended'
+    -- 'free', 'starter', 'pro', 'enterprise'
+    plan_tier VARCHAR(50) NOT NULL DEFAULT 'free',
+    -- 'active', 'trial', 'suspended'
+    status VARCHAR(50) NOT NULL DEFAULT 'active',
     max_employees INT NOT NULL DEFAULT 25,
     max_devices INT NOT NULL DEFAULT 2,
     billing_email VARCHAR(255),
@@ -24,13 +26,16 @@ CREATE TABLE IF NOT EXISTS subscriptions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
     plan_tier VARCHAR(50) NOT NULL DEFAULT 'starter',
-    status VARCHAR(50) NOT NULL DEFAULT 'trialing',      -- 'trialing', 'active', 'past_due', 'canceled'
-    billing_cycle VARCHAR(20) NOT NULL DEFAULT 'monthly', -- 'monthly', 'yearly'
+    -- 'trialing', 'active', 'past_due', 'canceled'
+    status VARCHAR(50) NOT NULL DEFAULT 'trialing',
+    -- 'monthly', 'yearly'
+    billing_cycle VARCHAR(20) NOT NULL DEFAULT 'monthly',
     amount NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
     currency VARCHAR(10) NOT NULL DEFAULT 'INR',
     current_period_start TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     current_period_end TIMESTAMPTZ,
-    provider VARCHAR(50) DEFAULT 'manual',               -- 'manual', 'razorpay', 'stripe'
+    -- 'manual', 'razorpay', 'stripe'
+    provider VARCHAR(50) DEFAULT 'manual',
     provider_sub_id VARCHAR(255),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -43,7 +48,8 @@ CREATE TABLE IF NOT EXISTS users (
     email VARCHAR(255) UNIQUE NOT NULL,
     password_hash VARCHAR(255) NOT NULL,
     name VARCHAR(255) NOT NULL,
-    role VARCHAR(50) NOT NULL DEFAULT 'viewer',          -- 'superadmin', 'owner', 'admin', 'manager', 'viewer', 'employee'
+    -- 'superadmin', 'owner', 'admin', 'manager', 'viewer', 'employee'
+    role VARCHAR(50) NOT NULL DEFAULT 'viewer',
     title VARCHAR(255),
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -56,10 +62,13 @@ CREATE TABLE IF NOT EXISTS devices (
     tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
     name VARCHAR(255) NOT NULL,
     serial_number VARCHAR(100) NOT NULL,
-    device_type VARCHAR(50) NOT NULL DEFAULT 'fingerprint', -- 'fingerprint', 'face', 'rfid', 'hybrid'
-    api_key_hash VARCHAR(255) NOT NULL,                  -- Hashed device secret for punch ingestion
+    -- 'fingerprint', 'face', 'rfid', 'hybrid'
+    device_type VARCHAR(50) NOT NULL DEFAULT 'fingerprint',
+    -- Hashed device secret for punch ingestion
+    api_key_hash VARCHAR(255) NOT NULL,
     location VARCHAR(255),
-    status VARCHAR(50) NOT NULL DEFAULT 'offline',       -- 'online', 'offline'
+    -- 'online', 'offline'
+    status VARCHAR(50) NOT NULL DEFAULT 'offline',
     ip_address VARCHAR(45),
     last_heartbeat TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -73,7 +82,8 @@ CREATE TABLE IF NOT EXISTS shifts (
     tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
     name VARCHAR(255) NOT NULL,
     grace_period_minutes INT NOT NULL DEFAULT 10,
-    schedule JSONB NOT NULL,                             -- Day-wise rules: { mon: { working: true, start: "09:00", end: "18:00", isHalfDay: false }, ... }
+    -- Day-wise rules: { mon: { working: true, start: "09:00", end: "18:00", isHalfDay: false }, ... }
+    schedule JSONB NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -91,8 +101,10 @@ CREATE TABLE IF NOT EXISTS employees (
     base_salary NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
     shift_id UUID REFERENCES shifts(id) ON DELETE SET NULL,
     assigned_device_id UUID REFERENCES devices(id) ON DELETE SET NULL,
-    biometric_pin VARCHAR(50),                           -- Hardware PIN/ID stored on the biometric machine
-    status VARCHAR(50) NOT NULL DEFAULT 'Active',        -- 'Active', 'Inactive', 'Resigned'
+    -- Hardware PIN/ID stored on the biometric machine
+    biometric_pin VARCHAR(50),
+    -- 'Active', 'Inactive', 'Resigned'
+    status VARCHAR(50) NOT NULL DEFAULT 'Active',
     date_joined DATE NOT NULL DEFAULT CURRENT_DATE,
     leave_balances JSONB NOT NULL DEFAULT '{"sick":{"total":12,"used":0},"casual":{"total":10,"used":0},"paid":{"total":15,"used":0}}',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -107,8 +119,10 @@ CREATE TABLE IF NOT EXISTS punch_logs (
     device_id UUID REFERENCES devices(id) ON DELETE SET NULL,
     employee_id UUID NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
     punch_time TIMESTAMPTZ NOT NULL,
-    punch_type VARCHAR(20) NOT NULL DEFAULT 'auto',       -- 'in', 'out', 'auto'
-    verify_mode VARCHAR(50) NOT NULL DEFAULT 'fingerprint', -- 'fingerprint', 'face', 'rfid', 'manual'
+    -- 'in', 'out', 'auto'
+    punch_type VARCHAR(20) NOT NULL DEFAULT 'auto',
+    -- 'fingerprint', 'face', 'rfid', 'manual'
+    verify_mode VARCHAR(50) NOT NULL DEFAULT 'fingerprint',
     raw_payload JSONB,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -120,7 +134,8 @@ CREATE TABLE IF NOT EXISTS daily_attendance (
     employee_id UUID NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
     work_date DATE NOT NULL,
     shift_id UUID REFERENCES shifts(id) ON DELETE SET NULL,
-    status VARCHAR(50) NOT NULL,                         -- 'Present', 'Late', 'Half Day', 'Absent', 'On Leave', 'Off'
+    -- 'Present', 'Late', 'Half Day', 'Absent', 'On Leave', 'Off'
+    status VARCHAR(50) NOT NULL,
     first_in TIMESTAMPTZ,
     last_out TIMESTAMPTZ,
     effective_minutes INT NOT NULL DEFAULT 0,
@@ -140,12 +155,14 @@ CREATE TABLE IF NOT EXISTS leave_requests (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
     employee_id UUID NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
-    leave_type VARCHAR(50) NOT NULL,                     -- 'Sick Leave', 'Casual Leave', 'Paid Leave', 'Unpaid Leave'
+    -- 'Sick Leave', 'Casual Leave', 'Paid Leave', 'Unpaid Leave'
+    leave_type VARCHAR(50) NOT NULL,
     start_date DATE NOT NULL,
     end_date DATE NOT NULL,
     days_count NUMERIC(4, 1) NOT NULL,
     reason TEXT,
-    status VARCHAR(50) NOT NULL DEFAULT 'Pending',       -- 'Pending', 'Approved', 'Rejected'
+    -- 'Pending', 'Approved', 'Rejected'
+    status VARCHAR(50) NOT NULL DEFAULT 'Pending',
     applied_on DATE NOT NULL DEFAULT CURRENT_DATE,
     reviewed_by UUID REFERENCES users(id) ON DELETE SET NULL,
     reviewed_at TIMESTAMPTZ,
@@ -156,9 +173,11 @@ CREATE TABLE IF NOT EXISTS leave_requests (
 CREATE TABLE IF NOT EXISTS payroll_runs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-    period_month VARCHAR(7) NOT NULL,                    -- e.g. '2026-09'
+    -- e.g. '2026-09'
+    period_month VARCHAR(7) NOT NULL,
     total_payout NUMERIC(14, 2) NOT NULL DEFAULT 0.00,
-    status VARCHAR(50) NOT NULL DEFAULT 'Draft',         -- 'Draft', 'Finalized', 'Paid'
+    -- 'Draft', 'Finalized', 'Paid'
+    status VARCHAR(50) NOT NULL DEFAULT 'Draft',
     summary JSONB,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     finalized_at TIMESTAMPTZ,
@@ -177,3 +196,11 @@ CREATE INDEX IF NOT EXISTS idx_punch_logs_emp ON punch_logs(employee_id, punch_t
 CREATE INDEX IF NOT EXISTS idx_attendance_tenant_date ON daily_attendance(tenant_id, work_date DESC);
 CREATE INDEX IF NOT EXISTS idx_attendance_emp_date ON daily_attendance(employee_id, work_date);
 CREATE INDEX IF NOT EXISTS idx_leaves_tenant ON leave_requests(tenant_id, status);
+
+-- ============================================================================
+-- Additive migration: attendance correction workflow (safe to re-run; ADD COLUMN
+-- IF NOT EXISTS works whether this runs against a fresh DB or one that already
+-- has the table from an earlier deploy).
+-- ============================================================================
+ALTER TABLE daily_attendance ADD COLUMN IF NOT EXISTS proposed_out TIMESTAMPTZ;
+ALTER TABLE daily_attendance ADD COLUMN IF NOT EXISTS correction_reason TEXT;

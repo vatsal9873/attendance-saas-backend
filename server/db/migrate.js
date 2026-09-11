@@ -1,11 +1,10 @@
 require('dotenv').config();
-const { migrate, isInMemory } = require('../config/database');
+const dbConfig = require('../config/database');
 
 async function run() {
   try {
-    console.log(`Starting migration (Mode: ${isInMemory ? 'In-Memory Test' : 'Remote/Local PostgreSQL'})...`);
-    await migrate();
-    console.log('Migration completed successfully.');
+    await dbConfig.migrate();
+    console.log(`Migration completed successfully (Mode: ${dbConfig.isInMemory ? 'In-Memory Test' : 'Remote/Local PostgreSQL'}).`);
     process.exit(0);
   } catch (err) {
     console.error('Migration failed:', err);

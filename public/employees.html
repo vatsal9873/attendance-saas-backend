@@ -21,9 +21,9 @@ let shiftsCache = [];
 async function load(search = '') {
   const el = document.getElementById('page-content');
   const [empData, devData, shiftData] = await Promise.all([
-    Api.get('/api/employees' + (search ? `?search=${encodeURIComponent(search)}` : '')),
-    Api.get('/api/devices'),
-    Api.get('/api/shifts'),
+    Api.get('/api/v1/employees' + (search ? `?search=${encodeURIComponent(search)}` : '')),
+    Api.get('/api/v1/devices'),
+    Api.get('/api/v1/shifts'),
   ]);
   devicesCache = devData.devices;
   shiftsCache = shiftData.shifts;
@@ -116,7 +116,7 @@ async function submitAdd(e) {
   const body = Object.fromEntries(fd.entries());
   const errEl = document.getElementById('add-error');
   try {
-    await Api.post('/api/employees', body);
+    await Api.post('/api/v1/employees', body);
     closeAddModal();
     load();
   } catch (err) {
@@ -126,18 +126,18 @@ async function submitAdd(e) {
 }
 
 async function assignShift(id, shiftId) {
-  await Api.put(`/api/employees/${id}`, { shiftId: shiftId ? Number(shiftId) : null });
+  await Api.put(`/api/v1/employees/${id}`, { shiftId: shiftId ? Number(shiftId) : null });
   load();
 }
 
 async function toggleStatus(id, currentStatus) {
-  await Api.put(`/api/employees/${id}`, { status: currentStatus === 'Active' ? 'Inactive' : 'Active' });
+  await Api.put(`/api/v1/employees/${id}`, { status: currentStatus === 'Active' ? 'Inactive' : 'Active' });
   load();
 }
 
 async function removeEmployee(id, name) {
   if (!confirm(`Remove ${name} from the system? This cannot be undone.`)) return;
-  await Api.del(`/api/employees/${id}`);
+  await Api.del(`/api/v1/employees/${id}`);
   load();
 }
 

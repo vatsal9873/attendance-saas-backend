@@ -4,105 +4,69 @@ const { verifyToken } = require('../middleware/auth');
 const { tenantContext } = require('../middleware/tenant_context');
 
 const router = express.Router();
-
 router.use(verifyToken, tenantContext);
 
-// List shifts
 router.get('/', async (req, res) => {
   try {
     const shiftsRes = await query(
-      `SELECT s.*, 
-              (SELECT COUNT(*)::int FROM employees WHERE shift_id = s.id) AS assigned_employee_count
-       FROM shifts s
-       WHERE s.tenant_id = $1
-       ORDER BY s.created_at ASC`,
+      `SELECT s.id, s.tenant_id, s.name, s.schedule AS days, s.grace_period_minutes
+       FROM shifts s WHERE s.tenant_id = $1 ORDER BY s.created_at ASC`,
       [req.tenantId]
     );
-    res.json(shiftsRes.rows);
+    const employeesRes = await query('SELECT shift_id FROM employees WHERE tenant_id = $1', [req.tenantId]);
+    const countsByShift = {};
+    employeesRes.rows.forEach(e => { if (e.shift_id) countsByShift[e.shift_id] = (countsByShift[e.shift_id] || 0) + 1; });
+    const shifts = shiftsRes.rows.map(s => ({ ...s, assigned_employee_count: countsByShift[s.id] || 0 }));
+    res.json({ shifts, total: shifts.length });
   } catch (err) {
     console.error('[Get Shifts Error]', err);
     res.status(500).json({ error: 'Failed to fetch shifts.' });
   }
 });
 
-// Create shift
 router.post('/', async (req, res) => {
-  const { name, gracePeriodMinutes = 10, schedule } = req.body;
-
-  if (!name || !schedule) {
-    return res.status(400).json({ error: 'Shift name and day schedule are required.' });
-  }
-
+  const { name, days, gracePeriodMinutes = 10 } = req.body || {};
+  if (!name || !days) return res.status(400).json({ error: 'name and days are required' });
   try {
     const insertRes = await query(
-      `INSERT INTO shifts (tenant_id, name, grace_period_minutes, schedule)
-       VALUES ($1, $2, $3, $4)
-       RETURNING *`,
-      [req.tenantId, name.trim(), Number(gracePeriodMinutes), typeof schedule === 'string' ? schedule : JSON.stringify(schedule)]
+      `INSERT INTO shifts (tenant_id, name, grace_period_minutes, schedule) VALUES ($1, $2, $3, $4)
+       RETURNING id, tenant_id, name, schedule AS days, grace_period_minutes`,
+      [req.tenantId, name.trim(), Number(gracePeriodMinutes), JSON.stringify(days)]
     );
-    res.status(201).json(insertRes.rows[0]);
+    res.status(201).json({ shift: insertRes.rows[0] });
   } catch (err) {
     console.error('[Create Shift Error]', err);
     res.status(500).json({ error: 'Failed to create shift.' });
   }
 });
 
-// Update shift
 router.put('/:id', async (req, res) => {
-  const { id } = req.params;
-  const { name, gracePeriodMinutes, schedule } = req.body;
-
+  const { name, days, gracePeriodMinutes } = req.body || {};
   try {
     const updateRes = await query(
-      `UPDATE shifts
-       SET name = COALESCE($1, name),
-           grace_period_minutes = COALESCE($2, grace_period_minutes),
-           schedule = COALESCE($3, schedule),
-           updated_at = NOW()
+      `UPDATE shifts SET name = COALESCE($1, name), grace_period_minutes = COALESCE($2, grace_period_minutes),
+              schedule = COALESCE($3, schedule), updated_at = NOW()
        WHERE id = $4 AND tenant_id = $5
-       RETURNING *`,
-      [
-        name,
-        gracePeriodMinutes !== undefined ? Number(gracePeriodMinutes) : null,
-        schedule ? (typeof schedule === 'string' ? schedule : JSON.stringify(schedule)) : null,
-        id,
-        req.tenantId
-      ]
+       RETURNING id, tenant_id, name, schedule AS days, grace_period_minutes`,
+      [name, gracePeriodMinutes !== undefined ? Number(gracePeriodMinutes) : null, days ? JSON.stringify(days) : null, req.params.id, req.tenantId]
     );
-
-    if (updateRes.rows.length === 0) {
-      return res.status(404).json({ error: 'Shift not found.' });
-    }
-
-    res.json(updateRes.rows[0]);
+    if (updateRes.rows.length === 0) return res.status(404).json({ error: 'Shift not found.' });
+    res.json({ shift: updateRes.rows[0] });
   } catch (err) {
     console.error('[Update Shift Error]', err);
     res.status(500).json({ error: 'Failed to update shift.' });
   }
 });
 
-// Delete shift (blocks if employees are currently assigned)
 router.delete('/:id', async (req, res) => {
-  const { id } = req.params;
-
   try {
-    const assignedRes = await query(
-      'SELECT COUNT(*)::int AS count FROM employees WHERE shift_id = $1 AND tenant_id = $2',
-      [id, req.tenantId]
-    );
-
+    const assignedRes = await query('SELECT COUNT(*)::int AS count FROM employees WHERE shift_id = $1 AND tenant_id = $2', [req.params.id, req.tenantId]);
     if (assignedRes.rows[0].count > 0) {
-      return res.status(400).json({
-        error: `Cannot delete shift. ${assignedRes.rows[0].count} employees are currently assigned to it. Reassign them first.`
-      });
+      return res.status(400).json({ error: `Cannot delete: ${assignedRes.rows[0].count} employee(s) are still assigned to this shift. Reassign them first.` });
     }
-
-    const delRes = await query('DELETE FROM shifts WHERE id = $1 AND tenant_id = $2 RETURNING id', [id, req.tenantId]);
-    if (delRes.rows.length === 0) {
-      return res.status(404).json({ error: 'Shift not found.' });
-    }
-
-    res.json({ message: 'Shift deleted successfully.' });
+    const delRes = await query('DELETE FROM shifts WHERE id = $1 AND tenant_id = $2 RETURNING id', [req.params.id, req.tenantId]);
+    if (delRes.rows.length === 0) return res.status(404).json({ error: 'Shift not found.' });
+    res.status(204).end();
   } catch (err) {
     console.error('[Delete Shift Error]', err);
     res.status(500).json({ error: 'Failed to delete shift.' });

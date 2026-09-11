@@ -91,68 +91,113 @@ router.post('/heartbeat', deviceAuth, async (req, res) => {
 // 2. WEB / ADMIN MANAGEMENT OF DEVICES (Protected by User Token & Tenant Context)
 // ============================================================================
 
-// List all devices in tenant
+// List all devices in tenant — field-aliased to match the frontend's naming, plus
+// today's check-in count per device (computed in JS to avoid correlated-subquery issues).
 router.get('/', verifyToken, tenantContext, async (req, res) => {
   try {
     const devicesRes = await query(
-      `SELECT id, name, serial_number, device_type, location, status, ip_address, last_heartbeat, created_at
-       FROM devices 
-       WHERE tenant_id = $1 
-       ORDER BY created_at DESC`,
+      `SELECT d.id, d.name, d.serial_number AS serial, d.device_type AS type, d.location, d.status,
+              d.last_heartbeat AS last_synced_at
+       FROM devices d WHERE d.tenant_id = $1 ORDER BY d.created_at DESC`,
       [req.tenantId]
     );
-    res.json(devicesRes.rows);
+    const todayAttendanceRes = await query(
+      `SELECT da.employee_id FROM daily_attendance da
+       WHERE da.tenant_id = $1 AND da.work_date = CURRENT_DATE AND da.first_in IS NOT NULL`,
+      [req.tenantId]
+    );
+    const employeesRes = await query('SELECT id, assigned_device_id FROM employees WHERE tenant_id = $1', [req.tenantId]);
+    const checkedInEmployeeIds = new Set(todayAttendanceRes.rows.map(r => r.employee_id));
+    const countsByDevice = {};
+    employeesRes.rows.forEach(e => {
+      if (e.assigned_device_id && checkedInEmployeeIds.has(e.id)) {
+        countsByDevice[e.assigned_device_id] = (countsByDevice[e.assigned_device_id] || 0) + 1;
+      }
+    });
+    const devices = devicesRes.rows.map(d => ({ ...d, todays_check_ins: countsByDevice[d.id] || 0 }));
+    res.json({ devices });
   } catch (err) {
     console.error('[Get Devices Error]', err);
     res.status(500).json({ error: 'Failed to list devices.' });
   }
 });
 
-// Register a new physical device
+// Register a new physical device — serial auto-generated if the caller doesn't supply
+// one (the existing Add Device form only asks for name/location/type).
 router.post('/', verifyToken, tenantContext, checkDeviceQuota, async (req, res) => {
-  const { name, serialNumber, deviceType = 'fingerprint', location } = req.body;
-
-  if (!name || !serialNumber) {
-    return res.status(400).json({ error: 'Device name and serial number are required.' });
-  }
+  const { name, location, type, serial, serialNumber, deviceType } = req.body || {};
+  const finalType = deviceType || type || 'Fingerprint';
+  if (!name || !location) return res.status(400).json({ error: 'name and location are required' });
 
   try {
-    // Generate secure device secret API key
+    const finalSerial = (serialNumber || serial || `SN-${Math.floor(Math.random() * 9000 + 1000)}`).trim();
     const rawApiKey = `dev_key_${crypto.randomBytes(18).toString('hex')}`;
     const keyHash = hashApiKey(rawApiKey);
 
     const deviceRes = await query(
       `INSERT INTO devices (tenant_id, name, serial_number, device_type, api_key_hash, location, status)
-       VALUES ($1, $2, $3, $4, $5, $6, 'offline')
-       RETURNING id, name, serial_number, device_type, location, status, created_at`,
-      [req.tenantId, name, serialNumber.trim(), deviceType, keyHash, location || '']
+       VALUES ($1, $2, $3, $4, $5, $6, 'Online')
+       RETURNING id, name, serial_number AS serial, device_type AS type, location, status, created_at`,
+      [req.tenantId, name, finalSerial, finalType, keyHash, location]
     );
-
-    const newDevice = deviceRes.rows[0];
-
-    // Return the generated rawApiKey ONCE so client can configure machine / sync agent
-    res.status(201).json({
-      message: 'Device registered successfully. Save the API key securely now — it will not be displayed again.',
-      device: newDevice,
-      apiKey: rawApiKey
-    });
+    res.status(201).json({ device: deviceRes.rows[0], apiKey: rawApiKey });
   } catch (err) {
-    if (err.code === '23505') {
-      return res.status(400).json({ error: 'A device with this serial number is already registered in your organization.' });
-    }
-    console.error('[Register Device Error]', err);
+    if (err.code === '23505') return res.status(409).json({ error: 'A device with this serial number already exists' });
+    console.error('[Create Device Error]', err);
     res.status(500).json({ error: 'Failed to register device.' });
   }
 });
 
-// Delete device
+router.put('/:id', verifyToken, tenantContext, async (req, res) => {
+  const { status } = req.body || {};
+  try {
+    const result = await query(
+      `UPDATE devices SET status = COALESCE($1, status) WHERE id = $2 AND tenant_id = $3
+       RETURNING id, name, serial_number AS serial, device_type AS type, location, status`,
+      [status, req.params.id, req.tenantId]
+    );
+    if (result.rows.length === 0) return res.status(404).json({ error: 'Device not found.' });
+    res.json({ device: result.rows[0] });
+  } catch (err) {
+    console.error('[Update Device Error]', err);
+    res.status(500).json({ error: 'Failed to update device.' });
+  }
+});
+
+// Simulate Punch (dashboard demo button) — authenticated as a normal admin user, unlike
+// the real hardware /punch endpoint above which requires a device API key. Internally
+// reuses the exact same ingestPunch logic a real device push would trigger.
+router.post('/:id/punch', verifyToken, tenantContext, async (req, res) => {
+  try {
+    const deviceRes = await query('SELECT * FROM devices WHERE id = $1 AND tenant_id = $2', [req.params.id, req.tenantId]);
+    if (deviceRes.rows.length === 0) return res.status(404).json({ error: 'Device not found.' });
+
+    const empRes = await query('SELECT * FROM employees WHERE id = $1 AND tenant_id = $2', [req.body.employeeId, req.tenantId]);
+    if (empRes.rows.length === 0) return res.status(404).json({ error: 'Employee not found.' });
+    const employee = empRes.rows[0];
+
+    const result = await ingestPunch({
+      tenantId: req.tenantId,
+      deviceId: deviceRes.rows[0].id,
+      biometricPin: employee.biometric_pin,
+      punchTime: new Date().toISOString(),
+      punchType: 'auto',
+      verifyMode: 'manual',
+      rawPayload: { simulated: true, by: req.user.id },
+    });
+    await query('UPDATE devices SET last_heartbeat = NOW() WHERE id = $1', [deviceRes.rows[0].id]);
+    res.json({ attendance: result.dailyAttendance || result.attendance || result });
+  } catch (err) {
+    console.error('[Simulate Punch Error]', err);
+    res.status(400).json({ error: err.message || 'Failed to record punch.' });
+  }
+});
+
 router.delete('/:id', verifyToken, tenantContext, async (req, res) => {
   try {
     const delRes = await query('DELETE FROM devices WHERE id = $1 AND tenant_id = $2 RETURNING id', [req.params.id, req.tenantId]);
-    if (delRes.rows.length === 0) {
-      return res.status(404).json({ error: 'Device not found.' });
-    }
-    res.json({ message: 'Device deleted successfully.' });
+    if (delRes.rows.length === 0) return res.status(404).json({ error: 'Device not found.' });
+    res.status(204).end();
   } catch (err) {
     console.error('[Delete Device Error]', err);
     res.status(500).json({ error: 'Failed to delete device.' });

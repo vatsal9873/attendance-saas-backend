@@ -18,7 +18,7 @@
 async function load() {
   const el = document.getElementById('page-content');
   el.innerHTML = '<p class="text-slate-400">Loading...</p>';
-  const s = await Api.get('/api/dashboard/summary');
+  const s = await Api.get('/api/v1/dashboard/summary');
 
   const maxDay = Math.max(...s.weeklyTrend.map(d => d.present), 1);
   const bars = s.weeklyTrend.map(d => `
