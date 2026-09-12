@@ -35,9 +35,9 @@ async function load() {
         <select id="emp-select-${d.id}" class="flex-1 h-9 px-2 border border-slate-300 rounded-lg text-xs">
           ${employeesCache.map(e => `<option value="${e.id}">${e.name}</option>`).join('')}
         </select>
-        <button onclick="simulatePunch(${d.id})" class="h-9 px-3 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg whitespace-nowrap">Simulate Punch</button>
+        <button onclick="simulatePunch('${d.id}')" class="h-9 px-3 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg whitespace-nowrap">Simulate Punch</button>
       </div>
-      ${d.status === 'Offline' ? `<button onclick="setOnline(${d.id})" class="mt-2 w-full h-9 bg-red-600 hover:bg-red-700 text-white text-xs font-medium rounded-lg">Mark Back Online</button>` : ''}
+      ${d.status === 'Offline' ? `<button onclick="setOnline('${d.id}')" class="mt-2 w-full h-9 bg-red-600 hover:bg-red-700 text-white text-xs font-medium rounded-lg">Mark Back Online</button>` : ''}
     </div>`).join('');
 
   el.innerHTML = `
@@ -86,10 +86,20 @@ async function submitAdd(e) {
   load();
 }
 
+function formatTime(value) {
+  if (!value) return '—';
+  // Handles either a plain "HH:MM" string or a full ISO timestamp, whichever the
+  // backend happens to return for this particular endpoint.
+  const match = /^\d{2}:\d{2}/.exec(value);
+  if (match) return match[0];
+  const d = new Date(value);
+  return isNaN(d.getTime()) ? value : d.toTimeString().slice(0, 5);
+}
+
 async function simulatePunch(deviceId) {
   const employeeId = document.getElementById(`emp-select-${deviceId}`).value;
-  const res = await Api.post(`/api/v1/devices/${deviceId}/punch`, { employeeId: Number(employeeId) });
-  alert(`Punch recorded: ${res.attendance.status} — in: ${res.attendance.firstIn || '—'}, out: ${res.attendance.lastOut || 'still active'}`);
+  const res = await Api.post(`/api/v1/devices/${deviceId}/punch`, { employeeId });
+  alert(`Punch recorded: ${res.attendance.status} — in: ${formatTime(res.attendance.firstIn)}, out: ${res.attendance.lastOut ? formatTime(res.attendance.lastOut) : 'still active'}`);
   load();
 }
 

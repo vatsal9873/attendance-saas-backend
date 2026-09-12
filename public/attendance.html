@@ -42,8 +42,8 @@ async function load(filter, date) {
       <td class="py-3 px-4"><span class="text-xs px-2 py-0.5 rounded-full ${statusColors[a.status] || 'bg-slate-100 text-slate-500'}">${a.status}</span>${a.isHalfDay ? ' <span class="text-[10px] text-amber-600 font-medium">½ day</span>' : ''}</td>
       <td class="py-3 px-4 text-right">
         ${a.correctionRequested
-          ? `<button onclick="approveCorrection(${a.id})" class="text-xs text-indigo-600 font-medium">Approve Correction</button>`
-          : (!a.lastOut && a.status === 'Present' ? `<button onclick="requestCorrection(${a.id})" class="text-xs text-slate-500 font-medium">Fix missing out-punch</button>` : '')}
+          ? `<button onclick="approveCorrection('${a.id}')" class="text-xs text-indigo-600 font-medium">Approve Correction</button>`
+          : (!a.lastOut && a.status === 'Present' ? `<button onclick="requestCorrection('${a.id}')" class="text-xs text-slate-500 font-medium">Fix missing out-punch</button>` : '')}
       </td>
     </tr>`).join('');
 

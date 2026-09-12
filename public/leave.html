@@ -35,8 +35,8 @@ async function load() {
       <p class="text-xs text-slate-500 mb-2">${l.startDate} → ${l.endDate} · ${l.days} day(s)</p>
       <p class="text-sm text-slate-600 italic mb-3">"${l.reason}"</p>
       <div class="flex gap-2">
-        <button onclick="reject(${l.id})" class="flex-1 h-9 border border-slate-300 text-slate-600 text-xs font-medium rounded-lg">Reject</button>
-        <button onclick="approve(${l.id})" class="flex-1 h-9 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg">Approve</button>
+        <button onclick="reject('${l.id}')" class="flex-1 h-9 border border-slate-300 text-slate-600 text-xs font-medium rounded-lg">Reject</button>
+        <button onclick="approve('${l.id}')" class="flex-1 h-9 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg">Approve</button>
       </div>
     </div>`).join('') || '<p class="text-sm text-slate-400 col-span-3">No pending requests. 🎉</p>';
 

@@ -37,7 +37,7 @@ async function load(search = '') {
       <td class="py-3 px-4 text-sm text-slate-600">${e.department}</td>
       <td class="py-3 px-4 text-sm text-slate-600">${e.role}</td>
       <td class="py-3 px-4">
-        <select onchange="assignShift(${e.id}, this.value)" class="h-8 px-2 border border-slate-300 rounded-lg text-xs max-w-[180px]">
+        <select onchange="assignShift('${e.id}', this.value)" class="h-8 px-2 border border-slate-300 rounded-lg text-xs max-w-[180px]">
           <option value="">No shift assigned</option>
           ${shiftsCache.map(s => `<option value="${s.id}" ${e.shiftId === s.id ? 'selected' : ''}>${s.name}</option>`).join('')}
         </select>
@@ -47,8 +47,8 @@ async function load(search = '') {
       </td>
       <td class="py-3 px-4 text-sm text-slate-500">${e.lastCheckIn || '—'}</td>
       <td class="py-3 px-4 text-right">
-        <button onclick="toggleStatus(${e.id}, '${e.status}')" class="text-xs text-indigo-600 font-medium mr-3">${e.status === 'Active' ? 'Deactivate' : 'Activate'}</button>
-        <button onclick="removeEmployee(${e.id}, '${e.name.replace(/'/g, "\\'")}')" class="text-xs text-red-600 font-medium">Delete</button>
+        <button onclick="toggleStatus('${e.id}', '${e.status}')" class="text-xs text-indigo-600 font-medium mr-3">${e.status === 'Active' ? 'Deactivate' : 'Activate'}</button>
+        <button onclick="removeEmployee('${e.id}', '${e.name.replace(/'/g, "\\'")}')" class="text-xs text-red-600 font-medium">Delete</button>
       </td>
     </tr>`).join('');
 
@@ -126,7 +126,7 @@ async function submitAdd(e) {
 }
 
 async function assignShift(id, shiftId) {
-  await Api.put(`/api/v1/employees/${id}`, { shiftId: shiftId ? Number(shiftId) : null });
+  await Api.put(`/api/v1/employees/${id}`, { shiftId: shiftId || null });
   load();
 }
 

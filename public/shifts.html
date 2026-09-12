@@ -54,8 +54,8 @@ async function load() {
         }).join('')}
       </div>
       <div class="flex gap-2">
-        <button onclick="openEditModal(${s.id})" class="flex-1 h-9 border border-slate-300 text-slate-600 text-xs font-medium rounded-lg">Edit</button>
-        <button onclick="deleteShift(${s.id}, ${s.assignedEmployeeCount})" class="flex-1 h-9 border border-red-200 text-red-600 text-xs font-medium rounded-lg">Delete</button>
+        <button onclick="openEditModal('${s.id}')" class="flex-1 h-9 border border-slate-300 text-slate-600 text-xs font-medium rounded-lg">Edit</button>
+        <button onclick="deleteShift('${s.id}', ${s.assignedEmployeeCount})" class="flex-1 h-9 border border-red-200 text-red-600 text-xs font-medium rounded-lg">Delete</button>
       </div>
     </div>`).join('');
 
