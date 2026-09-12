@@ -2,6 +2,7 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const { query } = require('../config/database');
 const { verifyToken, requireSuperAdmin } = require('../middleware/auth');
+const { getISTDateStr } = require('../utils/istTime');
 
 const router = express.Router();
 
@@ -17,7 +18,8 @@ router.get('/stats', async (req, res) => {
     const employeeCountRes = await query('SELECT COUNT(*)::int AS count FROM employees');
     const deviceCountRes = await query('SELECT COUNT(*)::int AS count FROM devices');
     const todayPunchesRes = await query(
-      "SELECT COUNT(*)::int AS count FROM punch_logs WHERE punch_time >= CURRENT_DATE::timestamptz"
+      "SELECT COUNT(*)::int AS count FROM punch_logs WHERE punch_time >= $1::date",
+      [getISTDateStr()]
     );
 
     res.json({

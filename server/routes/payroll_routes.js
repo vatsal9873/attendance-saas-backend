@@ -6,6 +6,7 @@ const express = require('express');
 const { query } = require('../config/database');
 const { verifyToken, requireRoles } = require('../middleware/auth');
 const { tenantContext } = require('../middleware/tenant_context');
+const { getISTMonthStr } = require('../utils/istTime');
 
 const router = express.Router();
 router.use(verifyToken, tenantContext);
@@ -65,7 +66,7 @@ async function computeAllRows(tenantId, month) {
 }
 
 router.get('/', async (req, res) => {
-  const month = req.query.month || new Date().toISOString().slice(0, 7);
+  const month = req.query.month || getISTMonthStr();
   try {
     const rows = await computeAllRows(req.tenantId, month);
     const lockedRes = await query('SELECT id FROM payroll_runs WHERE tenant_id = $1 AND period_month = $2', [req.tenantId, month]);
@@ -83,7 +84,7 @@ router.get('/', async (req, res) => {
 });
 
 router.post('/run', requireRoles('owner', 'admin'), async (req, res) => {
-  const month = req.body.month || new Date().toISOString().slice(0, 7);
+  const month = req.body.month || getISTMonthStr();
   try {
     const rows = await computeAllRows(req.tenantId, month);
     const total = rows.reduce((s, r) => s + r.finalSalary, 0);

@@ -2,6 +2,7 @@
  * Attendance & Shift Calculation Engine
  * Pure business logic mapping raw punches to evaluated daily attendance
  */
+const { getISTDayKey, getISTMinutesOfDay } = require('../utils/istTime');
 
 function timeStringToMinutes(timeStr) {
   if (!timeStr) return 0;
@@ -10,8 +11,7 @@ function timeStringToMinutes(timeStr) {
 }
 
 function getDayKey(dateObj) {
-  const days = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
-  return days[dateObj.getUTCDay()];
+  return getISTDayKey(dateObj);
 }
 
 function evaluateDayAttendance(shift, punches, dateStr) {
@@ -59,8 +59,9 @@ function evaluateDayAttendance(shift, punches, dateStr) {
   const firstInDate = new Date(firstPunch.punch_time);
   const lastOutDate = new Date(lastPunch.punch_time);
 
-  // Time in punch local minutes from midnight
-  const punchInMinutes = firstInDate.getUTCHours() * 60 + firstInDate.getUTCMinutes();
+  // Minutes since IST midnight — shift start/end times ("09:00" etc.) are IST wall-clock
+  // values, so the comparison basis must be IST too, not the server's own UTC clock.
+  const punchInMinutes = getISTMinutesOfDay(firstInDate);
   const effectiveMinutes = sorted.length > 1 
     ? Math.max(0, Math.round((lastOutDate.getTime() - firstInDate.getTime()) / (1000 * 60)))
     : 0;

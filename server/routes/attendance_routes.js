@@ -3,6 +3,7 @@ const { query } = require('../config/database');
 const { verifyToken } = require('../middleware/auth');
 const { tenantContext } = require('../middleware/tenant_context');
 const { ingestPunch } = require('../services/device_service');
+const { getISTDateStr, formatISTTime } = require('../utils/istTime');
 
 function monthRange(month) {
   const [y, m] = month.split('-').map(Number);
@@ -25,7 +26,7 @@ router.get('/', async (req, res) => {
   if (month) { const { start, end } = monthRange(month); params.push(start, end); conditions.push(`a.work_date >= $${params.length - 1} AND a.work_date < $${params.length}`); }
   if (employeeId) { params.push(employeeId); conditions.push(`a.employee_id = $${params.length}`); }
   if (filter === 'needs-approval') conditions.push('a.correction_requested = TRUE');
-  if (filter === 'issues') conditions.push("(a.status = 'Absent' OR (a.status = 'Present' AND a.last_out IS NULL AND a.work_date < CURRENT_DATE))");
+  if (filter === 'issues') { params.push(getISTDateStr()); conditions.push(`(a.status = 'Absent' OR (a.status = 'Present' AND a.last_out IS NULL AND a.work_date < $${params.length}))`); }
 
   try {
     const result = await query(
@@ -37,8 +38,8 @@ router.get('/', async (req, res) => {
     );
     const attendance = result.rows.map(r => ({
       ...r,
-      first_in: r.first_in ? new Date(r.first_in).toTimeString().slice(0, 5) : null,
-      last_out: r.last_out ? new Date(r.last_out).toTimeString().slice(0, 5) : null,
+      first_in: formatISTTime(r.first_in),
+      last_out: formatISTTime(r.last_out),
       date: r.work_date.toISOString().slice(0, 10),
       employee: { name: r.employee_name, empCode: r.emp_code, department: r.department },
     }));
@@ -55,7 +56,7 @@ router.post('/:id/correction', async (req, res) => {
     const result = await query(
       `UPDATE daily_attendance SET correction_requested = TRUE, correction_reason = $1, proposed_out = $2
        WHERE id = $3 AND tenant_id = $4 RETURNING *`,
-      [reason || null, proposedOut ? new Date(`${new Date().toISOString().slice(0, 10)}T${proposedOut}:00`) : null, req.params.id, req.tenantId]
+      [reason || null, proposedOut ? new Date(`${getISTDateStr()}T${proposedOut}:00+05:30`) : null, req.params.id, req.tenantId]
     );
     if (result.rows.length === 0) return res.status(404).json({ error: 'Record not found' });
     res.json({ attendance: result.rows[0] });
@@ -84,7 +85,7 @@ router.post('/:id/approve-correction', async (req, res) => {
 
 // 1. Daily Attendance Overview
 router.get('/daily', async (req, res) => {
-  const dateStr = req.query.date || new Date().toISOString().split('T')[0];
+  const dateStr = req.query.date || getISTDateStr();
 
   try {
     const recordsRes = await query(
@@ -111,7 +112,7 @@ router.get('/daily', async (req, res) => {
 
 // 2. Today's Dashboard Metrics Summary
 router.get('/stats', async (req, res) => {
-  const dateStr = req.query.date || new Date().toISOString().split('T')[0];
+  const dateStr = req.query.date || getISTDateStr();
 
   try {
     const totalEmpRes = await query(

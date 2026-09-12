@@ -2,6 +2,7 @@ const express = require('express');
 const { query } = require('../config/database');
 const { verifyToken, requireRoles } = require('../middleware/auth');
 const { tenantContext } = require('../middleware/tenant_context');
+const { getISTDateStr } = require('../utils/istTime');
 
 const router = express.Router();
 router.use(verifyToken, tenantContext);
@@ -42,8 +43,8 @@ router.post('/', async (req, res) => {
   try {
     const insertRes = await query(
       `INSERT INTO leave_requests (tenant_id, employee_id, leave_type, start_date, end_date, days_count, reason, status, applied_on)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, 'Pending', CURRENT_DATE) RETURNING *`,
-      [req.tenantId, employeeId, finalType, startDate, endDate, Number(finalDays) || 1, reason || '']
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'Pending', $8) RETURNING *`,
+      [req.tenantId, employeeId, finalType, startDate, endDate, Number(finalDays) || 1, reason || '', getISTDateStr()]
     );
     res.status(201).json({ leaveRequest: insertRes.rows[0] });
   } catch (err) {

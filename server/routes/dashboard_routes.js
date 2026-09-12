@@ -2,6 +2,7 @@ const express = require('express');
 const { query } = require('../config/database');
 const { verifyToken } = require('../middleware/auth');
 const { tenantContext } = require('../middleware/tenant_context');
+const { getISTDateStr, formatISTTime } = require('../utils/istTime');
 
 const router = express.Router();
 router.use(verifyToken, tenantContext);
@@ -9,7 +10,7 @@ router.use(verifyToken, tenantContext);
 router.get('/summary', async (req, res) => {
   try {
     const tenantId = req.tenantId;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getISTDateStr();
 
     const employeesRes = await query('SELECT id, name FROM employees WHERE tenant_id = $1', [tenantId]);
     const todayRes = await query('SELECT * FROM daily_attendance WHERE tenant_id = $1 AND work_date = $2', [tenantId, today]);
@@ -18,10 +19,10 @@ router.get('/summary', async (req, res) => {
     const absentToday = todayRes.rows.filter(a => a.status === 'Absent').length;
     const lateToday = todayRes.rows.filter(a => a.status === 'Late').length;
 
-    // 7-day trend
+    // 7-day trend (IST-anchored so it lines up with `today` above, not the DB's UTC date)
     const trendRes = await query(
-      `SELECT work_date, status FROM daily_attendance WHERE tenant_id = $1 AND work_date >= (CURRENT_DATE - INTERVAL '6 days')`,
-      [tenantId]
+      `SELECT work_date, status FROM daily_attendance WHERE tenant_id = $1 AND work_date >= ($2::date - INTERVAL '6 days')`,
+      [tenantId, today]
     );
     const weeklyTrend = [];
     for (let i = 6; i >= 0; i--) {
@@ -60,7 +61,7 @@ router.get('/summary', async (req, res) => {
       devices: devicesRes.rows,
       recentActivity: recentRes.rows.map(r => ({
         employee: r.employee_name, status: r.status,
-        firstIn: r.first_in ? new Date(r.first_in).toTimeString().slice(0, 5) : null,
+        firstIn: formatISTTime(r.first_in),
       })),
     });
   } catch (err) {

@@ -1,6 +1,7 @@
 const { query } = require('../config/database');
 const { evaluateDayAttendance } = require('./attendance_service');
 const realtime = require('./realtime_service');
+const { getISTDateStr } = require('../utils/istTime');
 
 async function ingestPunch({ tenantId, deviceId, biometricPin, punchTime, punchType = 'auto', verifyMode = 'fingerprint', rawPayload = null }) {
   if (!tenantId || !biometricPin) {
@@ -8,7 +9,9 @@ async function ingestPunch({ tenantId, deviceId, biometricPin, punchTime, punchT
   }
 
   const timestamp = punchTime ? new Date(punchTime) : new Date();
-  const dateStr = timestamp.toISOString().split('T')[0];
+  // Which calendar day this punch counts toward, in IST — not the server's UTC date,
+  // which would misattribute any punch between 00:00-05:29 IST to the previous day.
+  const dateStr = getISTDateStr(timestamp);
 
   // 1. Resolve employee by biometricPin or emp_code within this tenant
   const empRes = await query(

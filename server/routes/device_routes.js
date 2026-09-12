@@ -6,6 +6,7 @@ const { verifyToken } = require('../middleware/auth');
 const { tenantContext } = require('../middleware/tenant_context');
 const { checkDeviceQuota } = require('../middleware/quota_guard');
 const { ingestPunch } = require('../services/device_service');
+const { getISTDateStr } = require('../utils/istTime');
 const realtime = require('../services/realtime_service');
 
 const router = express.Router();
@@ -103,8 +104,8 @@ router.get('/', verifyToken, tenantContext, async (req, res) => {
     );
     const todayAttendanceRes = await query(
       `SELECT da.employee_id FROM daily_attendance da
-       WHERE da.tenant_id = $1 AND da.work_date = CURRENT_DATE AND da.first_in IS NOT NULL`,
-      [req.tenantId]
+       WHERE da.tenant_id = $1 AND da.work_date = $2 AND da.first_in IS NOT NULL`,
+      [req.tenantId, getISTDateStr()]
     );
     const employeesRes = await query('SELECT id, assigned_device_id FROM employees WHERE tenant_id = $1', [req.tenantId]);
     const checkedInEmployeeIds = new Set(todayAttendanceRes.rows.map(r => r.employee_id));

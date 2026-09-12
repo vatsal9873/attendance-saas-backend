@@ -3,6 +3,7 @@ const { query } = require('../config/database');
 const { verifyToken } = require('../middleware/auth');
 const { tenantContext } = require('../middleware/tenant_context');
 const { checkEmployeeQuota } = require('../middleware/quota_guard');
+const { formatISTTime } = require('../utils/istTime');
 
 const router = express.Router();
 router.use(verifyToken, tenantContext);
@@ -29,7 +30,7 @@ router.get('/', async (req, res) => {
     const lastCheckInByEmployee = {};
     for (const row of lastPunchRes.rows) {
       if (!lastCheckInByEmployee[row.employee_id]) {
-        lastCheckInByEmployee[row.employee_id] = `${row.work_date.toISOString().slice(0, 10)} ${new Date(row.first_in).toTimeString().slice(0, 5)}`;
+        lastCheckInByEmployee[row.employee_id] = `${row.work_date.toISOString().slice(0, 10)} ${formatISTTime(row.first_in)}`;
       }
     }
     const employees = employeesRes.rows.map(e => ({ ...e, last_check_in: lastCheckInByEmployee[e.id] || null }));
