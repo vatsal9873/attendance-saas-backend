@@ -2,7 +2,7 @@
 // billing email; plan/quota changes stay platform-admin-only via saas_routes.js).
 const express = require('express');
 const { query } = require('../config/database');
-const { verifyToken } = require('../middleware/auth');
+const { verifyToken, requireRoles } = require('../middleware/auth');
 const { tenantContext } = require('../middleware/tenant_context');
 
 const router = express.Router();
@@ -43,7 +43,7 @@ router.get('/', async (req, res) => {
   }
 });
 
-router.put('/', async (req, res) => {
+router.put('/', requireRoles('owner', 'admin'), async (req, res) => {
   const { name, billingAddress } = req.body || {};
   try {
     const updateRes = await query(

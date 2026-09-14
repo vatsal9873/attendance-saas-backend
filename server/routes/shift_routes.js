@@ -1,6 +1,6 @@
 const express = require('express');
 const { query } = require('../config/database');
-const { verifyToken } = require('../middleware/auth');
+const { verifyToken, requireRoles } = require('../middleware/auth');
 const { tenantContext } = require('../middleware/tenant_context');
 
 const router = express.Router();
@@ -24,7 +24,7 @@ router.get('/', async (req, res) => {
   }
 });
 
-router.post('/', async (req, res) => {
+router.post('/', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
   const { name, days, gracePeriodMinutes = 10 } = req.body || {};
   if (!name || !days) return res.status(400).json({ error: 'name and days are required' });
   try {
@@ -40,7 +40,7 @@ router.post('/', async (req, res) => {
   }
 });
 
-router.put('/:id', async (req, res) => {
+router.put('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
   const { name, days, gracePeriodMinutes } = req.body || {};
   try {
     const updateRes = await query(
@@ -58,7 +58,7 @@ router.put('/:id', async (req, res) => {
   }
 });
 
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
   try {
     const assignedRes = await query('SELECT COUNT(*)::int AS count FROM employees WHERE shift_id = $1 AND tenant_id = $2', [req.params.id, req.tenantId]);
     if (assignedRes.rows[0].count > 0) {

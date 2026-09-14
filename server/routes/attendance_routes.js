@@ -1,6 +1,6 @@
 const express = require('express');
 const { query } = require('../config/database');
-const { verifyToken } = require('../middleware/auth');
+const { verifyToken, requireRoles } = require('../middleware/auth');
 const { tenantContext } = require('../middleware/tenant_context');
 const { ingestPunch } = require('../services/device_service');
 const { getISTDateStr, formatISTTime } = require('../utils/istTime');
@@ -50,7 +50,7 @@ router.get('/', async (req, res) => {
   }
 });
 
-router.post('/:id/correction', async (req, res) => {
+router.post('/:id/correction', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
   const { reason, proposedOut } = req.body || {};
   try {
     const result = await query(
@@ -66,7 +66,7 @@ router.post('/:id/correction', async (req, res) => {
   }
 });
 
-router.post('/:id/approve-correction', async (req, res) => {
+router.post('/:id/approve-correction', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
   try {
     const existing = await query('SELECT * FROM daily_attendance WHERE id = $1 AND tenant_id = $2', [req.params.id, req.tenantId]);
     if (existing.rows.length === 0) return res.status(404).json({ error: 'Record not found' });
@@ -178,7 +178,7 @@ router.get('/punches', async (req, res) => {
 });
 
 // 4. Web Manual Punch / Simulation (Admin or HR test)
-router.post('/manual-punch', async (req, res) => {
+router.post('/manual-punch', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
   const { employeeId, biometricPin, punchTime, punchType = 'auto', deviceId } = req.body;
 
   try {

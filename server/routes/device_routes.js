@@ -2,7 +2,7 @@ const express = require('express');
 const crypto = require('crypto');
 const { query } = require('../config/database');
 const { deviceAuth, hashApiKey } = require('../middleware/device_auth');
-const { verifyToken } = require('../middleware/auth');
+const { verifyToken, requireRoles } = require('../middleware/auth');
 const { tenantContext } = require('../middleware/tenant_context');
 const { checkDeviceQuota } = require('../middleware/quota_guard');
 const { ingestPunch } = require('../services/device_service');
@@ -125,7 +125,7 @@ router.get('/', verifyToken, tenantContext, async (req, res) => {
 
 // Register a new physical device — serial auto-generated if the caller doesn't supply
 // one (the existing Add Device form only asks for name/location/type).
-router.post('/', verifyToken, tenantContext, checkDeviceQuota, async (req, res) => {
+router.post('/', verifyToken, tenantContext, requireRoles('owner', 'admin', 'manager'), checkDeviceQuota, async (req, res) => {
   const { name, location, type, serial, serialNumber, deviceType } = req.body || {};
   const finalType = deviceType || type || 'Fingerprint';
   if (!name || !location) return res.status(400).json({ error: 'name and location are required' });
@@ -149,7 +149,7 @@ router.post('/', verifyToken, tenantContext, checkDeviceQuota, async (req, res) 
   }
 });
 
-router.put('/:id', verifyToken, tenantContext, async (req, res) => {
+router.put('/:id', verifyToken, tenantContext, requireRoles('owner', 'admin', 'manager'), async (req, res) => {
   const { status } = req.body || {};
   try {
     const result = await query(
@@ -168,7 +168,7 @@ router.put('/:id', verifyToken, tenantContext, async (req, res) => {
 // Simulate Punch (dashboard demo button) — authenticated as a normal admin user, unlike
 // the real hardware /punch endpoint above which requires a device API key. Internally
 // reuses the exact same ingestPunch logic a real device push would trigger.
-router.post('/:id/punch', verifyToken, tenantContext, async (req, res) => {
+router.post('/:id/punch', verifyToken, tenantContext, requireRoles('owner', 'admin', 'manager'), async (req, res) => {
   try {
     const deviceRes = await query('SELECT * FROM devices WHERE id = $1 AND tenant_id = $2', [req.params.id, req.tenantId]);
     if (deviceRes.rows.length === 0) return res.status(404).json({ error: 'Device not found.' });
@@ -194,7 +194,7 @@ router.post('/:id/punch', verifyToken, tenantContext, async (req, res) => {
   }
 });
 
-router.delete('/:id', verifyToken, tenantContext, async (req, res) => {
+router.delete('/:id', verifyToken, tenantContext, requireRoles('owner', 'admin', 'manager'), async (req, res) => {
   try {
     const delRes = await query('DELETE FROM devices WHERE id = $1 AND tenant_id = $2 RETURNING id', [req.params.id, req.tenantId]);
     if (delRes.rows.length === 0) return res.status(404).json({ error: 'Device not found.' });

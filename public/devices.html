@@ -32,10 +32,10 @@ async function load() {
       <p class="text-xs text-slate-400 mb-3">${d.type} · ${d.serial}</p>
       <p class="text-sm text-slate-600 mb-3">Today's throughput: <span class="font-semibold text-slate-900">${d.todaysCheckIns} check-ins</span></p>
       <div class="flex gap-2">
-        <select id="emp-select-${d.id}" class="flex-1 h-9 px-2 border border-slate-300 rounded-lg text-xs">
+        <select id="emp-select-${d.id}" onchange="updatePunchButtonLabel('${d.id}', this.value)" class="flex-1 h-9 px-2 border border-slate-300 rounded-lg text-xs">
           ${employeesCache.map(e => `<option value="${e.id}">${e.name}</option>`).join('')}
         </select>
-        <button onclick="simulatePunch('${d.id}')" class="h-9 px-3 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg whitespace-nowrap">Simulate Punch</button>
+        <button id="punch-btn-${d.id}" onclick="simulatePunch('${d.id}')" class="h-9 px-3 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg whitespace-nowrap">Punch In</button>
       </div>
       ${d.status === 'Offline' ? `<button onclick="setOnline('${d.id}')" class="mt-2 w-full h-9 bg-red-600 hover:bg-red-700 text-white text-xs font-medium rounded-lg">Mark Back Online</button>` : ''}
     </div>`).join('');
@@ -49,7 +49,7 @@ async function load() {
       <button onclick="openAddModal()" class="h-10 px-4 inline-flex items-center bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg">+ Add Device</button>
     </div>
 
-    <p class="text-xs text-slate-400 mb-4 max-w-2xl">"Simulate Punch" stands in for a real biometric machine's SDK/webhook call — in production, your fingerprint/face device pushes to this exact same <code class="bg-slate-100 px-1 rounded">POST /api/devices/:id/punch</code> endpoint when someone clocks in.</p>
+    <p class="text-xs text-slate-400 mb-4 max-w-2xl">The Punch In/Punch Out button stands in for a real biometric machine's SDK/webhook call — in production, your fingerprint/face device pushes to this exact same <code class="bg-slate-100 px-1 rounded">POST /api/devices/:id/punch</code> endpoint when someone clocks in or out.</p>
 
     <div class="grid grid-cols-3 gap-4">${cards}</div>
 
@@ -73,6 +73,23 @@ async function load() {
     </div>
   `;
   document.getElementById('add-form').addEventListener('submit', submitAdd);
+
+  // Set each device's button to reflect whether its currently-selected employee is
+  // already clocked in (Punch Out) or not (Punch In).
+  devData.devices.forEach(d => {
+    const select = document.getElementById(`emp-select-${d.id}`);
+    if (select && select.value) updatePunchButtonLabel(d.id, select.value);
+  });
+}
+
+async function updatePunchButtonLabel(deviceId, employeeId) {
+  const btn = document.getElementById(`punch-btn-${deviceId}`);
+  if (!btn || !employeeId) return;
+  const data = await Api.get(`/api/v1/attendance?employeeId=${employeeId}`);
+  const mostRecent = data.attendance[0];
+  const currentlyIn = mostRecent && mostRecent.firstIn && !mostRecent.lastOut;
+  btn.textContent = currentlyIn ? 'Punch Out' : 'Punch In';
+  btn.className = `h-9 px-3 text-white text-xs font-medium rounded-lg whitespace-nowrap ${currentlyIn ? 'bg-red-600 hover:bg-red-700' : 'bg-indigo-600 hover:bg-indigo-700'}`;
 }
 
 function openAddModal() { document.getElementById('add-modal').classList.remove('hidden'); }

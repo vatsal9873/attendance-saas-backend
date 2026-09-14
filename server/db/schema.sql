@@ -204,3 +204,19 @@ CREATE INDEX IF NOT EXISTS idx_leaves_tenant ON leave_requests(tenant_id, status
 -- ============================================================================
 ALTER TABLE daily_attendance ADD COLUMN IF NOT EXISTS proposed_out TIMESTAMPTZ;
 ALTER TABLE daily_attendance ADD COLUMN IF NOT EXISTS correction_reason TEXT;
+
+-- ============================================================================
+-- Additive migration: manual payroll approval workflow. An employee's payroll for a
+-- given month defaults to Pending; an Owner/Admin must explicitly mark it Ready before
+-- it's included in that month's paid total / finalized run.
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS payroll_approvals (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    employee_id UUID NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    period_month VARCHAR(7) NOT NULL,
+    -- 'Pending' or 'Ready'
+    status VARCHAR(20) NOT NULL DEFAULT 'Pending',
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(tenant_id, employee_id, period_month)
+);

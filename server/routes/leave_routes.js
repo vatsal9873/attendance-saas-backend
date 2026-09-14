@@ -33,7 +33,7 @@ router.get('/', async (req, res) => {
   }
 });
 
-router.post('/', async (req, res) => {
+router.post('/', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
   const { employeeId, leaveType, type, startDate, endDate, daysCount, days, reason } = req.body || {};
   const finalType = leaveType || type;
   const finalDays = daysCount !== undefined ? daysCount : days;

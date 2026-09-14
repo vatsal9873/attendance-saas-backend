@@ -3,6 +3,7 @@ const { query } = require('../config/database');
 const { verifyToken } = require('../middleware/auth');
 const { tenantContext } = require('../middleware/tenant_context');
 const { checkEmployeeQuota } = require('../middleware/quota_guard');
+const { requireRoles } = require('../middleware/auth');
 const { formatISTTime } = require('../utils/istTime');
 
 const router = express.Router();
@@ -43,7 +44,7 @@ router.get('/', async (req, res) => {
 
 // Create — empCode is auto-generated if the caller doesn't supply one (the existing
 // Add Employee form doesn't ask for it).
-router.post('/', checkEmployeeQuota, async (req, res) => {
+router.post('/', requireRoles('owner', 'admin', 'manager'), checkEmployeeQuota, async (req, res) => {
   const { empCode, name, email, phone, department, role, baseSalary = 0, shiftId, assignedDeviceId, biometricPin } = req.body || {};
   if (!name || !department || !role || !baseSalary) {
     return res.status(400).json({ error: 'name, department, role, and baseSalary are required' });
@@ -73,7 +74,7 @@ router.post('/', checkEmployeeQuota, async (req, res) => {
 // Update — builds the SET clause dynamically from whatever keys were actually sent, so
 // an explicit `{ shiftId: null }` (unassigning a shift) really sets it to NULL instead
 // of being silently ignored by a COALESCE.
-router.put('/:id', async (req, res) => {
+router.put('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
   const fieldMap = {
     name: 'name', email: 'email', phone: 'phone', department: 'department', role: 'role',
     baseSalary: 'base_salary', shiftId: 'shift_id', assignedDeviceId: 'assigned_device_id',
@@ -104,7 +105,7 @@ router.put('/:id', async (req, res) => {
   }
 });
 
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
   try {
     const delRes = await query('DELETE FROM employees WHERE id = $1 AND tenant_id = $2 RETURNING id', [req.params.id, req.tenantId]);
     if (delRes.rows.length === 0) return res.status(404).json({ error: 'Employee not found.' });

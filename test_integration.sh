@@ -173,6 +173,103 @@ SUPER_TOKEN=$(node -e "console.log(require('/tmp/r.json').token)")
 CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" $BASE/api/v1/saas/tenants -H "Authorization: Bearer $SUPER_TOKEN")
 check "superadmin lists all tenants" 200 "$CODE"
 
+echo ""
+echo "=== ROLE-BASED ACCESS CONTROL (Viewer must be read-only) ==="
+curl -s -X POST $BASE/api/v1/users -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"Viewer Test","email":"viewertest@workforceclarity.demo","password":"password123","role":"Viewer"}' > /dev/null
+curl -s -X POST $BASE/api/v1/users -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"Manager Test","email":"managertest@workforceclarity.demo","password":"password123","role":"Manager"}' > /dev/null
+VIEWER_TOKEN=$(curl -s -X POST $BASE/api/v1/auth/login -H "Content-Type: application/json" -d '{"email":"viewertest@workforceclarity.demo","password":"password123"}' | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>console.log(JSON.parse(d).token))")
+MANAGER_TOKEN=$(curl -s -X POST $BASE/api/v1/auth/login -H "Content-Type: application/json" -d '{"email":"managertest@workforceclarity.demo","password":"password123"}' | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>console.log(JSON.parse(d).token))")
+VIEWER_AUTH="Authorization: Bearer $VIEWER_TOKEN"
+MANAGER_AUTH="Authorization: Bearer $MANAGER_TOKEN"
+
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" $BASE/api/v1/employees -H "$VIEWER_AUTH")
+check "Viewer CAN still view employees" 200 "$CODE"
+
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/employees -H "$VIEWER_AUTH" -H "Content-Type: application/json" -d '{"name":"Sneaky","department":"X","role":"Y","baseSalary":10000}')
+check "Viewer CANNOT create an employee (403)" 403 "$CODE"
+
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/devices -H "$VIEWER_AUTH" -H "Content-Type: application/json" -d '{"name":"Sneaky Device","location":"X","type":"Fingerprint"}')
+check "Viewer CANNOT create a device (403)" 403 "$CODE"
+
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/shifts -H "$VIEWER_AUTH" -H "Content-Type: application/json" -d '{"name":"Sneaky Shift","days":{"mon":{"working":false},"tue":{"working":false},"wed":{"working":false},"thu":{"working":false},"fri":{"working":false},"sat":{"working":false},"sun":{"working":false}}}')
+check "Viewer CANNOT create a shift (403)" 403 "$CODE"
+
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X PUT $BASE/api/v1/company -H "$VIEWER_AUTH" -H "Content-Type: application/json" -d '{"name":"Hacked Name"}')
+check "Viewer CANNOT edit company settings (403)" 403 "$CODE"
+
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/users -H "$VIEWER_AUTH" -H "Content-Type: application/json" -d '{"name":"X","email":"vx@x.demo","password":"password123","role":"Viewer"}')
+check "Viewer CANNOT add team logins (403)" 403 "$CODE"
+
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/employees -H "$MANAGER_AUTH" -H "Content-Type: application/json" -d '{"name":"Manager Added Employee","department":"Ops","role":"Staff","baseSalary":25000}')
+check "Manager CAN still create an employee" 201 "$CODE"
+
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/users -H "$MANAGER_AUTH" -H "Content-Type: application/json" -d '{"name":"X","email":"mx@x.demo","password":"password123","role":"Viewer"}')
+check "Manager still CANNOT add team logins (owner/admin only, 403)" 403 "$CODE"
+
+echo ""
+echo "=== PAYROLL: forgot-to-punch-out loses that day's pay ==="
+# Employee 1: one complete present day, one day with firstIn but no lastOut (forgotten)
+node -e "
+const fs = require('fs');
+// no-op placeholder — real DB is pg-mem in-process, we drive this via the API instead
+"
+FORGOT_EMP_ID=$(curl -s http://localhost:3000/api/v1/employees -H "$AUTH" | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>console.log(JSON.parse(d).employees.find(e=>e.empCode==='EMP-1001').id))")
+# Punch in but never out, on a fixed date via the ADMS-style device push
+curl -s -X POST http://localhost:3000/api/v1/devices/punch -H "X-Device-Serial: BIO-ACME-01" -H "X-Device-Key: acme_device_main_gate_secret_2026" -H "Content-Type: application/json" -d "{\"biometricPin\":\"1001\",\"punchTime\":\"2026-01-05T04:00:00Z\"}" > /dev/null
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" "$BASE/api/v1/payroll?month=2026-01" -H "$AUTH")
+check "payroll computes for the forgot-to-punch-out month" 200 "$CODE"
+INCOMPLETE_COUNT=$(node -e "
+const rows = require('/tmp/r.json').rows;
+const row = rows.find(r => r.employeeId === '$FORGOT_EMP_ID');
+console.log(row ? row.daysIncomplete : 'NOT FOUND');
+")
+check "the forgotten punch-out is counted as an incomplete (unpaid) day" 1 "$INCOMPLETE_COUNT"
+
+echo ""
+echo "=== PAYROLL: off-day work pays as overtime ==="
+# Priya Sharma (EMP-1002, pin 1002) punches in on Sunday Jan 4 2026 — her shift has Sunday off
+curl -s -X POST http://localhost:3000/api/v1/devices/punch -H "X-Device-Serial: BIO-ACME-01" -H "X-Device-Key: acme_device_main_gate_secret_2026" -H "Content-Type: application/json" -d '{"biometricPin":"1002","punchTime":"2026-01-04T04:00:00Z"}' > /dev/null
+curl -s -X POST http://localhost:3000/api/v1/devices/punch -H "X-Device-Serial: BIO-ACME-01" -H "X-Device-Key: acme_device_main_gate_secret_2026" -H "Content-Type: application/json" -d '{"biometricPin":"1002","punchTime":"2026-01-04T08:00:00Z"}' > /dev/null
+OT_PAY=$(curl -s "$BASE/api/v1/payroll?month=2026-01" -H "$AUTH" | node -e "
+let d='';process.stdin.on('data',c=>d+=c);
+process.stdin.on('end',()=>{
+  const rows = JSON.parse(d).rows;
+  const row = rows.find(r => r.empCode === 'EMP-1002');
+  console.log(row ? row.overtimePay : 'NOT FOUND');
+});
+")
+echo "  -> off-day (Sunday) worker's overtime pay for the month: ₹$OT_PAY (should be > 0)"
+[ "$OT_PAY" != "0" ] && [ "$OT_PAY" != "NOT FOUND" ] && echo "PASS  off-day work correctly generates overtime pay" || { echo "FAIL  off-day work did not generate overtime pay"; FAIL=1; }
+
+echo ""
+echo "=== PAYROLL: Pending/Ready approval workflow ==="
+ALL_EMP_IDS=$(curl -s $BASE/api/v1/employees -H "$AUTH" | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>console.log(JSON.parse(d).employees.map(e=>e.id).join(',')))")
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" "$BASE/api/v1/payroll?month=2026-01" -H "$AUTH")
+PENDING_COUNT=$(node -e "console.log(require('/tmp/r.json').pendingCount)")
+check "all employees default to Pending" "$(echo $ALL_EMP_IDS | tr ',' '\n' | wc -l)" "$PENDING_COUNT"
+
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X PUT $BASE/api/v1/payroll/approve -H "$VIEWER_AUTH" -H "Content-Type: application/json" -d "{\"month\":\"2026-01\",\"employeeIds\":[\"$FORGOT_EMP_ID\"],\"status\":\"Ready\"}")
+check "Viewer CANNOT mark payroll Ready (403)" 403 "$CODE"
+
+EMP1_ID=$(echo $ALL_EMP_IDS | cut -d',' -f1)
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X PUT $BASE/api/v1/payroll/approve -H "$AUTH" -H "Content-Type: application/json" -d "{\"month\":\"2026-01\",\"employeeIds\":[\"$EMP1_ID\"],\"status\":\"Ready\"}")
+check "Owner marks one employee Ready" 200 "$CODE"
+
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" "$BASE/api/v1/payroll?month=2026-01" -H "$AUTH")
+READY_COUNT=$(node -e "console.log(require('/tmp/r.json').readyCount)")
+check "readyCount reflects exactly 1 approved employee" 1 "$READY_COUNT"
+TOTAL_MATCHES_READY_ONLY=$(node -e "
+const d = require('/tmp/r.json');
+const readyRow = d.rows.find(r => r.employeeId === '$EMP1_ID');
+console.log(d.totalPayroll === readyRow.finalSalary ? 'yes' : 'no');
+")
+check "Total Payroll reflects ONLY the Ready-marked employee's salary" "yes" "$TOTAL_MATCHES_READY_ONLY"
+
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/payroll/run -H "$AUTH" -H "Content-Type: application/json" -d '{"month":"2026-01"}')
+check "run payroll succeeds" 200 "$CODE"
+PAID_COUNT=$(node -e "console.log(require('/tmp/r.json').paidCount)")
+check "run payroll pays only the 1 Ready employee, leaves rest Pending" 1 "$PAID_COUNT"
+
 pkill -f "node server/index.js" 2>/dev/null || true
 
 echo ""

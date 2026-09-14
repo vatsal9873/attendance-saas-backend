@@ -160,5 +160,52 @@ async function authedFetch(path, session, opts = {}) {
     dom.window.close();
   }
 
+  // --- Payroll: checkbox marks an employee Ready, select-all marks everyone ---
+  {
+    const { dom, errors } = await loadPage('payroll', session);
+    const doc = dom.window.document;
+    const firstCheckbox = doc.querySelector('.row-check');
+    if (!firstCheckbox) { console.log('[FAIL] Payroll: no row checkboxes found'); allPass = false; }
+    else {
+      firstCheckbox.checked = true;
+      firstCheckbox.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 700));
+      const empId = firstCheckbox.dataset.emp;
+      const payrollRes = await authedFetch(`/api/v1/payroll?month=${new Date().toISOString().slice(0,7)}`, session);
+      const payrollData = await payrollRes.json();
+      const row = payrollData.rows.find(r => r.employeeId === empId);
+      const pass = row && row.approvalStatus === 'Ready' && errors.length === 0;
+      console.log(`[${pass ? 'PASS' : 'FAIL'}] Payroll: ticking a row's checkbox actually marks it Ready`);
+      if (errors.length) errors.forEach(e => console.log('   JS ERROR:', e));
+      allPass = allPass && pass;
+    }
+    dom.window.close();
+  }
+
+  // --- Devices: Punch In button toggles to Punch Out after clicking ---
+  {
+    // Create a brand-new employee so this test doesn't depend on punch state left over
+    // from earlier tests in this same run.
+    const newEmp = await (await authedFetch('/api/v1/employees', session, { method: 'POST', body: JSON.stringify({ name: 'Punch Toggle Test', department: 'QA', role: 'Tester', baseSalary: 20000 }) })).json();
+    const { dom, errors } = await loadPage('devices', session);
+    const doc = dom.window.document;
+    const select = doc.querySelector('select[id^="emp-select-"]');
+    select.value = newEmp.employee.id;
+    select.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 700));
+    const deviceId = select.id.replace('emp-select-', '');
+    const btn = doc.getElementById(`punch-btn-${deviceId}`);
+    const beforeLabel = btn.textContent.trim();
+    btn.click();
+    await new Promise(r => setTimeout(r, 1000));
+    const btnAfter = doc.getElementById(`punch-btn-${deviceId}`);
+    const afterLabel = btnAfter ? btnAfter.textContent.trim() : '(gone)';
+    const pass = errors.length === 0 && beforeLabel === 'Punch In' && afterLabel === 'Punch Out';
+    console.log(`[${pass ? 'PASS' : 'FAIL'}] Devices: Punch button toggles state after clicking (before="${beforeLabel}", after="${afterLabel}")`);
+    if (errors.length) errors.forEach(e => console.log('   JS ERROR:', e));
+    allPass = allPass && pass;
+    dom.window.close();
+  }
+
   console.log('\n' + (allPass ? 'ALL BUTTON CLICK TESTS PASSED' : 'SOME BUTTON CLICK TESTS FAILED'));
 })();

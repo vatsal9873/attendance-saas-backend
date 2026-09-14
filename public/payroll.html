@@ -20,30 +20,37 @@ function currentMonth() {
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
 }
 let selectedMonth = currentMonth();
+let currentRows = [];
 
 async function load() {
   const el = document.getElementById('page-content');
   const data = await Api.get(`/api/v1/payroll?month=${selectedMonth}`);
+  currentRows = data.rows;
+  const me = Api.user();
+  const canApprove = me && ['Owner', 'Admin'].includes(me.role);
 
   const rows = data.rows.map(r => `
-    <tr class="border-b border-slate-100">
+    <tr class="border-b border-slate-100 ${r.flagged ? 'bg-amber-50/40' : ''}">
+      <td class="py-3 px-4">
+        <input type="checkbox" class="row-check" data-emp="${r.employeeId}" ${r.approvalStatus === 'Ready' ? 'checked' : ''} ${canApprove ? '' : 'disabled'} onchange="toggleOne(this)" />
+      </td>
       <td class="py-3 px-4">
         <div class="font-medium text-slate-900">${r.employeeName}</div>
         <div class="text-xs text-slate-400">${r.empCode} · ${r.department}</div>
       </td>
       <td class="py-3 px-4 text-sm text-slate-600">₹${r.baseSalary.toLocaleString('en-IN')}</td>
-      <td class="py-3 px-4 text-sm text-slate-600">${r.daysPresent} days</td>
+      <td class="py-3 px-4 text-sm text-slate-600">${r.daysPresent} days${r.daysIncomplete ? ` <span class="text-amber-600" title="Forgot to punch out">(${r.daysIncomplete} incomplete)</span>` : ''}</td>
       <td class="py-3 px-4 text-sm ${r.deductions ? 'text-red-600' : 'text-slate-400'}">${r.deductions ? '-₹'+r.deductions.toLocaleString('en-IN') : '₹0'}</td>
       <td class="py-3 px-4 text-sm ${r.overtimePay ? 'text-emerald-600' : 'text-slate-400'}">${r.overtimePay ? '+₹'+r.overtimePay.toLocaleString('en-IN') : '₹0'}</td>
       <td class="py-3 px-4 text-sm font-semibold text-slate-900">₹${r.finalSalary.toLocaleString('en-IN')}</td>
-      <td class="py-3 px-4"><span class="text-xs px-2 py-0.5 rounded-full ${r.status==='Ready'?'bg-emerald-50 text-emerald-700':'bg-amber-50 text-amber-700'}">${r.status}</span></td>
+      <td class="py-3 px-4"><span class="text-xs px-2 py-0.5 rounded-full ${r.approvalStatus === 'Ready' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}">${r.approvalStatus}</span></td>
     </tr>`).join('');
 
   el.innerHTML = `
     <div class="flex items-center justify-between mb-6">
       <div>
         <h1 class="text-2xl font-bold text-slate-900">Payroll</h1>
-        <p class="text-sm text-slate-500">Salaries calculated automatically from attendance and leave records</p>
+        <p class="text-sm text-slate-500">Only rows marked <b>Ready</b> are included in the paid total. Tick the checkbox once you've reviewed an employee's month.</p>
       </div>
       <div class="flex items-center gap-2">
         <input id="month-input" type="month" value="${selectedMonth}" class="h-10 px-3 border border-slate-300 rounded-lg text-sm" />
@@ -52,31 +59,56 @@ async function load() {
     </div>
 
     <div class="grid grid-cols-4 gap-4 mb-6">
-      <div class="bg-white border border-slate-200 rounded-xl p-5"><p class="text-xs text-slate-500 mb-1">Total Payroll</p><p class="text-2xl font-bold text-slate-900">₹${data.totalPayroll.toLocaleString('en-IN')}</p></div>
+      <div class="bg-white border border-slate-200 rounded-xl p-5"><p class="text-xs text-slate-500 mb-1">Total Payroll (Ready only)</p><p class="text-2xl font-bold text-slate-900">₹${data.totalPayroll.toLocaleString('en-IN')}</p></div>
       <div class="bg-white border border-slate-200 rounded-xl p-5"><p class="text-xs text-slate-500 mb-1">Ready</p><p class="text-2xl font-bold text-emerald-600">${data.readyCount}</p></div>
-      <div class="bg-white border border-slate-200 rounded-xl p-5"><p class="text-xs text-slate-500 mb-1">Needs Review</p><p class="text-2xl font-bold text-amber-600">${data.needsReviewCount}</p></div>
+      <div class="bg-white border border-slate-200 rounded-xl p-5"><p class="text-xs text-slate-500 mb-1">Pending</p><p class="text-2xl font-bold text-amber-600">${data.pendingCount}</p></div>
       <div class="bg-white border border-slate-200 rounded-xl p-5"><p class="text-xs text-slate-500 mb-1">Status</p><p class="text-2xl font-bold ${data.locked ? 'text-indigo-600' : 'text-slate-400'}">${data.locked ? 'Locked' : 'Draft'}</p></div>
     </div>
 
     <div class="bg-white border border-slate-200 rounded-xl overflow-hidden">
       <table class="w-full text-left">
         <thead class="bg-slate-50 text-xs uppercase text-slate-500">
-          <tr><th class="py-3 px-4">Employee</th><th class="py-3 px-4">Base Salary</th><th class="py-3 px-4">Days Present</th><th class="py-3 px-4">Deductions</th><th class="py-3 px-4">Overtime</th><th class="py-3 px-4">Final Salary</th><th class="py-3 px-4">Status</th></tr>
+          <tr>
+            <th class="py-3 px-4"><input type="checkbox" id="select-all" ${canApprove ? '' : 'disabled'} onchange="toggleAll(this)" /></th>
+            <th class="py-3 px-4">Employee</th><th class="py-3 px-4">Base Salary</th><th class="py-3 px-4">Days Present</th><th class="py-3 px-4">Deductions</th><th class="py-3 px-4">Overtime</th><th class="py-3 px-4">Final Salary</th><th class="py-3 px-4">Status</th>
+          </tr>
         </thead>
         <tbody>${rows}</tbody>
       </table>
     </div>
+    ${!canApprove ? '<p class="text-xs text-slate-400 mt-2">Only an Owner or Admin can mark payroll rows Ready.</p>' : ''}
   `;
 
-  document.getElementById('month-input').addEventListener('change', (e) => {
-    selectedMonth = e.target.value;
-    load();
-  });
+  const monthInput = document.getElementById('month-input');
+  if (monthInput) monthInput.addEventListener('change', (e) => { selectedMonth = e.target.value; load(); });
+  const selectAll = document.getElementById('select-all');
+  if (selectAll) {
+    const allChecked = data.rows.length > 0 && data.rows.every(r => r.approvalStatus === 'Ready');
+    selectAll.checked = allChecked;
+  }
+}
+
+async function setApproval(employeeIds, status) {
+  await Api.put('/api/v1/payroll/approve', { month: selectedMonth, employeeIds, status });
+}
+
+async function toggleOne(checkbox) {
+  const empId = checkbox.dataset.emp;
+  await setApproval([empId], checkbox.checked ? 'Ready' : 'Pending');
+  load();
+}
+
+async function toggleAll(checkbox) {
+  const allIds = currentRows.map(r => r.employeeId);
+  await setApproval(allIds, checkbox.checked ? 'Ready' : 'Pending');
+  load();
 }
 
 async function runPayroll() {
-  await Api.post('/api/v1/payroll/run', { month: selectedMonth });
-  alert('Payroll run and locked for ' + selectedMonth);
+  const res = await Api.post('/api/v1/payroll/run', { month: selectedMonth });
+  let msg = `Payroll run for ${selectedMonth}: ${res.paidCount} employee(s) paid.`;
+  if (res.pendingCount > 0) msg += `\n${res.pendingCount} still Pending, excluded from this run: ${res.pendingEmployees.join(', ')}`;
+  alert(msg);
   load();
 }
 
