@@ -47,6 +47,12 @@ const Api = (() => {
     const headers = {};
     if (token()) headers['Authorization'] = 'Bearer ' + token();
     const res = await fetch(path, { headers });
+    if (res.status === 401) { clearSession(); window.location.href = 'login.html'; throw new Error('Not authenticated'); }
+    if (!res.ok) {
+      let msg = 'Download failed';
+      try { msg = (await res.json()).error || msg; } catch {}
+      throw new Error(msg);
+    }
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

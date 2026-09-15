@@ -13,6 +13,7 @@
 <div id="app-shell"></div>
 
 <script src="js/api.js"></script>
+<script src="js/ui.js"></script>
 <script src="js/shell.js"></script>
 <script>
 const ROLE_INFO = {
@@ -24,9 +25,11 @@ const ROLE_INFO = {
 
 async function load() {
   const el = document.getElementById('page-content');
-  const [companyData, usersData] = await Promise.all([
+  const [companyData, usersData, subscriptionData, branchesData] = await Promise.all([
     Api.get('/api/v1/company'),
     Api.get('/api/v1/users'),
+    Api.get('/api/v1/subscription'),
+    Api.get('/api/v1/branches'),
   ]);
   const c = companyData.company;
   const pct = Math.round((companyData.activeStaffCount / c.maxStaff) * 100);
@@ -36,12 +39,12 @@ async function load() {
   const userRows = usersData.users.map(u => `
     <tr class="border-b border-slate-100">
       <td class="py-3 px-4">
-        <div class="font-medium text-slate-900">${u.name}${u.id === me.id ? ' <span class="text-xs text-slate-400">(you)</span>' : ''}</div>
-        <div class="text-xs text-slate-400">${u.email}</div>
+        <div class="font-medium text-slate-900">${esc(u.name)}${u.id === me.id ? ' <span class="text-xs text-slate-400">(you)</span>' : ''}</div>
+        <div class="text-xs text-slate-400">${esc(u.email)}</div>
       </td>
-      <td class="py-3 px-4 text-sm text-slate-600">${u.title || '—'}</td>
+      <td class="py-3 px-4 text-sm text-slate-600">${esc(u.title || '—')}</td>
       <td class="py-3 px-4">
-        <span class="text-xs px-2 py-0.5 rounded-full ${(ROLE_INFO[u.role]||{}).color || 'bg-slate-100 text-slate-600'}">${u.role}</span>
+        <span class="text-xs px-2 py-0.5 rounded-full ${(ROLE_INFO[u.role]||{}).color || 'bg-slate-100 text-slate-600'}">${esc(u.role)}</span>
       </td>
       <td class="py-3 px-4 text-right">
         ${canManageAccess && u.id !== me.id ? `<button onclick="revokeAccess('${u.id}', '${u.name.replace(/'/g,"\\'")}')" class="text-xs text-red-600 font-medium">Revoke Access</button>` : ''}
@@ -52,17 +55,17 @@ async function load() {
     <h1 class="text-2xl font-bold text-slate-900 mb-1">Settings</h1>
     <p class="text-sm text-slate-500 mb-6">Manage your company profile, subscription, and team access</p>
 
-    <div class="grid grid-cols-2 gap-6 mb-8">
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
       <div class="bg-white border border-slate-200 rounded-xl p-5">
         <h2 class="font-semibold text-slate-900 mb-4">Company Profile</h2>
         <form id="company-form" class="space-y-3">
           <div>
             <label class="text-xs text-slate-500 block mb-1">Company Name</label>
-            <input name="name" value="${c.name}" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+            <input name="name" value="${esc(c.name)}" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
           </div>
           <div>
             <label class="text-xs text-slate-500 block mb-1">Billing Address</label>
-            <input name="billingAddress" value="${c.billingAddress}" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+            <input name="billingAddress" value="${esc(c.billingAddress)}" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
           </div>
           <button type="submit" class="h-10 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg">Save Changes</button>
           <p id="saved-msg" class="text-sm text-emerald-600 hidden">Saved ✓</p>
@@ -71,8 +74,8 @@ async function load() {
 
       <div class="bg-indigo-600 text-white rounded-xl p-5">
         <div class="flex items-center justify-between mb-3">
-          <span class="text-xs font-semibold bg-white/20 px-2 py-0.5 rounded-full">${c.plan} Plan</span>
-          <span class="text-xs text-indigo-200">Renews ${c.renewsOn}</span>
+          <span class="text-xs font-semibold bg-white/20 px-2 py-0.5 rounded-full">${esc(c.plan)} Plan</span>
+          <span class="text-xs text-indigo-200">Renews ${esc(c.renewsOn)}</span>
         </div>
         <p class="text-3xl font-bold mb-1">₹${c.monthlyPrice.toLocaleString('en-IN')}<span class="text-sm font-normal">/month</span></p>
         <p class="text-sm text-indigo-100 mb-4">Includes up to ${c.maxStaff} staff members</p>
@@ -83,6 +86,24 @@ async function load() {
       </div>
     </div>
 
+    <div class="bg-white border border-slate-200 rounded-xl p-5 mb-8">
+      <div class="flex items-center justify-between mb-4">
+        <div><h2 class="font-semibold text-slate-900">Subscription</h2><p class="text-xs text-slate-500">Manage your plan and workforce limits</p></div>
+        ${canManageAccess && me.role === 'Owner' ? `<select id="plan-select" class="h-10 px-3 border border-slate-300 rounded-lg text-sm">${subscriptionData.subscription.plan ? ['free','starter','pro','enterprise'].map(p => `<option value="${p}" ${subscriptionData.subscription.plan.id===p?'selected':''}>${p[0].toUpperCase()+p.slice(1)}</option>`).join('') : ''}</select><button id="plan-btn" class="h-10 px-4 bg-indigo-600 text-white rounded-lg text-sm font-medium">Change Plan</button>` : ''}
+      </div>
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+        <div class="bg-slate-50 rounded-lg p-3"><div class="text-xs text-slate-500">Status</div><div class="font-semibold">${esc(subscriptionData.subscription.status || '—')}</div></div>
+        <div class="bg-slate-50 rounded-lg p-3"><div class="text-xs text-slate-500">Billing</div><div class="font-semibold">₹${Number(subscriptionData.subscription.amount||0).toLocaleString('en-IN')} / ${esc(subscriptionData.subscription.billingCycle||'month')}</div></div>
+        <div class="bg-slate-50 rounded-lg p-3"><div class="text-xs text-slate-500">Employees</div><div class="font-semibold">${companyData.activeStaffCount} / ${c.maxStaff}</div></div>
+        <div class="bg-slate-50 rounded-lg p-3"><div class="text-xs text-slate-500">Devices</div><div class="font-semibold">${subscriptionData.subscription.maxDevices ?? c.maxDevices ?? '—'}</div></div>
+      </div>
+    </div>
+
+    <div class="bg-white border border-slate-200 rounded-xl p-5 mb-8">
+      <div class="flex items-center justify-between mb-4"><div><h2 class="font-semibold text-slate-900">Branches</h2><p class="text-xs text-slate-500">Separate locations under this company</p></div>${canManageAccess ? '<button id="add-branch-btn" class="h-9 px-3 bg-slate-900 text-white rounded-lg text-sm">+ Add Branch</button>' : ''}</div>
+      <div id="branch-list" class="grid grid-cols-1 md:grid-cols-2 gap-3">${branchesData.branches.length ? branchesData.branches.map(b => `<div class="border border-slate-200 rounded-lg p-3"><div class="font-medium">${esc(b.name)}</div><div class="text-xs text-slate-500">${esc(b.code)} · ${b.employeeCount||0} active employees</div></div>`).join('') : '<p class="text-sm text-slate-400">No branches yet.</p>'}</div>
+    </div>
+
     <div class="flex items-center justify-between mb-3">
       <div>
         <h2 class="font-semibold text-slate-900">Team &amp; Access</h2>
@@ -91,7 +112,7 @@ async function load() {
       ${canManageAccess ? `<button onclick="openAddModal()" class="h-10 px-4 inline-flex items-center bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg">+ Add Team Member</button>` : ''}
     </div>
 
-    <div class="bg-white border border-slate-200 rounded-xl overflow-hidden mb-2">
+    <div class="bg-white border border-slate-200 rounded-xl overflow-hidden overflow-x-auto mb-2">
       <table class="w-full text-left">
         <thead class="bg-slate-50 text-xs uppercase text-slate-500">
           <tr><th class="py-3 px-4">Name</th><th class="py-3 px-4">Title</th><th class="py-3 px-4">Role</th><th class="py-3 px-4"></th></tr>
@@ -131,10 +152,27 @@ async function load() {
   document.getElementById('company-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(e.target).entries());
-    await Api.put('/api/v1/company', body);
+    const button = e.submitter; UI.setBusy(button, true, 'Saving…');
+    try { await Api.put('/api/v1/company', body); } catch (err) { UI.toast(err.message, 'error'); return; } finally { UI.setBusy(button, false); }
     const msg = document.getElementById('saved-msg');
     msg.classList.remove('hidden');
     setTimeout(() => msg.classList.add('hidden'), 2000);
+  });
+
+  const planBtn = document.getElementById('plan-btn');
+  if (planBtn) planBtn.addEventListener('click', async () => {
+    const planTier = document.getElementById('plan-select').value;
+    if (!confirm(`Change your company plan to ${planTier}?`)) return;
+    UI.setBusy(planBtn, true, 'Changing…');
+    try { await Api.post('/api/v1/subscription/change-plan', { planTier }); UI.toast('Plan updated.'); load(); }
+    catch (err) { UI.toast(err.message, 'error'); } finally { UI.setBusy(planBtn, false); }
+  });
+  const addBranchBtn = document.getElementById('add-branch-btn');
+  if (addBranchBtn) addBranchBtn.addEventListener('click', async () => {
+    const name = prompt('Branch name:'); if (!name) return;
+    const code = prompt('Branch code (unique):'); if (!code) return;
+    try { await Api.post('/api/v1/branches', { name, code }); UI.toast('Branch created.'); load(); }
+    catch (err) { UI.toast(err.message, 'error'); }
   });
 
   const addForm = document.getElementById('add-form');
@@ -159,17 +197,18 @@ async function submitAdd(e) {
   }
 }
 
-async function revokeAccess(id, name) {
-  if (!confirm(`Revoke ${name}'s access to this dashboard? They will no longer be able to log in.`)) return;
+async function revokeAccess(id) {
+  if (!confirm("Revoke this team member's dashboard access? They will no longer be able to log in.")) return;
   try {
     await Api.del(`/api/v1/users/${id}`);
+    UI.toast('Access revoked.');
     load();
   } catch (err) {
-    alert(err.message);
+    UI.toast(err.message, 'error');
   }
 }
 
-load();
+UI.run(() => load());
 </script>
 </body>
 </html>

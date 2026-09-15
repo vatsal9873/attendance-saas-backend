@@ -1,5 +1,6 @@
 const { Server } = require('socket.io');
 const jwt = require('jsonwebtoken');
+const { query } = require('../config/database');
 const { JWT_SECRET } = require('../middleware/auth');
 
 let io = null;
@@ -9,29 +10,26 @@ function init(httpServer) {
 
   io = new Server(httpServer, {
     cors: {
-      origin: '*', // Allow all origins (web dashboards, mobile apps, local agents)
-      methods: ['GET', 'POST']
+      // The dashboard is served by this same Express server; do not expose Socket.IO to arbitrary origins.
+      origin: false
     },
     transports: ['websocket', 'polling']
   });
 
   // Socket authentication and room assignment
-  io.use((socket, next) => {
+  io.use(async (socket, next) => {
     const token = socket.handshake.auth?.token || socket.handshake.query?.token;
-    if (!token) {
-      // Allow unauthenticated connection only if tenantId is explicitly provided for public display, or reject
-      const fallbackTenant = socket.handshake.auth?.tenantId || socket.handshake.query?.tenantId;
-      if (fallbackTenant) {
-        socket.tenantId = fallbackTenant;
-        return next();
-      }
-      return next(new Error('Authentication token or tenantId required'));
-    }
-
+    if (!token) return next(new Error('Authentication token required'));
     try {
       const decoded = jwt.verify(token, JWT_SECRET);
-      socket.user = decoded;
-      socket.tenantId = decoded.tenantId;
+      if (!decoded.id || !decoded.role) return next(new Error('Invalid authentication token'));
+      const userRes = await query('SELECT id, tenant_id, role, is_active, auth_version FROM users WHERE id = $1', [decoded.id]);
+      if (!userRes.rows.length || !userRes.rows[0].is_active) return next(new Error('User account inactive'));
+      const u = userRes.rows[0];
+      if (Number(u.auth_version || 0) !== Number(decoded.authVersion || 0)) return next(new Error('Session revoked'));
+      if (u.role !== decoded.role || (u.tenant_id || null) !== (decoded.tenantId || null)) return next(new Error('Session no longer valid'));
+      socket.user = { ...decoded, tenantId: u.tenant_id || null, role: u.role };
+      socket.tenantId = u.tenant_id || null;
       next();
     } catch (err) {
       next(new Error('Invalid authentication token'));

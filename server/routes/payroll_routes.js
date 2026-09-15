@@ -1,159 +1,93 @@
-// Payroll: computed live from real daily_attendance + leave_requests. Deductions cover
-// unapproved absences AND forgotten punch-outs (an incomplete day isn't a paid day —
-// see computeRow). Overtime pays 1.5x against each day's actual expected length, so
-// half-days get a correctly shorter baseline, and work on an off-day (0 expected
-// minutes) counts entirely as overtime.
-//
-// Approval workflow: every employee's payroll for a month defaults to Pending. An
-// Owner/Admin must explicitly mark rows Ready (individually or via select-all) before
-// they're included in that month's paid total or a finalized run.
+// Payroll calculation: schedule-aware, leave-aware and deterministic for a completed month.
 const express = require('express');
 const { query } = require('../config/database');
 const { verifyToken, requireRoles } = require('../middleware/auth');
 const { tenantContext } = require('../middleware/tenant_context');
-const { getISTMonthStr } = require('../utils/istTime');
+const { getISTMonthStr, getISTDateStr } = require('../utils/istTime');
 
 const router = express.Router();
 router.use(verifyToken, tenantContext);
 
 function monthRange(month) {
-  const [y, m] = month.split('-').map(Number);
+  if (!/^\d{4}-\d{2}$/.test(month)) throw new Error('Invalid payroll month.');
+  const [y,m] = month.split('-').map(Number);
   const start = `${month}-01`;
-  const end = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`;
+  const end = m === 12 ? `${y+1}-01-01` : `${y}-${String(m+1).padStart(2,'0')}-01`;
   return { start, end };
 }
-
-function computeRow(emp, monthAttendance, approvedLeaveDays) {
-  // A "Present/Late/Half Day" record with no last_out means the employee forgot to punch
-  // out — it doesn't count as a completed, paid day. It's treated like an unpaid absence
-  // for salary purposes (the Attendance Records correction workflow is the intended fix
-  // for a genuine mistake, not automatic forgiveness here).
-  const complete = monthAttendance.filter(a => (a.status === 'Present' || a.status === 'Late' || a.status === 'Half Day') && a.last_out);
-  const incomplete = monthAttendance.filter(a => (a.status === 'Present' || a.status === 'Late' || a.status === 'Half Day') && !a.last_out);
-  const absent = monthAttendance.filter(a => a.status === 'Absent');
-  const totalLogged = monthAttendance.length || 26;
-  const baseSalary = Number(emp.base_salary);
-  const perDayRate = baseSalary / totalLogged;
-
-  const overtimeMinutes = monthAttendance.reduce((sum, a) => sum + (a.overtime_minutes || 0), 0);
-  const overtimeHours = overtimeMinutes / 60;
-  const hourlyRate = baseSalary / totalLogged / 8;
-  const overtimePay = Math.round(overtimeHours * hourlyRate * 1.5);
-
-  const unpaidDays = Math.max(0, (absent.length + incomplete.length) - approvedLeaveDays);
-  const deductions = Math.round(unpaidDays * perDayRate);
-  const finalSalary = Math.round(baseSalary - deductions + overtimePay);
-  const flagged = absent.length > 2 || incomplete.length > 0 || overtimeHours > 10;
-
-  return {
-    employeeId: emp.id, employeeName: emp.name, empCode: emp.emp_code, department: emp.department,
-    baseSalary, daysPresent: complete.length, daysAbsent: absent.length, daysIncomplete: incomplete.length,
-    deductions, overtimePay, overtimeHours: Math.round(overtimeHours * 10) / 10,
-    finalSalary, flagged,
-  };
+function parseSchedule(raw) { try { return typeof raw === 'string' ? JSON.parse(raw) : (raw || {}); } catch { return {}; } }
+function dateRange(start, endExclusive) {
+  const out=[]; const d=new Date(`${start}T12:00:00Z`); const end=new Date(`${endExclusive}T12:00:00Z`);
+  while(d<end){ out.push(d.toISOString().slice(0,10)); d.setUTCDate(d.getUTCDate()+1); } return out;
 }
+function dayKey(dateStr){ return ['sun','mon','tue','wed','thu','fri','sat'][new Date(`${dateStr}T12:00:00Z`).getUTCDay()]; }
+function minutes(t){ const m=/^(\d{2}):(\d{2})$/.exec(String(t||'')); if(!m)return 0; return Number(m[1])*60+Number(m[2]); }
+function expectedFor(schedule,dateStr){ const r=schedule[dayKey(dateStr)]||{}; if(!r.working)return 0; const s=minutes(r.start||'09:00'), e=minutes(r.end||'18:00'); return e>=s?e-s:1440-s+e; }
+function workDays(schedule, dates){ return dates.filter(d=>expectedFor(schedule,d)>0); }
+function overlapLeaveDays(leaves, dateStr){
+  return leaves.filter(l=>l.start_date <= dateStr && l.end_date >= dateStr).reduce((sum,l)=>sum+Number(l.days_count||0)/Math.max(1, inclusiveDays(l.start_date,l.end_date)),0);
+}
+function inclusiveDays(a,b){ return Math.round((new Date(`${a}T12:00:00Z`)-new Date(`${b}T12:00:00Z`))/86400000)*-1+1; }
 
-async function computeAllRows(tenantId, month) {
-  const { start, end } = monthRange(month);
-  const employeesRes = await query('SELECT * FROM employees WHERE tenant_id = $1 AND status = $2', [tenantId, 'Active']);
-  const attendanceRes = await query(
-    `SELECT * FROM daily_attendance WHERE tenant_id = $1 AND work_date >= $2 AND work_date < $3`,
-    [tenantId, start, end]
-  );
-  const leaveRes = await query(
-    `SELECT employee_id, SUM(days_count) AS days FROM leave_requests
-     WHERE tenant_id = $1 AND status = 'Approved' AND start_date >= $2 AND start_date < $3
-     GROUP BY employee_id`,
-    [tenantId, start, end]
-  );
-  const approvalsRes = await query(
-    `SELECT employee_id, status FROM payroll_approvals WHERE tenant_id = $1 AND period_month = $2`,
-    [tenantId, month]
-  );
-  const leaveByEmployee = {};
-  leaveRes.rows.forEach(r => { leaveByEmployee[r.employee_id] = Number(r.days); });
-  const approvalByEmployee = {};
-  approvalsRes.rows.forEach(r => { approvalByEmployee[r.employee_id] = r.status; });
+function computeRow(emp, attendance, leaves, monthDates, effectiveDates) {
+  const schedule=parseSchedule(emp.schedule);
+  const scheduledDays=workDays(schedule,effectiveDates);
+  const paidLeaveDates = new Set();
+  const unpaidLeaveDates = new Set();
+  leaves.filter(l=>l.status==='Approved').forEach(l=>{
+    dateRange(l.start_date,l.end_dateNext || nextDate(l.end_date)).forEach(d=>{
+      if (!scheduledDays.includes(d)) return;
+      if (l.leave_type === 'Unpaid Leave') unpaidLeaveDates.add(d); else paidLeaveDates.add(d);
+    });
+  });
+  const attendanceByDate=new Map(attendance.map(a=>[a.work_date,a]));
+  let present=0, half=0, absent=0, incomplete=0, leave=0, overtimeMinutes=0;
+  let deductionUnits=0;
+  for(const d of scheduledDays){
+    const a=attendanceByDate.get(d);
+    if(paidLeaveDates.has(d)){ leave++; continue; }
+    if(unpaidLeaveDates.has(d)){ leave++; deductionUnits += 1; continue; }
+    if(!a){ absent++; deductionUnits += 1; continue; }
+    if(a.status==='On Leave'){ leave++; deductionUnits += 1; continue; }
+    if(['Present','Late'].includes(a.status)){ if(a.last_out) present++; else { incomplete++; deductionUnits += 1; } }
+    else if(a.status==='Half Day'){ if(a.last_out) { half++; deductionUnits += 0.5; } else { incomplete++; deductionUnits += 1; } }
+    else if(a.status==='Absent'){ absent++; deductionUnits += 1; }
+    overtimeMinutes += Number(a.overtime_minutes||0);
+  }
+  const workingDayCount=Math.max(1, scheduledDays.length);
+  const perDay=Number(emp.base_salary)/workingDayCount;
+  const hourly=perDay/8;
+  const overtimeHours=overtimeMinutes/60;
+  const overtimePay=Math.round(overtimeHours*hourly*1.5);
+  const deductions=Math.round(deductionUnits*perDay);
+  const finalSalary=Math.max(0,Math.round(Number(emp.base_salary)-deductions+overtimePay));
+  return {employeeId:emp.id,employeeName:emp.name,empCode:emp.emp_code,department:emp.department,
+    baseSalary:Number(emp.base_salary),scheduledDays:scheduledDays.length,daysPresent:present,daysHalf:half,daysAbsent:absent,
+    daysLeave:leave,daysIncomplete:incomplete,deductionUnits:Math.round(deductionUnits*10)/10,deductions,overtimePay,overtimeHours:Math.round(overtimeHours*10)/10,
+    finalSalary,flagged:absent>2||incomplete>0||overtimeHours>10};
+}
+function nextDate(dateStr){ const d=new Date(`${dateStr}T12:00:00Z`); d.setUTCDate(d.getUTCDate()+1); return d.toISOString().slice(0,10); }
 
-  return employeesRes.rows.map(emp => {
-    const empAttendance = attendanceRes.rows.filter(a => a.employee_id === emp.id);
-    const row = computeRow(emp, empAttendance, leaveByEmployee[emp.id] || 0);
-    return { ...row, approvalStatus: approvalByEmployee[emp.id] || 'Pending' };
+async function computeAllRows(tenantId,month){
+  const {start,end}=monthRange(month);
+  const today=getISTDateStr();
+  // Never deduct future days if payroll is previewed for the current month.
+  const effectiveEnd=end>today?nextDate(today):end;
+  const monthDates=dateRange(start,end);
+  const effectiveDates=dateRange(start,effectiveEnd);
+  const employeesRes=await query(`SELECT e.*, s.schedule FROM employees e LEFT JOIN shifts s ON e.shift_id=s.id WHERE e.tenant_id=$1 AND e.status='Active'`,[tenantId]);
+  const attendanceRes=await query(`SELECT * FROM daily_attendance WHERE tenant_id=$1 AND work_date >= $2 AND work_date < $3`,[tenantId,start,end]);
+  const leaveRes=await query(`SELECT employee_id,start_date,end_date,days_count,status FROM leave_requests
+    WHERE tenant_id=$1 AND status='Approved' AND start_date < $3 AND end_date >= $2`,[tenantId,start,end]);
+  const approvalsRes=await query(`SELECT employee_id,status FROM payroll_approvals WHERE tenant_id=$1 AND period_month=$2`,[tenantId,month]);
+  const approvalByEmployee={}; approvalsRes.rows.forEach(r=>approvalByEmployee[r.employee_id]=r.status);
+  return employeesRes.rows.map(emp=>{
+    const row=computeRow(emp,attendanceRes.rows.filter(a=>a.employee_id===emp.id),leaveRes.rows.filter(l=>l.employee_id===emp.id),monthDates,effectiveDates);
+    return {...row,approvalStatus:approvalByEmployee[emp.id]||'Pending'};
   });
 }
 
-router.get('/', async (req, res) => {
-  const month = req.query.month || getISTMonthStr();
-  try {
-    const rows = await computeAllRows(req.tenantId, month);
-    const readyRows = rows.filter(r => r.approvalStatus === 'Ready');
-    const lockedRes = await query('SELECT id FROM payroll_runs WHERE tenant_id = $1 AND period_month = $2', [req.tenantId, month]);
-    res.json({
-      month, locked: lockedRes.rows.length > 0,
-      totalPayroll: readyRows.reduce((s, r) => s + r.finalSalary, 0),
-      readyCount: readyRows.length,
-      pendingCount: rows.length - readyRows.length,
-      flaggedCount: rows.filter(r => r.flagged).length,
-      rows,
-    });
-  } catch (err) {
-    console.error('[Payroll Preview Error]', err);
-    res.status(500).json({ error: 'Failed to compute payroll.' });
-  }
-});
-
-// Mark one or more employees' payroll Ready or back to Pending for a given month.
-// Supports the select-all / bulk-approve action on the Payroll page.
-router.put('/approve', requireRoles('owner', 'admin'), async (req, res) => {
-  const { month, employeeIds, status } = req.body || {};
-  if (!month || !Array.isArray(employeeIds) || employeeIds.length === 0) {
-    return res.status(400).json({ error: 'month and a non-empty employeeIds array are required' });
-  }
-  if (!['Ready', 'Pending'].includes(status)) return res.status(400).json({ error: 'status must be "Ready" or "Pending"' });
-
-  try {
-    for (const employeeId of employeeIds) {
-      await query(
-        `INSERT INTO payroll_approvals (tenant_id, employee_id, period_month, status, updated_at)
-         VALUES ($1, $2, $3, $4, NOW())
-         ON CONFLICT (tenant_id, employee_id, period_month)
-         DO UPDATE SET status = $4, updated_at = NOW()`,
-        [req.tenantId, employeeId, month, status]
-      );
-    }
-    res.json({ updated: employeeIds.length, status });
-  } catch (err) {
-    console.error('[Payroll Approve Error]', err);
-    res.status(500).json({ error: 'Failed to update payroll approval status.' });
-  }
-});
-
-router.post('/run', requireRoles('owner', 'admin'), async (req, res) => {
-  const month = req.body.month || getISTMonthStr();
-  try {
-    const rows = await computeAllRows(req.tenantId, month);
-    const readyRows = rows.filter(r => r.approvalStatus === 'Ready');
-    const pendingRows = rows.filter(r => r.approvalStatus !== 'Ready');
-    const total = readyRows.reduce((s, r) => s + r.finalSalary, 0);
-
-    const result = await query(
-      `INSERT INTO payroll_runs (tenant_id, period_month, total_payout, status, summary, finalized_at)
-       VALUES ($1, $2, $3, 'Finalized', $4, NOW())
-       ON CONFLICT (tenant_id, period_month)
-       DO UPDATE SET total_payout = $3, summary = $4, finalized_at = NOW()
-       RETURNING *`,
-      [req.tenantId, month, total, JSON.stringify(readyRows)]
-    );
-    res.json({
-      payrollRun: result.rows[0],
-      paidCount: readyRows.length,
-      pendingCount: pendingRows.length,
-      pendingEmployees: pendingRows.map(r => r.employeeName),
-    });
-  } catch (err) {
-    console.error('[Payroll Run Error]', err);
-    res.status(500).json({ error: 'Failed to run payroll.' });
-  }
-});
-
-module.exports = router;
+router.get('/',async(req,res)=>{ const month=req.query.month||getISTMonthStr(); try{ const rows=await computeAllRows(req.tenantId,month); const ready=rows.filter(r=>r.approvalStatus==='Ready'); const locked=await query('SELECT id FROM payroll_runs WHERE tenant_id=$1 AND period_month=$2',[req.tenantId,month]); res.json({month,locked:locked.rows.length>0,totalPayroll:ready.reduce((s,r)=>s+r.finalSalary,0),readyCount:ready.length,pendingCount:rows.length-ready.length,flaggedCount:rows.filter(r=>r.flagged).length,rows}); }catch(err){console.error('[Payroll Preview Error]',err);res.status(400).json({error:err.message||'Failed to compute payroll.'});}});
+router.put('/approve',requireRoles('owner','admin'),async(req,res)=>{const{month,employeeIds,status}=req.body||{};if(!/^\d{4}-\d{2}$/.test(month)||!Array.isArray(employeeIds)||!employeeIds.length)return res.status(400).json({error:'month and a non-empty employeeIds array are required'});if(!['Ready','Pending'].includes(status))return res.status(400).json({error:'status must be "Ready" or "Pending"'});try{const valid=await query(`SELECT id FROM employees WHERE tenant_id=$1 AND status='Active' AND id = ANY($2::uuid[])`,[req.tenantId,employeeIds]);if(valid.rows.length!==employeeIds.length)return res.status(400).json({error:'One or more employees are invalid for this organization.'});for(const id of employeeIds)await query(`INSERT INTO payroll_approvals(tenant_id,employee_id,period_month,status,updated_at)VALUES($1,$2,$3,$4,NOW())ON CONFLICT(tenant_id,employee_id,period_month)DO UPDATE SET status=$4,updated_at=NOW()`,[req.tenantId,id,month,status]);res.json({updated:employeeIds.length,status});}catch(err){console.error('[Payroll Approve Error]',err);res.status(500).json({error:'Failed to update payroll approval status.'});}});
+router.post('/run',requireRoles('owner','admin'),async(req,res)=>{const month=req.body.month||getISTMonthStr();try{const rows=await computeAllRows(req.tenantId,month);const ready=rows.filter(r=>r.approvalStatus==='Ready');const pending=rows.filter(r=>r.approvalStatus!=='Ready');if(!ready.length)return res.status(400).json({error:'No payroll rows are marked Ready. Review and approve at least one employee first.'});const total=ready.reduce((s,r)=>s+r.finalSalary,0);const result=await query(`INSERT INTO payroll_runs(tenant_id,period_month,total_payout,status,summary,finalized_at)VALUES($1,$2,$3,'Finalized',$4,NOW())ON CONFLICT(tenant_id,period_month)DO UPDATE SET total_payout=$3,summary=$4,finalized_at=NOW()RETURNING *`,[req.tenantId,month,total,JSON.stringify(ready)]);res.json({payrollRun:result.rows[0],paidCount:ready.length,pendingCount:pending.length,pendingEmployees:pending.map(r=>r.employeeName)});}catch(err){console.error('[Payroll Run Error]',err);res.status(400).json({error:err.message||'Failed to run payroll.'});}});
+module.exports=router;

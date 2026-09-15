@@ -13,6 +13,7 @@
 <div id="app-shell"></div>
 
 <script src="js/api.js"></script>
+<script src="js/ui.js"></script>
 <script src="js/shell.js"></script>
 <script>
 let devicesCache = [];
@@ -31,24 +32,24 @@ async function load(search = '') {
   const rows = empData.employees.map(e => `
     <tr class="border-b border-slate-100 hover:bg-slate-50">
       <td class="py-3 px-4">
-        <div class="font-medium text-slate-900">${e.name}</div>
-        <div class="text-xs text-slate-400">${e.empCode}</div>
+        <div class="font-medium text-slate-900">${esc(e.name)}</div>
+        <div class="text-xs text-slate-400">${esc(e.empCode)}</div>
       </td>
-      <td class="py-3 px-4 text-sm text-slate-600">${e.department}</td>
-      <td class="py-3 px-4 text-sm text-slate-600">${e.role}</td>
+      <td class="py-3 px-4 text-sm text-slate-600">${esc(e.department)}</td>
+      <td class="py-3 px-4 text-sm text-slate-600">${esc(e.role)}</td>
       <td class="py-3 px-4">
         <select onchange="assignShift('${e.id}', this.value)" class="h-8 px-2 border border-slate-300 rounded-lg text-xs max-w-[180px]">
           <option value="">No shift assigned</option>
-          ${shiftsCache.map(s => `<option value="${s.id}" ${e.shiftId === s.id ? 'selected' : ''}>${s.name}</option>`).join('')}
+          ${shiftsCache.map(s => `<option value="${s.id}" ${e.shiftId === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
         </select>
       </td>
       <td class="py-3 px-4">
         <span class="text-xs px-2 py-0.5 rounded-full ${e.status === 'Active' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}">${e.status}</span>
       </td>
-      <td class="py-3 px-4 text-sm text-slate-500">${e.lastCheckIn || '—'}</td>
+      <td class="py-3 px-4 text-sm text-slate-500">${esc(e.lastCheckIn || '—')}</td>
       <td class="py-3 px-4 text-right">
         <button onclick="toggleStatus('${e.id}', '${e.status}')" class="text-xs text-indigo-600 font-medium mr-3">${e.status === 'Active' ? 'Deactivate' : 'Activate'}</button>
-        <button onclick="removeEmployee('${e.id}', '${e.name.replace(/'/g, "\\'")}')" class="text-xs text-red-600 font-medium">Delete</button>
+        <button onclick="removeEmployee('${e.id}', '${e.name.replace(/'/g, "\\'")}')" class="text-xs text-red-600 font-medium">Archive</button>
       </td>
     </tr>`).join('');
 
@@ -61,9 +62,9 @@ async function load(search = '') {
       <button onclick="openAddModal()" class="h-10 px-4 inline-flex items-center bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg">+ Add Employee</button>
     </div>
 
-    <div class="bg-white border border-slate-200 rounded-xl overflow-hidden">
+    <div class="bg-white border border-slate-200 rounded-xl overflow-hidden overflow-x-auto">
       <div class="p-4 border-b border-slate-100">
-        <input id="search-input" type="text" placeholder="Search by name, ID, or department..." value="${search}"
+        <input id="search-input" type="text" placeholder="Search by name, ID, or department..." value="${esc(search)}"
           class="w-full max-w-sm h-9 px-3 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-100" />
       </div>
       <table class="w-full text-left">
@@ -81,14 +82,17 @@ async function load(search = '') {
           <input required name="name" placeholder="Full name" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
           <input required name="department" placeholder="Department" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
           <input required name="role" placeholder="Role / Title" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
-          <input required name="baseSalary" type="number" placeholder="Base monthly salary (₹)" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+          <input required name="baseSalary" type="number" min="0" step="0.01" placeholder="Base monthly salary (₹)" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+          <input name="email" type="email" placeholder="Work email (optional)" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+          <input name="phone" type="tel" placeholder="Phone (optional)" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+          <input name="biometricPin" inputmode="numeric" placeholder="Biometric PIN / machine ID (optional)" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
           <select name="shiftId" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm">
             <option value="">No shift assigned (defaults to Mon-Sat, Sun off)</option>
-            ${shiftsCache.map(s => `<option value="${s.id}">${s.name}</option>`).join('')}
+            ${shiftsCache.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}
           </select>
           <select name="assignedDeviceId" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm">
             <option value="">No device assigned</option>
-            ${devicesCache.map(d => `<option value="${d.id}">${d.name}</option>`).join('')}
+            ${devicesCache.map(d => `<option value="${d.id}">${esc(d.name)}</option>`).join('')}
           </select>
           <p id="add-error" class="text-sm text-red-600 hidden"></p>
           <div class="flex justify-end gap-2 pt-2">
@@ -126,22 +130,21 @@ async function submitAdd(e) {
 }
 
 async function assignShift(id, shiftId) {
-  await Api.put(`/api/v1/employees/${id}`, { shiftId: shiftId || null });
-  load();
+  try { await Api.put(`/api/v1/employees/${id}`, { shiftId: shiftId || null }); UI.toast('Shift updated.'); load(); } catch (err) { UI.toast(err.message, 'error'); load(); }
 }
 
 async function toggleStatus(id, currentStatus) {
-  await Api.put(`/api/v1/employees/${id}`, { status: currentStatus === 'Active' ? 'Inactive' : 'Active' });
-  load();
+  const next = currentStatus === 'Active' ? 'Inactive' : 'Active';
+  try { await Api.put(`/api/v1/employees/${id}`, { status: next }); UI.toast(next === 'Active' ? 'Employee activated.' : 'Employee deactivated.'); load(); } catch (err) { UI.toast(err.message, 'error'); }
 }
 
 async function removeEmployee(id, name) {
-  if (!confirm(`Remove ${name} from the system? This cannot be undone.`)) return;
-  await Api.del(`/api/v1/employees/${id}`);
+  if (!confirm(`Archive ${name}? Their account will be deactivated and attendance history will be preserved.`)) return;
+  await UI.action(() => Api.del(`/api/v1/employees/${id}`), 'Employee archived.');
   load();
 }
 
-load();
+UI.run(() => load());
 </script>
 </body>
 </html>

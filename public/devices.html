@@ -13,6 +13,7 @@
 <div id="app-shell"></div>
 
 <script src="js/api.js"></script>
+<script src="js/ui.js"></script>
 <script src="js/shell.js"></script>
 <script>
 let employeesCache = [];
@@ -23,21 +24,25 @@ async function load() {
   employeesCache = empData.employees;
 
   const cards = devData.devices.map(d => `
-    <div class="bg-white border ${d.status === 'Offline' ? 'border-red-200 bg-red-50/30' : 'border-slate-200'} rounded-xl p-5">
+    <div class="bg-white border ${d.status === 'offline' ? 'border-red-200 bg-red-50/30' : 'border-slate-200'} rounded-xl p-5">
       <div class="flex items-center justify-between mb-2">
-        <h3 class="font-semibold text-slate-900">${d.name}</h3>
-        <span class="text-xs px-2 py-0.5 rounded-full ${d.status === 'Online' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-100 text-red-700'}">${d.status}</span>
+        <h3 class="font-semibold text-slate-900">${esc(d.name)}</h3>
+        <span class="text-xs px-2 py-0.5 rounded-full ${d.status === 'online' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-100 text-red-700'}">${esc(d.status)}</span>
       </div>
-      <p class="text-xs text-slate-500 mb-1">${d.location}</p>
-      <p class="text-xs text-slate-400 mb-3">${d.type} · ${d.serial}</p>
+      <p class="text-xs text-slate-500 mb-1">${esc(d.location)}</p>
+      <p class="text-xs text-slate-400 mb-3">${esc(d.type)} · ${esc(d.serial)}</p>
       <p class="text-sm text-slate-600 mb-3">Today's throughput: <span class="font-semibold text-slate-900">${d.todaysCheckIns} check-ins</span></p>
       <div class="flex gap-2">
         <select id="emp-select-${d.id}" onchange="updatePunchButtonLabel('${d.id}', this.value)" class="flex-1 h-9 px-2 border border-slate-300 rounded-lg text-xs">
-          ${employeesCache.map(e => `<option value="${e.id}">${e.name}</option>`).join('')}
+          ${employeesCache.map(e => `<option value="${e.id}">${esc(e.name)}</option>`).join('')}
         </select>
         <button id="punch-btn-${d.id}" onclick="simulatePunch('${d.id}')" class="h-9 px-3 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg whitespace-nowrap">Punch In</button>
       </div>
-      ${d.status === 'Offline' ? `<button onclick="setOnline('${d.id}')" class="mt-2 w-full h-9 bg-red-600 hover:bg-red-700 text-white text-xs font-medium rounded-lg">Mark Back Online</button>` : ''}
+      <div class="flex items-center gap-3 mt-2">
+        <button onclick="rotateKey('${d.id}', '${esc(d.name).replace(/'/g, '&#39;')}')" class="text-xs text-indigo-600 font-medium">Rotate API key</button>
+        <button onclick="removeDevice('${d.id}')" class="text-xs text-red-600 font-medium">Remove device</button>
+      </div>
+      ${d.status === 'offline' ? `<button onclick="setOnline('${d.id}')" class="mt-2 w-full h-9 bg-red-600 hover:bg-red-700 text-white text-xs font-medium rounded-lg">Mark Back Online</button>` : ''}
     </div>`).join('');
 
   el.innerHTML = `
@@ -51,7 +56,7 @@ async function load() {
 
     <p class="text-xs text-slate-400 mb-4 max-w-2xl">The Punch In/Punch Out button stands in for a real biometric machine's SDK/webhook call — in production, your fingerprint/face device pushes to this exact same <code class="bg-slate-100 px-1 rounded">POST /api/devices/:id/punch</code> endpoint when someone clocks in or out.</p>
 
-    <div class="grid grid-cols-3 gap-4">${cards}</div>
+    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">${cards}</div>
 
     <div id="add-modal" class="hidden fixed inset-0 bg-slate-900/40 flex items-center justify-center z-50">
       <div class="bg-white rounded-xl p-6 w-full max-w-md">
@@ -98,9 +103,23 @@ function closeAddModal() { document.getElementById('add-modal').classList.add('h
 async function submitAdd(e) {
   e.preventDefault();
   const body = Object.fromEntries(new FormData(e.target).entries());
-  await Api.post('/api/v1/devices', body);
-  closeAddModal();
-  load();
+  const button = e.submitter; UI.setBusy(button, true, 'Adding…');
+  try {
+    const result = await Api.post('/api/v1/devices', body);
+    closeAddModal();
+    alert(`Device created. Save this API key now — it is shown only once:\n\n${result.apiKey}`);
+    load();
+  } catch (err) { UI.toast(err.message, 'error'); } finally { UI.setBusy(button, false); }
+}
+
+async function rotateKey(id, name) {
+  if (!confirm(`Rotate the API key for ${name}? The current key will stop working immediately.`)) return;
+  try {
+    const result = await Api.post(`/api/v1/devices/${id}/rotate-key`, {});
+    alert(`New API key for ${name}. Save it now — it is shown only once:
+
+${result.apiKey}`);
+  } catch (err) { UI.toast(err.message, 'error'); }
 }
 
 function formatTime(value) {
@@ -115,17 +134,25 @@ function formatTime(value) {
 
 async function simulatePunch(deviceId) {
   const employeeId = document.getElementById(`emp-select-${deviceId}`).value;
+  const btn = document.getElementById(`punch-btn-${deviceId}`);
+  UI.setBusy(btn, true, 'Punching…');
+  try {
   const res = await Api.post(`/api/v1/devices/${deviceId}/punch`, { employeeId });
   alert(`Punch recorded: ${res.attendance.status} — in: ${formatTime(res.attendance.firstIn)}, out: ${res.attendance.lastOut ? formatTime(res.attendance.lastOut) : 'still active'}`);
   load();
+  } catch (err) { UI.toast(err.message, 'error'); } finally { UI.setBusy(btn, false); }
 }
 
 async function setOnline(id) {
-  await Api.put(`/api/v1/devices/${id}`, { status: 'Online' });
-  load();
+  try { await Api.put(`/api/v1/devices/${id}`, { status: 'online' }); UI.toast('Device marked online.'); load(); } catch (err) { UI.toast(err.message, 'error'); }
 }
 
-load();
+async function removeDevice(id) {
+  if (!confirm('Remove this device? Its registration and API key will be deleted.')) return;
+  try { await Api.del(`/api/v1/devices/${id}`); UI.toast('Device removed.'); load(); } catch (err) { UI.toast(err.message, 'error'); }
+}
+
+UI.run(() => load());
 </script>
 </body>
 </html>

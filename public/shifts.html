@@ -13,6 +13,7 @@
 <div id="app-shell"></div>
 
 <script src="js/api.js"></script>
+<script src="js/ui.js"></script>
 <script src="js/shell.js"></script>
 <script>
 const DAY_LABELS = { mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday', sat: 'Saturday', sun: 'Sunday' };
@@ -37,7 +38,7 @@ async function load() {
   const cards = data.shifts.map(s => `
     <div class="bg-white border border-slate-200 rounded-xl p-5">
       <div class="flex items-center justify-between mb-2">
-        <h3 class="font-semibold text-slate-900">${s.name}</h3>
+        <h3 class="font-semibold text-slate-900">${esc(s.name)}</h3>
         <span class="text-xs px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">${s.assignedEmployeeCount} assigned</span>
       </div>
       <p class="text-xs text-slate-500 mb-4">${summarizeDays(s.days)}</p>
@@ -68,7 +69,7 @@ async function load() {
       <button onclick="openCreateModal()" class="h-10 px-4 inline-flex items-center bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg">+ Create Shift</button>
     </div>
 
-    <div class="grid grid-cols-2 gap-4">${cards || '<p class="text-sm text-slate-400 col-span-2">No shifts yet — create your first one.</p>'}</div>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">${cards || '<p class="text-sm text-slate-400 col-span-2">No shifts yet — create your first one.</p>'}</div>
 
     <div id="shift-modal" class="hidden fixed inset-0 bg-slate-900/40 flex items-center justify-center z-50 p-4">
       <div class="bg-white rounded-xl p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto">
@@ -158,6 +159,7 @@ async function submitShift(e) {
   e.preventDefault();
   const name = document.getElementById('shift-name').value.trim();
   const days = collectDaysFromForm();
+  for (const [key, cfg] of Object.entries(days)) { if (cfg.working && (!cfg.start || !cfg.end || cfg.start === cfg.end)) { document.getElementById('shift-error').textContent = `${DAY_LABELS[key]} needs different start and end times.`; document.getElementById('shift-error').classList.remove('hidden'); return; } }
   const errEl = document.getElementById('shift-error');
   errEl.classList.add('hidden');
   try {
@@ -180,11 +182,10 @@ async function deleteShift(id, assignedCount) {
     return;
   }
   if (!confirm('Delete this shift?')) return;
-  await Api.del(`/api/v1/shifts/${id}`);
-  load();
+  try { await Api.del(`/api/v1/shifts/${id}`); UI.toast('Shift deleted.'); load(); } catch (err) { UI.toast(err.message, 'error'); }
 }
 
-load();
+UI.run(() => load());
 </script>
 </body>
 </html>

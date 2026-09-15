@@ -1,0 +1,11 @@
+const express = require('express');
+const { query } = require('../config/database');
+const { verifyToken, requireRoles } = require('../middleware/auth');
+const { tenantContext } = require('../middleware/tenant_context');
+const { audit } = require('../services/audit_service');
+const router = express.Router();
+router.use(verifyToken, tenantContext);
+router.get('/', async (req,res)=>{ try { const r=await query(`SELECT b.*, COUNT(e.id)::int AS employee_count FROM branches b LEFT JOIN employees e ON e.branch_id=b.id AND e.status='Active' WHERE b.tenant_id=$1 GROUP BY b.id ORDER BY b.created_at`,[req.tenantId]); res.json({branches:r.rows,total:r.rows.length}); } catch(e){ console.error('[List Branches Error]',e); res.status(500).json({error:'Failed to load branches.'}); }});
+router.post('/', requireRoles('owner','admin'), async (req,res)=>{ const {name,code,address}=req.body||{}; if(!String(name||'').trim()||!String(code||'').trim()) return res.status(400).json({error:'name and code are required.'}); try { const r=await query(`INSERT INTO branches(tenant_id,name,code,address) VALUES($1,$2,$3,$4) RETURNING *`,[req.tenantId,name.trim(),code.trim().toUpperCase(),address||null]); await audit({tenantId:req.tenantId,userId:req.user.id,action:'branch.created',entityType:'branch',entityId:r.rows[0].id}); res.status(201).json({branch:r.rows[0]}); } catch(e){ if(e.code==='23505') return res.status(409).json({error:'Branch code already exists in this organization.'}); console.error('[Create Branch Error]',e); res.status(500).json({error:'Failed to create branch.'}); }});
+router.put('/:id', requireRoles('owner','admin'), async (req,res)=>{ const {name,code,address,isActive}=req.body||{}; try { const r=await query(`UPDATE branches SET name=COALESCE($1,name),code=COALESCE($2,code),address=COALESCE($3,address),is_active=COALESCE($4,is_active),updated_at=NOW() WHERE id=$5 AND tenant_id=$6 RETURNING *`,[name?.trim(),code?.trim().toUpperCase(),address,isActive,req.params.id,req.tenantId]); if(!r.rows.length)return res.status(404).json({error:'Branch not found.'}); res.json({branch:r.rows[0]}); } catch(e){ if(e.code==='23505')return res.status(409).json({error:'Branch code already exists in this organization.'}); console.error('[Update Branch Error]',e);res.status(500).json({error:'Failed to update branch.'}); }});
+module.exports=router;

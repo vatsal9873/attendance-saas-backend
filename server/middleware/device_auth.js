@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const { query } = require('../config/database');
+const { rateLimit } = require('./security');
 
 function hashApiKey(rawKey) {
   return crypto.createHash('sha256').update(rawKey).digest('hex');
@@ -34,8 +35,10 @@ async function deviceAuth(req, res, next) {
 
     const device = deviceRes.rows[0];
 
-    // Verify key hash
-    if (device.api_key_hash !== expectedHash) {
+    // Verify key hash using a constant-time comparison.
+    const stored = Buffer.from(String(device.api_key_hash || ''), 'hex');
+    const supplied = Buffer.from(expectedHash, 'hex');
+    if (stored.length !== supplied.length || !crypto.timingSafeEqual(stored, supplied)) {
       return res.status(401).json({ error: 'Invalid device secret key.' });
     }
 
@@ -68,4 +71,5 @@ async function deviceAuth(req, res, next) {
   }
 }
 
-module.exports = { deviceAuth, hashApiKey };
+const protectedDeviceAuth = [rateLimit({ windowMs: 60 * 1000, max: 120, keyPrefix: 'device', keyFn: req => req.headers['x-device-serial'] || req.socket.remoteAddress || 'unknown' }), deviceAuth];
+module.exports = { deviceAuth, protectedDeviceAuth, hashApiKey };

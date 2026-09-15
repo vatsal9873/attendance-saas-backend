@@ -1,3 +1,4 @@
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-only-jwt-secret';
 /**
  * Comprehensive Multi-Tenant SaaS Backend Test Suite
  * 

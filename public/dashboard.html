@@ -13,6 +13,7 @@
 <div id="app-shell"></div>
 
 <script src="js/api.js"></script>
+<script src="js/ui.js"></script>
 <script src="js/shell.js"></script>
 <script>
 async function load() {
@@ -31,14 +32,14 @@ async function load() {
 
   const activity = s.recentActivity.length ? s.recentActivity.map(a => `
     <div class="flex items-center justify-between py-2.5 border-b border-slate-100 last:border-0">
-      <div class="text-sm"><span class="font-semibold text-slate-800">${a.employee}</span>
-        <span class="text-slate-500"> — ${a.status}${a.firstIn ? ' at ' + a.firstIn : ''}</span></div>
+      <div class="text-sm"><span class="font-semibold text-slate-800">${esc(a.employee)}</span>
+        <span class="text-slate-500"> — ${esc(a.status)}${a.firstIn ? ' at ' + esc(a.firstIn) : ''}</span></div>
     </div>`).join('') : '<p class="text-sm text-slate-400">No activity yet today.</p>';
 
   const devices = s.devices.map(d => `
     <div class="flex items-center justify-between py-2">
-      <span class="text-sm font-medium text-slate-700">${d.name}</span>
-      <span class="text-xs px-2 py-0.5 rounded-full ${d.status === 'Online' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'}">${d.status}</span>
+      <span class="text-sm font-medium text-slate-700">${esc(d.name)}</span>
+      <span class="text-xs px-2 py-0.5 rounded-full ${d.status === 'online' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'}">${esc(d.status)}</span>
     </div>`).join('');
 
   el.innerHTML = `
@@ -50,7 +51,7 @@ async function load() {
       <a href="employees.html" class="h-10 px-4 inline-flex items-center bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg">+ Add Employee</a>
     </div>
 
-    <div class="grid grid-cols-4 gap-4 mb-6">
+    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
       <div class="bg-white border border-slate-200 rounded-xl p-5">
         <p class="text-xs text-slate-500 mb-1">Present Today</p>
         <p class="text-3xl font-bold text-slate-900">${s.presentToday}</p>
@@ -69,7 +70,7 @@ async function load() {
       </div>
     </div>
 
-    <div class="grid grid-cols-3 gap-6">
+    <div class="grid grid-cols-1 xl:grid-cols-3 gap-6">
       <div class="col-span-2 space-y-6">
         <div class="bg-white border border-slate-200 rounded-xl p-5">
           <h2 class="font-semibold text-slate-900 mb-4">Attendance This Week</h2>
@@ -87,7 +88,7 @@ async function load() {
         <div class="bg-white border border-slate-200 rounded-xl p-5">
           <h2 class="font-semibold text-slate-900 mb-3">Needs Your Attention</h2>
           <a href="leave.html" class="block text-sm text-slate-700 py-1.5 hover:text-indigo-600">📋 ${s.needsAttention.pendingLeaveCount} leave request(s) waiting</a>
-          <a href="devices.html" class="block text-sm text-slate-700 py-1.5 hover:text-indigo-600">${s.needsAttention.offlineDeviceCount ? '🔴' : '✅'} ${s.needsAttention.offlineDeviceCount} device(s) offline${s.needsAttention.offlineDevices.length ? ': ' + s.needsAttention.offlineDevices.join(', ') : ''}</a>
+          <a href="devices.html" class="block text-sm text-slate-700 py-1.5 hover:text-indigo-600">${s.needsAttention.offlineDeviceCount ? '🔴' : '✅'} ${s.needsAttention.offlineDeviceCount} device(s) offline${s.needsAttention.offlineDevices.length ? ': ' + esc(s.needsAttention.offlineDevices.join(', ')) : ''}</a>
         </div>
         <div class="bg-white border border-slate-200 rounded-xl p-5">
           <div class="flex items-center justify-between mb-2">
@@ -100,7 +101,7 @@ async function load() {
     </div>
   `;
 }
-load();
+UI.run(() => load());
 </script>
 </body>
 </html>

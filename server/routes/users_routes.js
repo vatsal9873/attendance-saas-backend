@@ -11,6 +11,7 @@ const router = express.Router();
 router.use(verifyToken, tenantContext);
 
 const ASSIGNABLE_ROLES = ['Owner', 'Admin', 'Manager', 'Viewer'];
+const { audit } = require('../services/audit_service');
 function capitalize(role) { return role ? role.charAt(0).toUpperCase() + role.slice(1) : role; }
 
 router.get('/', async (req, res) => {
@@ -36,6 +37,7 @@ router.post('/', requireRoles('owner', 'admin'), async (req, res) => {
     return res.status(400).json({ error: `role must be one of: ${ASSIGNABLE_ROLES.join(', ')}` });
   }
   if (password.length < 8) return res.status(400).json({ error: 'password must be at least 8 characters' });
+  if (role === 'Owner' && req.user.role !== 'owner') return res.status(403).json({ error: 'Only an Owner can create another Owner account.' });
 
   try {
     const existing = await query('SELECT id FROM users WHERE email = $1', [email.toLowerCase()]);
@@ -48,6 +50,7 @@ router.post('/', requireRoles('owner', 'admin'), async (req, res) => {
       [req.tenantId, name, email.toLowerCase(), passwordHash, role.toLowerCase(), title || '']
     );
     const u = created.rows[0];
+    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'user.created', entityType: 'user', entityId: u.id, metadata: { role: u.role } });
     res.status(201).json({ user: { ...u, role: capitalize(u.role) } });
   } catch (err) {
     console.error('[Create User Error]', err);
@@ -61,14 +64,18 @@ router.put('/:id', requireRoles('owner', 'admin'), async (req, res) => {
     return res.status(400).json({ error: `role must be one of: ${ASSIGNABLE_ROLES.join(', ')}` });
   }
   try {
-    const existing = await query('SELECT id FROM users WHERE id = $1 AND tenant_id = $2', [req.params.id, req.tenantId]);
+    if (req.params.id === req.user.id) return res.status(400).json({ error: 'You cannot change your own role here.' });
+    const existing = await query('SELECT id, role FROM users WHERE id = $1 AND tenant_id = $2', [req.params.id, req.tenantId]);
     if (existing.rows.length === 0) return res.status(404).json({ error: 'User not found' });
+    if (existing.rows[0].role === 'owner' && req.user.role !== 'owner') return res.status(403).json({ error: 'Only an Owner can modify an Owner account.' });
+    if (role === 'Owner' && req.user.role !== 'owner') return res.status(403).json({ error: 'Only an Owner can assign the Owner role.' });
 
     const updated = await query(
       `UPDATE users SET role = COALESCE($1, role), title = COALESCE($2, title) WHERE id = $3 RETURNING id, name, email, role, title`,
       [role ? role.toLowerCase() : null, title, req.params.id]
     );
     const u = updated.rows[0];
+    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'user.updated', entityType: 'user', entityId: u.id, metadata: { role: u.role } });
     res.json({ user: { ...u, role: capitalize(u.role) } });
   } catch (err) {
     console.error('[Update User Error]', err);
@@ -82,11 +89,13 @@ router.delete('/:id', requireRoles('owner', 'admin'), async (req, res) => {
     const target = await query('SELECT role FROM users WHERE id = $1 AND tenant_id = $2', [req.params.id, req.tenantId]);
     if (target.rows.length === 0) return res.status(404).json({ error: 'User not found' });
 
+    if (target.rows[0].role === 'owner' && req.user.role !== 'owner') return res.status(403).json({ error: 'Only an Owner can revoke an Owner account' });
     if (target.rows[0].role === 'owner') {
       const ownerCount = await query("SELECT COUNT(*)::int AS count FROM users WHERE tenant_id = $1 AND role = 'owner'", [req.tenantId]);
       if (ownerCount.rows[0].count <= 1) return res.status(400).json({ error: 'Cannot remove the last Owner account' });
     }
-    await query('DELETE FROM users WHERE id = $1', [req.params.id]);
+    await query('UPDATE users SET is_active = FALSE, auth_version = auth_version + 1, updated_at = NOW() WHERE id = $1 AND tenant_id = $2', [req.params.id, req.tenantId]);
+    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'user.revoked', entityType: 'user', entityId: req.params.id });
     res.status(204).end();
   } catch (err) {
     console.error('[Delete User Error]', err);

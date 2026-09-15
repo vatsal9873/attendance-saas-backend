@@ -3,6 +3,7 @@ const { query } = require('../config/database');
 const { verifyToken } = require('../middleware/auth');
 const { tenantContext } = require('../middleware/tenant_context');
 const { checkEmployeeQuota } = require('../middleware/quota_guard');
+const { audit } = require('../services/audit_service');
 const { requireRoles } = require('../middleware/auth');
 const { formatISTTime } = require('../utils/istTime');
 
@@ -45,10 +46,12 @@ router.get('/', async (req, res) => {
 // Create — empCode is auto-generated if the caller doesn't supply one (the existing
 // Add Employee form doesn't ask for it).
 router.post('/', requireRoles('owner', 'admin', 'manager'), checkEmployeeQuota, async (req, res) => {
-  const { empCode, name, email, phone, department, role, baseSalary = 0, shiftId, assignedDeviceId, biometricPin } = req.body || {};
-  if (!name || !department || !role || !baseSalary) {
-    return res.status(400).json({ error: 'name, department, role, and baseSalary are required' });
+  const { empCode, name, email, phone, department, role, baseSalary = 0, shiftId, assignedDeviceId, biometricPin, branchId } = req.body || {};
+  if (!name || !department || !role || baseSalary === undefined || Number(baseSalary) < 0) {
+    return res.status(400).json({ error: 'name, department, role, and a non-negative baseSalary are required' });
   }
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email).trim())) return res.status(400).json({ error: 'Please provide a valid email address.' });
+  if (biometricPin !== undefined && biometricPin !== null && String(biometricPin).trim() === '') return res.status(400).json({ error: 'biometricPin cannot be empty.' });
 
   try {
     let finalEmpCode = empCode ? empCode.trim() : null;
@@ -57,15 +60,15 @@ router.post('/', requireRoles('owner', 'admin', 'manager'), checkEmployeeQuota, 
       finalEmpCode = `EMP-${String(1000 + countRes.rows[0].count + 1)}`;
     }
     const insertRes = await query(
-      `INSERT INTO employees (tenant_id, emp_code, name, email, phone, department, role, base_salary, shift_id, assigned_device_id, biometric_pin, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'Active')
+      `INSERT INTO employees (tenant_id, emp_code, name, email, phone, department, role, base_salary, shift_id, assigned_device_id, biometric_pin, branch_id, status)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'Active')
        RETURNING *`,
       [req.tenantId, finalEmpCode, name.trim(), email ? email.trim() : null, phone || null, department, role,
-       Number(baseSalary) || 0, shiftId || null, assignedDeviceId || null, biometricPin ? String(biometricPin).trim() : finalEmpCode]
+       Number(baseSalary) || 0, shiftId || null, assignedDeviceId || null, biometricPin ? String(biometricPin).trim() : finalEmpCode, branchId || null]
     );
     res.status(201).json({ employee: insertRes.rows[0] });
   } catch (err) {
-    if (err.code === '23505') return res.status(400).json({ error: 'An employee with this Employee Code already exists in your organization.' });
+    if (err.code === '23505') return res.status(409).json({ error: 'Employee code or biometric PIN already exists in this organization.' });
     console.error('[Create Employee Error]', err);
     res.status(500).json({ error: 'Failed to create employee.' });
   }
@@ -78,7 +81,7 @@ router.put('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) =
   const fieldMap = {
     name: 'name', email: 'email', phone: 'phone', department: 'department', role: 'role',
     baseSalary: 'base_salary', shiftId: 'shift_id', assignedDeviceId: 'assigned_device_id',
-    biometricPin: 'biometric_pin', status: 'status',
+    biometricPin: 'biometric_pin', branchId: 'branch_id', status: 'status',
   };
   const sets = [];
   const params = [];
@@ -107,12 +110,13 @@ router.put('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) =
 
 router.delete('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
   try {
-    const delRes = await query('DELETE FROM employees WHERE id = $1 AND tenant_id = $2 RETURNING id', [req.params.id, req.tenantId]);
-    if (delRes.rows.length === 0) return res.status(404).json({ error: 'Employee not found.' });
-    res.status(204).end();
+    const archiveRes = await query(`UPDATE employees SET status = 'Inactive', updated_at = NOW() WHERE id = $1 AND tenant_id = $2 RETURNING id, status`, [req.params.id, req.tenantId]);
+    if (archiveRes.rows.length === 0) return res.status(404).json({ error: 'Employee not found.' });
+    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'employee.archived', entityType: 'employee', entityId: archiveRes.rows[0].id });
+    res.json({ message: 'Employee archived successfully. Attendance history was preserved.', employee: archiveRes.rows[0] });
   } catch (err) {
-    console.error('[Delete Employee Error]', err);
-    res.status(500).json({ error: 'Failed to delete employee.' });
+    console.error('[Archive Employee Error]', err);
+    res.status(500).json({ error: 'Failed to archive employee.' });
   }
 });
 

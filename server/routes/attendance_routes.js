@@ -52,11 +52,15 @@ router.get('/', async (req, res) => {
 
 router.post('/:id/correction', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
   const { reason, proposedOut } = req.body || {};
+  if (!/^\d{2}:\d{2}$/.test(String(proposedOut || ''))) return res.status(400).json({ error: 'proposedOut must be in HH:MM format.' });
   try {
+    const existing = await query('SELECT work_date FROM daily_attendance WHERE id = $1 AND tenant_id = $2', [req.params.id, req.tenantId]);
+    if (!existing.rows.length) return res.status(404).json({ error: 'Record not found' });
+    const workDate = existing.rows[0].work_date.toISOString().slice(0, 10);
     const result = await query(
       `UPDATE daily_attendance SET correction_requested = TRUE, correction_reason = $1, proposed_out = $2
        WHERE id = $3 AND tenant_id = $4 RETURNING *`,
-      [reason || null, proposedOut ? new Date(`${getISTDateStr()}T${proposedOut}:00+05:30`) : null, req.params.id, req.tenantId]
+      [String(reason || '').trim() || null, new Date(`${workDate}T${proposedOut}:00+05:30`), req.params.id, req.tenantId]
     );
     if (result.rows.length === 0) return res.status(404).json({ error: 'Record not found' });
     res.json({ attendance: result.rows[0] });
@@ -71,10 +75,14 @@ router.post('/:id/approve-correction', requireRoles('owner', 'admin', 'manager')
     const existing = await query('SELECT * FROM daily_attendance WHERE id = $1 AND tenant_id = $2', [req.params.id, req.tenantId]);
     if (existing.rows.length === 0) return res.status(404).json({ error: 'Record not found' });
     const record = existing.rows[0];
+    if (!record.proposed_out) return res.status(400).json({ error: 'No proposed out time is available.' });
+    const effectiveMinutes = record.first_in ? Math.max(0, Math.round((new Date(record.proposed_out) - new Date(record.first_in)) / 60000)) : 0;
+    const overtimeMinutes = Math.max(0, effectiveMinutes - Number(record.expected_minutes || 0));
     const result = await query(
-      `UPDATE daily_attendance SET last_out = COALESCE($1, last_out), correction_requested = FALSE, status = 'Present'
-       WHERE id = $2 RETURNING *`,
-      [record.proposed_out, req.params.id]
+      `UPDATE daily_attendance SET last_out = $1, effective_minutes = $2, overtime_minutes = $3,
+       correction_requested = FALSE, status = CASE WHEN is_half_day THEN 'Half Day' ELSE status END
+       WHERE id = $4 AND tenant_id = $5 RETURNING *`,
+      [record.proposed_out, effectiveMinutes, overtimeMinutes, req.params.id, req.tenantId]
     );
     res.json({ attendance: result.rows[0] });
   } catch (err) {

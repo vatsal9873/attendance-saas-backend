@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS users (
     role VARCHAR(50) NOT NULL DEFAULT 'viewer',
     title VARCHAR(255),
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    auth_version INT NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -124,6 +125,8 @@ CREATE TABLE IF NOT EXISTS punch_logs (
     -- 'fingerprint', 'face', 'rfid', 'manual'
     verify_mode VARCHAR(50) NOT NULL DEFAULT 'fingerprint',
     raw_payload JSONB,
+    -- Optional hardware event ID used for safe offline-sync retries.
+    external_event_id VARCHAR(255),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -220,3 +223,66 @@ CREATE TABLE IF NOT EXISTS payroll_approvals (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE(tenant_id, employee_id, period_month)
 );
+
+-- Phase 1 hardening: unique biometric identifiers within each tenant.
+CREATE UNIQUE INDEX IF NOT EXISTS unique_tenant_biometric_pin
+    ON employees (tenant_id, biometric_pin)
+    WHERE biometric_pin IS NOT NULL;
+
+-- Normalize legacy device status values before enforcing the allowed values.
+UPDATE devices SET status = LOWER(status) WHERE status IN ('Online', 'Offline');
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'devices_status_check') THEN
+    ALTER TABLE devices ADD CONSTRAINT devices_status_check CHECK (status IN ('online', 'offline'));
+  END IF;
+END $$;
+
+
+-- Phase 4 security: invalidate all JWT sessions for a user when their access/password changes.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_version INT NOT NULL DEFAULT 0;
+
+-- Phase 4 audit trail for security-sensitive administrative actions.
+CREATE TABLE IF NOT EXISTS audit_logs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID REFERENCES tenants(id) ON DELETE SET NULL,
+    user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    action VARCHAR(100) NOT NULL,
+    entity_type VARCHAR(50),
+    entity_id UUID,
+    metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    ip_address VARCHAR(45),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_audit_tenant_time ON audit_logs(tenant_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_user_time ON audit_logs(user_id, created_at DESC);
+
+
+-- Phase 5: biometric ingestion hardening / offline sync idempotency.
+ALTER TABLE punch_logs ADD COLUMN IF NOT EXISTS external_event_id VARCHAR(255);
+CREATE UNIQUE INDEX IF NOT EXISTS unique_device_external_event
+  ON punch_logs (tenant_id, device_id, external_event_id)
+  WHERE external_event_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_punch_logs_employee_time
+  ON punch_logs (tenant_id, employee_id, punch_time);
+
+-- Phase 6: subscription lifecycle + basic SaaS customer operations.
+ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+CREATE INDEX IF NOT EXISTS idx_subscriptions_tenant_period ON subscriptions(tenant_id, current_period_end DESC);
+
+-- Phase 6: company branches. Employees can optionally belong to a branch while retaining
+-- tenant-wide reporting and strict tenant isolation.
+CREATE TABLE IF NOT EXISTS branches (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    name VARCHAR(255) NOT NULL,
+    code VARCHAR(50) NOT NULL,
+    address TEXT,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT unique_tenant_branch_code UNIQUE (tenant_id, code)
+);
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS branch_id UUID REFERENCES branches(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_branches_tenant ON branches(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_employees_branch ON employees(tenant_id, branch_id);

@@ -13,6 +13,7 @@
 <div id="app-shell"></div>
 
 <script src="js/api.js"></script>
+<script src="js/ui.js"></script>
 <script src="js/shell.js"></script>
 <script>
 const statusColors = {
@@ -22,7 +23,8 @@ const statusColors = {
   'On Leave': 'bg-slate-100 text-slate-500',
 };
 
-async function load(filter, date) {
+let selectedDate = '';
+async function load(filter = 'all', date = selectedDate) {
   const el = document.getElementById('page-content');
   const params = new URLSearchParams();
   if (filter && filter !== 'all') params.set('filter', filter);
@@ -32,14 +34,14 @@ async function load(filter, date) {
   const rows = data.attendance.slice(0, 60).map(a => `
     <tr class="border-b border-slate-100 hover:bg-slate-50">
       <td class="py-3 px-4">
-        <div class="font-medium text-slate-900">${a.employee ? a.employee.name : 'Unknown'}</div>
-        <div class="text-xs text-slate-400">${a.employee ? a.employee.empCode : ''} · ${a.employee ? a.employee.department : ''}</div>
+        <div class="font-medium text-slate-900">${esc(a.employee ? a.employee.name : 'Unknown')}</div>
+        <div class="text-xs text-slate-400">${esc(a.employee ? a.employee.empCode : '')} · ${esc(a.employee ? a.employee.department : '')}</div>
       </td>
-      <td class="py-3 px-4 text-sm text-slate-600">${a.date}</td>
-      <td class="py-3 px-4 text-sm text-slate-600">${a.firstIn || '—'}</td>
-      <td class="py-3 px-4 text-sm text-slate-600">${a.lastOut || (a.note === 'Active shift' ? 'Active shift' : '—')}</td>
+      <td class="py-3 px-4 text-sm text-slate-600">${esc(a.date)}</td>
+      <td class="py-3 px-4 text-sm text-slate-600">${esc(a.firstIn || '—')}</td>
+      <td class="py-3 px-4 text-sm text-slate-600">${esc(a.lastOut || (a.note === 'Active shift' ? 'Active shift' : '—'))}</td>
       <td class="py-3 px-4 text-sm text-slate-600">${a.effectiveMinutes ? Math.floor(a.effectiveMinutes/60)+'h '+(a.effectiveMinutes%60)+'m' : '—'}</td>
-      <td class="py-3 px-4"><span class="text-xs px-2 py-0.5 rounded-full ${statusColors[a.status] || 'bg-slate-100 text-slate-500'}">${a.status}</span>${a.isHalfDay ? ' <span class="text-[10px] text-amber-600 font-medium">½ day</span>' : ''}</td>
+      <td class="py-3 px-4"><span class="text-xs px-2 py-0.5 rounded-full ${statusColors[a.status] || 'bg-slate-100 text-slate-500'}">${esc(a.status)}</span>${a.isHalfDay ? ' <span class="text-[10px] text-amber-600 font-medium">½ day</span>' : ''}</td>
       <td class="py-3 px-4 text-right">
         ${a.correctionRequested
           ? `<button onclick="approveCorrection('${a.id}')" class="text-xs text-indigo-600 font-medium">Approve Correction</button>`
@@ -53,16 +55,17 @@ async function load(filter, date) {
         <h1 class="text-2xl font-bold text-slate-900">Attendance Records &amp; Corrections</h1>
         <p class="text-sm text-slate-500">${data.total} record(s) matching current filter</p>
       </div>
-      <button onclick="Api.downloadFile('/api/v1/reports/export.csv','attendance.csv')" class="h-10 px-4 inline-flex items-center border border-slate-300 text-sm font-medium rounded-lg">⬇ Export CSV</button>
+      <input id="attendance-date" type="date" value="${date || ''}" onchange="selectedDate=this.value;load('all')" class="h-10 px-3 border border-slate-300 text-sm rounded-lg" />
+      <button onclick="Api.downloadFile('/api/v1/reports/export.csv','attendance.csv').catch(err => UI.toast(err.message,'error'))" class="h-10 px-4 inline-flex items-center border border-slate-300 text-sm font-medium rounded-lg">⬇ Export CSV</button>
     </div>
 
     <div class="flex gap-2 mb-4">
-      <button onclick="load('all')" class="filter-btn px-4 py-2 rounded-lg text-sm font-medium bg-indigo-600 text-white" data-f="all">All</button>
-      <button onclick="load('needs-approval')" class="filter-btn px-4 py-2 rounded-lg text-sm font-medium bg-white border border-slate-300 text-slate-600" data-f="needs-approval">Needs Approval</button>
-      <button onclick="load('issues')" class="filter-btn px-4 py-2 rounded-lg text-sm font-medium bg-white border border-slate-300 text-slate-600" data-f="issues">Issues</button>
+      <button onclick="load('all', selectedDate)" class="filter-btn px-4 py-2 rounded-lg text-sm font-medium bg-indigo-600 text-white" data-f="all">All</button>
+      <button onclick="load('needs-approval', selectedDate)" class="filter-btn px-4 py-2 rounded-lg text-sm font-medium bg-white border border-slate-300 text-slate-600" data-f="needs-approval">Needs Approval</button>
+      <button onclick="load('issues', selectedDate)" class="filter-btn px-4 py-2 rounded-lg text-sm font-medium bg-white border border-slate-300 text-slate-600" data-f="issues">Issues</button>
     </div>
 
-    <div class="bg-white border border-slate-200 rounded-xl overflow-hidden">
+    <div class="bg-white border border-slate-200 rounded-xl overflow-hidden overflow-x-auto">
       <table class="w-full text-left">
         <thead class="bg-slate-50 text-xs uppercase text-slate-500">
           <tr><th class="py-3 px-4">Employee</th><th class="py-3 px-4">Date</th><th class="py-3 px-4">First In</th><th class="py-3 px-4">Last Out</th><th class="py-3 px-4">Hours</th><th class="py-3 px-4">Status</th><th class="py-3 px-4"></th></tr>
@@ -79,18 +82,17 @@ async function load(filter, date) {
 
 async function requestCorrection(id) {
   const proposedOut = prompt('Enter the correct out-punch time (HH:MM):');
+  if (proposedOut && !/^([01]\d|2[0-3]):[0-5]\d$/.test(proposedOut)) { UI.toast('Use 24-hour HH:MM format, for example 18:30.', 'error'); return; }
   if (!proposedOut) return;
   const reason = prompt('Reason for this correction?') || 'Manual correction';
-  await Api.post(`/api/v1/attendance/${id}/correction`, { reason, proposedOut });
-  load('needs-approval');
+  try { await Api.post(`/api/v1/attendance/${id}/correction`, { reason, proposedOut }); UI.toast('Correction submitted for approval.'); load('needs-approval', selectedDate); } catch (err) { UI.toast(err.message, 'error'); }
 }
 
 async function approveCorrection(id) {
-  await Api.post(`/api/v1/attendance/${id}/approve-correction`, {});
-  load('all');
+  try { await Api.post(`/api/v1/attendance/${id}/approve-correction`, {}); UI.toast('Correction approved.'); load('all', selectedDate); } catch (err) { UI.toast(err.message, 'error'); }
 }
 
-load('all');
+UI.run(() => load('all'));
 </script>
 </body>
 </html>

@@ -5,6 +5,7 @@ const realtime = require('./services/realtime_service');
 const { camelizeKeys } = require('./utils/camelize');
 const dbConfig = require('./config/database');
 const { seed } = require('./db/seed_saas');
+const { securityHeaders, rateLimit } = require('./middleware/security');
 
 const app = express();
 const server = http.createServer(app);
@@ -13,7 +14,11 @@ const PORT = process.env.PORT || 3000;
 // Initialize Socket.io real-time broadcasting
 realtime.init(server);
 
-app.use(express.json());
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+app.use(securityHeaders);
+app.use(express.json({ limit: '1mb' }));
+app.use('/api/v1', rateLimit({ windowMs: 60 * 1000, max: 300, keyPrefix: 'api' }));
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
 // Every /api/v1/* response gets its Postgres snake_case columns converted to the
@@ -36,19 +41,23 @@ app.use('/api/v1/payroll', require('./routes/payroll_routes'));
 app.use('/api/v1/reports', require('./routes/reports_routes'));
 app.use('/api/v1/dashboard', require('./routes/dashboard_routes'));
 app.use('/api/v1/company', require('./routes/company_routes'));
+app.use('/api/v1/subscription', require('./routes/subscription_routes'));
+app.use('/api/v1/branches', require('./routes/branch_routes'));
 app.use('/api/v1/users', require('./routes/users_routes'));
 
-server.listen(PORT, async () => {
-  console.log(`Workforce Clarity backend running at http://localhost:${PORT}`);
+async function startServer() {
   try {
     await dbConfig.migrate();
-    // isInMemory is only known for certain AFTER migrate() has forced a connection —
-    // accessed live here (not destructured earlier) so it reflects the real state.
-    if (dbConfig.isInMemory) {
-      await seed();
-    }
-    console.log('[SaaS Engine] Multi-Tenant PostgreSQL & WebSocket server active.');
+    // isInMemory is only known after migrate() forces a connection.
+    if (dbConfig.isInMemory) await seed();
+    server.listen(PORT, () => {
+      console.log(`Workforce Clarity backend running at http://localhost:${PORT}`);
+      console.log('[SaaS Engine] Multi-Tenant PostgreSQL & WebSocket server active.');
+    });
   } catch (err) {
     console.error('[SaaS Engine] Database initialization error:', err);
+    process.exitCode = 1;
   }
-});
+}
+
+startServer();

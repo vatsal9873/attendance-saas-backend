@@ -1,0 +1,53 @@
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+
+const root = path.join(__dirname, '..');
+const read = p => fs.readFileSync(path.join(root, p), 'utf8');
+
+const auth = read('server/middleware/auth.js');
+const tenant = read('server/middleware/tenant_context.js');
+const deviceAuth = read('server/middleware/device_auth.js');
+const realtime = read('server/services/realtime_service.js');
+const schema = read('server/db/schema.sql');
+const users = read('server/routes/users_routes.js');
+const authRoutes = read('server/routes/auth_routes.js');
+const index = read('server/index.js');
+const deviceRoutes = read('server/routes/device_routes.js');
+
+assert(auth.includes('JWT_SECRET environment variable is required'));
+assert(auth.includes('authVersion'));
+assert(auth.includes('auth_version'));
+assert(auth.includes('Session has been revoked'));
+assert(auth.includes('current.is_active'));
+assert(tenant.includes('A target tenant is required'));
+assert(tenant.includes('isUuid'));
+assert(!tenant.includes("req.query.tenantId;\n    if (!overrideTenantId) {\n      req.tenantId = null"));
+assert(deviceAuth.includes('crypto.timingSafeEqual'));
+assert(deviceAuth.includes('protectedDeviceAuth'));
+assert(realtime.includes('authVersion'));
+assert(realtime.includes('auth_version'));
+assert(realtime.includes('origin: false'));
+assert(schema.includes('auth_version INT NOT NULL DEFAULT 0'));
+assert(schema.includes('CREATE TABLE IF NOT EXISTS audit_logs'));
+assert(users.includes('Only an Owner can create another Owner account'));
+assert(users.includes('is_active = FALSE'));
+assert(users.includes("auth_version = auth_version + 1"));
+assert(authRoutes.includes("router.post('/change-password'"));
+assert(authRoutes.includes('auth_version = auth_version + 1'));
+assert(index.includes("express.json({ limit: '1mb' })"));
+assert(index.includes("app.disable('x-powered-by')"));
+assert(index.includes("keyPrefix: 'api'"));
+assert(deviceRoutes.includes('...protectedDeviceAuth'));
+
+for (const file of [
+  'server/middleware/auth.js', 'server/middleware/security.js',
+  'server/middleware/device_auth.js', 'server/middleware/tenant_context.js',
+  'server/routes/auth_routes.js', 'server/routes/users_routes.js',
+  'server/routes/device_routes.js', 'server/services/realtime_service.js',
+  'server/services/audit_service.js', 'server/index.js'
+]) {
+  assert(fs.existsSync(path.join(root, file)), `Missing ${file}`);
+}
+
+console.log('Phase 4 security regression checks passed.');
