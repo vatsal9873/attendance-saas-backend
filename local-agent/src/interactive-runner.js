@@ -20,15 +20,14 @@ function attachDiagnostics(page) {
   page.on('pageerror', onPageError);
   page.on('requestfailed', onRequestFailed);
   return { consoleErrors, pageErrors, failedRequests, detach() {
-    page.off('console', onConsole); page.off('pageerror', onPageError); page.off('requestfailed', onRequestFailed);
+    page.off('console', onConsole);
+    page.off('pageerror', onPageError);
+    page.off('requestfailed', onRequestFailed);
   }};
 }
 
 async function login(page, baseUrl, email, password) {
   await page.goto(`${baseUrl}/login.html`, { waitUntil: 'domcontentloaded' });
-
-  // The browser context may already have a valid session from a previous QA run.
-  // If /login.html redirects to a protected page, reuse that authenticated session.
   if (!page.url().endsWith('/login.html')) return;
 
   const emailInput = page.locator('input[type="email"]').first();
@@ -63,7 +62,7 @@ async function runInteractive({ page, baseUrl, email, password, artifactDir, pag
 
   try {
     await login(page, baseUrl, email, password);
-    results.push({ name: 'Login', status: 'PASS', url: page.url() });
+    results.push({ name: 'Login', status: 'PASS', url: page.url(), interactions: [], skipped: [] });
 
     for (const [name, route] of pages) {
       const pageResult = { name, route, status: 'PASS', interactions: [], skipped: [] };
@@ -73,7 +72,6 @@ async function runInteractive({ page, baseUrl, email, password, artifactDir, pag
         const items = await inventory(page);
         inventories.push({ name, route, items });
 
-        // Reload before each safe interaction so one click cannot hide the next control.
         const candidates = items.filter(item => item.visible && !item.disabled && SAFE_ROLES.has(item.role) && item.text && !MUTATING_WORDS.test(item.text));
         const unique = [];
         const seen = new Set();
@@ -106,7 +104,8 @@ async function runInteractive({ page, baseUrl, email, password, artifactDir, pag
         }
 
         pageResult.skipped.push(...items.filter(item => item.visible && (!item.text || !SAFE_ROLES.has(item.role) || MUTATING_WORDS.test(item.text) || item.disabled)).map(item => ({
-          item, reason: item.disabled ? 'Disabled' : MUTATING_WORDS.test(item.text || '') ? 'Potentially mutating/destructive' : 'Not a clickable safe control'
+          item,
+          reason: item.disabled ? 'Disabled' : MUTATING_WORDS.test(item.text || '') ? 'Potentially mutating/destructive' : 'Not a clickable safe control'
         })));
         const screenshot = path.join(artifactDir, `${safeName(name)}-overview.png`);
         await page.screenshot({ path: screenshot, fullPage: true });
@@ -131,8 +130,8 @@ async function runInteractive({ page, baseUrl, email, password, artifactDir, pag
     finishedAt,
     pagesPassed: results.filter(r => r.status === 'PASS').length,
     pagesFailed: results.filter(r => r.status === 'FAIL').length,
-    interactionsPassed: results.reduce((n, r) => n + r.interactions.filter(i => i.status === 'PASS').length, 0),
-    interactionsFailed: results.reduce((n, r) => n + r.interactions.filter(i => i.status === 'FAIL').length, 0),
+    interactionsPassed: results.reduce((n, r) => n + (r.interactions || []).filter(i => i.status === 'PASS').length, 0),
+    interactionsFailed: results.reduce((n, r) => n + (r.interactions || []).filter(i => i.status === 'FAIL').length, 0),
     results,
     inventoryFile: path.join(artifactDir, 'inventory.json'),
     diagnostics: { consoleErrors: diagnostics.consoleErrors, pageErrors: diagnostics.pageErrors, failedRequests: diagnostics.failedRequests }
