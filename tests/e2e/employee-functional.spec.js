@@ -15,6 +15,11 @@ function row(page, name) {
   return page.locator('tbody tr').filter({ hasText: name }).first();
 }
 
+function uniquePin(prefix) {
+  const seed = `${prefix}${Date.now()}${Math.floor(Math.random() * 1000)}`;
+  return seed.slice(-10);
+}
+
 test.describe('Employee functional validation', () => {
   test('required fields prevent submission', async ({ page }) => {
     await login(page);
@@ -34,7 +39,7 @@ test.describe('Employee functional validation', () => {
   test('valid employee can be created and archived', async ({ page }) => {
     const stamp = Date.now();
     const name = `ALPHA EMP CREATE ${stamp}`;
-    const pin = String(710000 + (stamp % 89999));
+    const pin = uniquePin('71');
 
     await login(page);
     await page.goto('/employees.html');
@@ -100,7 +105,7 @@ test.describe('Employee functional validation', () => {
     const stamp = Date.now();
     const firstName = `ALPHA PIN OWNER ${stamp}`;
     const secondName = `ALPHA PIN DUPLICATE ${stamp}`;
-    const pin = String(720000 + (stamp % 89999));
+    const pin = uniquePin('72');
 
     await login(page);
     await page.goto('/employees.html');
