@@ -28,10 +28,8 @@ test.describe('Alpha smoke regression', () => {
     await page.getByRole('button', { name: '+ Create Shift' }).click();
     await page.locator('#shift-name').fill(alphaName);
 
-    // Disable all days, then enable Monday only.
     for (const day of ['mon','tue','wed','thu','fri','sat','sun']) {
-      const row = page.locator(`[data-day="${day}"]`);
-      const box = row.locator('.day-working');
+      const box = page.locator(`[data-day="${day}"] .day-working`);
       if (await box.isChecked()) await box.uncheck();
     }
     const monday = page.locator('[data-day="mon"]');
@@ -51,7 +49,6 @@ test.describe('Alpha smoke regression', () => {
     await page.getByRole('button', { name: 'Save Shift' }).click();
     await expect(page.getByText(`${alphaName} EDITED`, { exact: true })).toBeVisible();
 
-    // Zero-working-day validation.
     await page.getByRole('button', { name: '+ Create Shift' }).click();
     await page.locator('#shift-name').fill(`${alphaName} ZERO`);
     for (const day of ['mon','tue','wed','thu','fri','sat','sun']) {
@@ -62,19 +59,16 @@ test.describe('Alpha smoke regression', () => {
     await expect(page.locator('#shift-error')).toHaveText('Select at least one working day.');
     await page.getByRole('button', { name: 'Cancel' }).click();
 
-    // Duplicate validation.
     await page.getByRole('button', { name: '+ Create Shift' }).click();
     await page.locator('#shift-name').fill(`${alphaName} EDITED`);
     await page.getByRole('button', { name: 'Save Shift' }).click();
     await expect(page.locator('#shift-error')).toContainText(/already exists/i);
     await page.getByRole('button', { name: 'Cancel' }).click();
 
-    // Delete the unassigned test shift.
     const editedCard = page.locator('div.bg-white.border', { hasText: `${alphaName} EDITED` }).first();
-    await editedCard.getByRole('button', { name: 'Delete' }).click();
     page.once('dialog', dialog => dialog.accept());
-    // The click above may have produced the confirmation before the handler in some browsers;
-    // reload and verify the test shift is gone rather than deleting anything else.
+    await editedCard.getByRole('button', { name: 'Delete' }).click();
+    await page.waitForTimeout(500);
     await page.reload();
     await expect(page.getByText(`${alphaName} EDITED`, { exact: true })).toHaveCount(0);
   });
