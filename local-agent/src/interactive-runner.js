@@ -3,7 +3,7 @@ const path = require('path');
 const { DEFAULT_PAGES } = require('./qa-runner');
 
 const MUTATING_WORDS = /\b(add|create|save|submit|update|edit|delete|remove|approve|reject|assign|unassign|import|export|logout|log out|cancel|confirm|reset|change password|disable|enable)\b/i;
-const SAFE_ROLES = new Set(['button', 'link', 'tab']);
+const SAFE_ROLES = new Set(['button', 'link', 'tab', 'a']);
 
 function safeName(value) {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -26,8 +26,17 @@ function attachDiagnostics(page) {
 
 async function login(page, baseUrl, email, password) {
   await page.goto(`${baseUrl}/login.html`, { waitUntil: 'domcontentloaded' });
-  await page.locator('input[type="email"]').first().fill(email);
-  await page.locator('input[type="password"]').first().fill(password);
+
+  // The browser context may already have a valid session from a previous QA run.
+  // If /login.html redirects to a protected page, reuse that authenticated session.
+  if (!page.url().endsWith('/login.html')) return;
+
+  const emailInput = page.locator('input[type="email"]').first();
+  const passwordInput = page.locator('input[type="password"]').first();
+  await emailInput.waitFor({ state: 'visible', timeout: 15000 });
+  await passwordInput.waitFor({ state: 'visible', timeout: 15000 });
+  await emailInput.fill(email);
+  await passwordInput.fill(password);
   await page.getByText('Log In', { exact: true }).first().click();
   await page.waitForURL(url => !url.pathname.endsWith('/login.html'), { timeout: 15000 });
 }
