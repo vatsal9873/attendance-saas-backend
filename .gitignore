@@ -8,3 +8,5 @@ server/data.json
 offline_punch_queue.json
 .DS_Store
 Thumbs.db
+playwright-report/
+test-results/
