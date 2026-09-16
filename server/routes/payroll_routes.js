@@ -9,25 +9,47 @@ const router = express.Router();
 router.use(verifyToken, tenantContext);
 
 function monthRange(month) {
-  if (!/^\d{4}-\d{2}$/.test(month)) throw new Error('Invalid payroll month.');
-  const [y,m] = month.split('-').map(Number);
-  const start = `${month}-01`;
+  if (!/^\d{4}-\d{2}$/.test(String(month || ''))) throw new Error('Invalid payroll month.');
+  const [y,m] = String(month).split('-').map(Number);
+  if (m < 1 || m > 12) throw new Error('Invalid payroll month.');
+  const start = `${y}-${String(m).padStart(2,'0')}-01`;
   const end = m === 12 ? `${y+1}-01-01` : `${y}-${String(m+1).padStart(2,'0')}-01`;
   return { start, end };
 }
 function parseSchedule(raw) { try { return typeof raw === 'string' ? JSON.parse(raw) : (raw || {}); } catch { return {}; } }
+function dateOnly(value, label = 'date') {
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) throw new Error(`Invalid ${label}.`);
+    return value.toISOString().slice(0, 10);
+  }
+  const text = String(value ?? '').trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:T|$)/.exec(text);
+  if (!match) throw new Error(`Invalid ${label}.`);
+  const y = Number(match[1]), m = Number(match[2]), d = Number(match[3]);
+  const probe = new Date(Date.UTC(y, m - 1, d, 12));
+  if (m < 1 || m > 12 || d < 1 || probe.getUTCFullYear() !== y || probe.getUTCMonth() !== m - 1 || probe.getUTCDate() !== d) {
+    throw new Error(`Invalid ${label}.`);
+  }
+  return `${match[1]}-${match[2]}-${match[3]}`;
+}
 function dateRange(start, endExclusive) {
-  const out=[]; const d=new Date(`${start}T12:00:00Z`); const end=new Date(`${endExclusive}T12:00:00Z`);
+  const startDate = dateOnly(start, 'range start');
+  const endDate = dateOnly(endExclusive, 'range end');
+  const out=[]; const d=new Date(`${startDate}T12:00:00Z`); const end=new Date(`${endDate}T12:00:00Z`);
   while(d<end){ out.push(d.toISOString().slice(0,10)); d.setUTCDate(d.getUTCDate()+1); } return out;
 }
-function dayKey(dateStr){ return ['sun','mon','tue','wed','thu','fri','sat'][new Date(`${dateStr}T12:00:00Z`).getUTCDay()]; }
+function dayKey(dateStr){ return ['sun','mon','tue','wed','thu','fri','sat'][new Date(`${dateOnly(dateStr)}T12:00:00Z`).getUTCDay()]; }
 function minutes(t){ const m=/^(\d{2}):(\d{2})$/.exec(String(t||'')); if(!m)return 0; return Number(m[1])*60+Number(m[2]); }
 function expectedFor(schedule,dateStr){ const r=schedule[dayKey(dateStr)]||{}; if(!r.working)return 0; const s=minutes(r.start||'09:00'), e=minutes(r.end||'18:00'); return e>=s?e-s:1440-s+e; }
 function workDays(schedule, dates){ return dates.filter(d=>expectedFor(schedule,d)>0); }
 function overlapLeaveDays(leaves, dateStr){
   return leaves.filter(l=>l.start_date <= dateStr && l.end_date >= dateStr).reduce((sum,l)=>sum+Number(l.days_count||0)/Math.max(1, inclusiveDays(l.start_date,l.end_date)),0);
 }
-function inclusiveDays(a,b){ return Math.round((new Date(`${a}T12:00:00Z`)-new Date(`${b}T12:00:00Z`))/86400000)*-1+1; }
+function inclusiveDays(a,b){
+  const start = dateOnly(a, 'leave start');
+  const end = dateOnly(b, 'leave end');
+  return Math.round((new Date(`${start}T12:00:00Z`)-new Date(`${end}T12:00:00Z`))/86400000)*-1+1;
+}
 
 function computeRow(emp, attendance, leaves, monthDates, effectiveDates) {
   const schedule=parseSchedule(emp.schedule);
@@ -40,7 +62,7 @@ function computeRow(emp, attendance, leaves, monthDates, effectiveDates) {
       if (l.leave_type === 'Unpaid Leave') unpaidLeaveDates.add(d); else paidLeaveDates.add(d);
     });
   });
-  const attendanceByDate=new Map(attendance.map(a=>[a.work_date,a]));
+  const attendanceByDate=new Map(attendance.map(a=>[dateOnly(a.work_date,'attendance work date'),a]));
   let present=0, half=0, absent=0, incomplete=0, leave=0, overtimeMinutes=0;
   let deductionUnits=0;
   for(const d of scheduledDays){
@@ -66,7 +88,7 @@ function computeRow(emp, attendance, leaves, monthDates, effectiveDates) {
     daysLeave:leave,daysIncomplete:incomplete,deductionUnits:Math.round(deductionUnits*10)/10,deductions,overtimePay,overtimeHours:Math.round(overtimeHours*10)/10,
     finalSalary,flagged:absent>2||incomplete>0||overtimeHours>10};
 }
-function nextDate(dateStr){ const d=new Date(`${dateStr}T12:00:00Z`); d.setUTCDate(d.getUTCDate()+1); return d.toISOString().slice(0,10); }
+function nextDate(dateStr){ const d=new Date(`${dateOnly(dateStr)}T12:00:00Z`); d.setUTCDate(d.getUTCDate()+1); return d.toISOString().slice(0,10); }
 
 async function computeAllRows(tenantId,month){
   const {start,end}=monthRange(month);
