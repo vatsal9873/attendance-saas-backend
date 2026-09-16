@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { chromium } = require('@playwright/test');
 const { runSmoke } = require('./qa-runner');
+const { runInteractive } = require('./interactive-runner');
 
 const HOST = process.env.AGENT_HOST || '127.0.0.1';
 const PORT = Number(process.env.AGENT_PORT || 47821);
@@ -77,6 +78,14 @@ async function action(body) {
       const result = await runSmoke({ page: p, baseUrl: TARGET_ORIGIN, email, password, artifactDir });
       return { artifactDir, ...result };
     }
+    case 'qa-interactive': {
+      const email = body.email || process.env.E2E_EMAIL;
+      const password = body.password || process.env.E2E_PASSWORD;
+      if (!email || !password) throw new Error('Missing E2E_EMAIL/E2E_PASSWORD environment variables.');
+      const artifactDir = path.join(ARTIFACT_DIR, `interactive-${Date.now()}`);
+      const result = await runInteractive({ page: p, baseUrl: TARGET_ORIGIN, email, password, artifactDir });
+      return { artifactDir, ...result };
+    }
     case 'back':
       await p.goBack({ waitUntil: 'domcontentloaded' });
       return { url: p.url() };
@@ -94,7 +103,7 @@ async function action(body) {
 const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') return json(res, 204, {});
   if (req.url === '/health' && req.method === 'GET') {
-    return json(res, 200, { ok: true, agent: 'workforce-local-agent', version: '0.2.0', targetOrigin: TARGET_ORIGIN });
+    return json(res, 200, { ok: true, agent: 'workforce-local-agent', version: '0.3.0', targetOrigin: TARGET_ORIGIN });
   }
   if (req.url !== '/action' || req.method !== 'POST') return json(res, 404, { error: 'Not found' });
 
