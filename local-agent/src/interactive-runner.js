@@ -2,8 +2,9 @@ const fs = require('fs');
 const path = require('path');
 const { DEFAULT_PAGES } = require('./qa-runner');
 
-const MUTATING_WORDS = /\b(add|create|save|submit|update|edit|delete|remove|approve|reject|assign|unassign|import|export|logout|log out|cancel|confirm|reset|change password|disable|enable)\b/i;
+const MUTATING_WORDS = /\b(add|create|save|submit|update|edit|delete|remove|approve|reject|assign|unassign|import|export|logout|log out|reset|change password|disable|enable)\b/i;
 const SAFE_ROLES = new Set(['button', 'link', 'tab', 'a']);
+const MAX_INTERACTIONS_PER_PAGE = 40;
 
 function safeName(value) {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -46,11 +47,32 @@ async function inventory(page) {
     tag: el.tagName.toLowerCase(),
     role: el.getAttribute('role') || el.tagName.toLowerCase(),
     text: (el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('placeholder') || '').trim().replace(/\s+/g, ' ').slice(0, 160),
+    ariaLabel: el.getAttribute('aria-label') || null,
     type: el.getAttribute('type') || null,
     href: el.getAttribute('href') || null,
     disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true',
     visible: !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length)
   })));
+}
+
+function locatorForItem(page, item) {
+  // Anchors are identified by href because their visible text often contains
+  // Material Icons, which makes text-only matching unreliable.
+  if (item.tag === 'a' && item.href) {
+    return page.locator(`a[href="${item.href.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"]`).first();
+  }
+
+  if (item.tag === 'button' || item.role === 'button') {
+    if (item.ariaLabel) return page.getByRole('button', { name: item.ariaLabel, exact: true }).first();
+    return page.getByRole('button', { name: item.text, exact: false }).first();
+  }
+
+  if (item.role === 'tab') {
+    if (item.ariaLabel) return page.getByRole('tab', { name: item.ariaLabel, exact: true }).first();
+    return page.getByRole('tab', { name: item.text, exact: false }).first();
+  }
+
+  return page.getByText(item.text, { exact: false }).first();
 }
 
 async function runInteractive({ page, baseUrl, email, password, artifactDir, pages = DEFAULT_PAGES }) {
@@ -72,27 +94,43 @@ async function runInteractive({ page, baseUrl, email, password, artifactDir, pag
         const items = await inventory(page);
         inventories.push({ name, route, items });
 
-        const candidates = items.filter(item => item.visible && !item.disabled && SAFE_ROLES.has(item.role) && item.text && !MUTATING_WORDS.test(item.text));
+        const candidates = items.filter(item =>
+          item.visible &&
+          !item.disabled &&
+          SAFE_ROLES.has(item.role) &&
+          item.text &&
+          !MUTATING_WORDS.test(item.text)
+        );
+
         const unique = [];
         const seen = new Set();
         for (const item of candidates) {
-          const key = `${item.role}|${item.text}|${item.href || ''}`;
-          if (!seen.has(key)) { seen.add(key); unique.push(item); }
+          const key = `${item.role}|${item.tag}|${item.text}|${item.href || ''}|${item.ariaLabel || ''}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            unique.push(item);
+          }
         }
 
-        for (let i = 0; i < unique.length; i++) {
-          const item = unique[i];
+        const capped = unique.slice(0, MAX_INTERACTIONS_PER_PAGE);
+        if (unique.length > MAX_INTERACTIONS_PER_PAGE) {
+          pageResult.skipped.push({ count: unique.length - MAX_INTERACTIONS_PER_PAGE, reason: `Interaction safety cap of ${MAX_INTERACTIONS_PER_PAGE} reached` });
+        }
+
+        for (let i = 0; i < capped.length; i++) {
+          const item = capped[i];
           try {
             await page.goto(`${baseUrl}${route}`, { waitUntil: 'domcontentloaded', timeout: 20000 });
-            const locator = page.locator('a,button,[role="button"],[role="tab"]').filter({ hasText: item.text }).first();
+            await page.locator('body').waitFor({ state: 'visible', timeout: 10000 });
+            const locator = locatorForItem(page, item);
             if (!(await locator.count())) {
-              pageResult.skipped.push({ item, reason: 'Control not found after reload' });
+              pageResult.interactions.push({ item, status: 'FAIL', error: 'Control not found after reload' });
               continue;
             }
             await locator.scrollIntoViewIfNeeded();
             const beforeUrl = page.url();
             await locator.click({ timeout: 5000 });
-            await page.waitForTimeout(300);
+            await page.waitForTimeout(500);
             const screenshot = path.join(artifactDir, `${safeName(name)}-${i + 1}-${safeName(item.text)}.png`);
             await page.screenshot({ path: screenshot, fullPage: true });
             pageResult.interactions.push({ item, status: 'PASS', beforeUrl, afterUrl: page.url(), screenshot });
@@ -103,10 +141,18 @@ async function runInteractive({ page, baseUrl, email, password, artifactDir, pag
           }
         }
 
-        pageResult.skipped.push(...items.filter(item => item.visible && (!item.text || !SAFE_ROLES.has(item.role) || MUTATING_WORDS.test(item.text) || item.disabled)).map(item => ({
+        pageResult.skipped.push(...items.filter(item =>
+          item.visible &&
+          (!item.text || !SAFE_ROLES.has(item.role) || MUTATING_WORDS.test(item.text) || item.disabled)
+        ).map(item => ({
           item,
-          reason: item.disabled ? 'Disabled' : MUTATING_WORDS.test(item.text || '') ? 'Potentially mutating/destructive' : 'Not a clickable safe control'
+          reason: item.disabled
+            ? 'Disabled'
+            : MUTATING_WORDS.test(item.text || '')
+              ? 'Potentially mutating/destructive'
+              : 'Not a clickable safe control'
         })));
+
         const screenshot = path.join(artifactDir, `${safeName(name)}-overview.png`);
         await page.screenshot({ path: screenshot, fullPage: true });
         pageResult.screenshot = screenshot;
