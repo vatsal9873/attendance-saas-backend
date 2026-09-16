@@ -39,10 +39,10 @@ async function action(body) {
 }
 const server=http.createServer(async(req,res)=>{
   if(req.method==='OPTIONS') return json(res,204,{});
-  if(req.url==='/health'&&req.method==='GET') return json(res,200,{ok:true,agent:'workforce-local-agent',version:'0.4.0',targetOrigin:TARGET_ORIGIN});
+  if(req.url==='/health'&&req.method==='GET') return json(res,200,{ok:true,agent:'workforce-local-agent',version:'0.4.1',targetOrigin:TARGET_ORIGIN});
   if(req.url!=='/action'||req.method!=='POST') return json(res,404,{error:'Not found'});
   let raw=''; req.on('data',chunk=>{raw+=chunk;if(raw.length>100000)req.destroy();});
-  req.on('end',async()=>{try{const body=JSON.parse(raw||'{}');const result=await action(body);json(res,200,{ok:true,result});}catch(err){json(res,500,{ok:false,error:err.message});}});
+  req.on('end',async()=>{try{const body=JSON.parse(raw||'{}');const result=await action(body);json(res,200,{ok:true,result});}catch(err){console.error('[agent error]',err);json(res,500,{ok:false,error:err.message,stack:err.stack});}});
 });
 server.listen(PORT,HOST,()=>{console.log(`Workforce Local Agent running at http://${HOST}:${PORT}`);console.log(`Target origin: ${TARGET_ORIGIN}`);console.log(`Artifacts: ${ARTIFACT_DIR}`);});
 process.on('SIGINT',async()=>{await closeBrowser();process.exit(0);}); process.on('SIGTERM',async()=>{await closeBrowser();process.exit(0);});
