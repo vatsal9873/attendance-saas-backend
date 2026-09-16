@@ -1,10 +1,14 @@
 const http = require('http');
+const fs = require('fs');
+const path = require('path');
 const { chromium } = require('@playwright/test');
+const { runSmoke } = require('./qa-runner');
 
 const HOST = process.env.AGENT_HOST || '127.0.0.1';
 const PORT = Number(process.env.AGENT_PORT || 47821);
 const ALLOWED_ORIGIN = process.env.AGENT_ORIGIN || 'http://localhost';
 const TARGET_ORIGIN = process.env.TARGET_ORIGIN || 'https://attendance-saas-backend-c7sb.onrender.com';
+const ARTIFACT_DIR = path.resolve(process.env.AGENT_ARTIFACT_DIR || path.join(__dirname, '..', 'artifacts'));
 
 let browser;
 let context;
@@ -54,9 +58,10 @@ async function action(body) {
       await p.locator(body.selector).press(body.key);
       return { ok: true };
     case 'screenshot': {
-      const path = body.path || `agent-${Date.now()}.png`;
-      await p.screenshot({ path, fullPage: body.fullPage !== false });
-      return { path };
+      fs.mkdirSync(ARTIFACT_DIR, { recursive: true });
+      const pathName = body.path || path.join(ARTIFACT_DIR, `agent-${Date.now()}.png`);
+      await p.screenshot({ path: pathName, fullPage: body.fullPage !== false });
+      return { path: pathName };
     }
     case 'inspect':
       return {
@@ -64,6 +69,14 @@ async function action(body) {
         title: await p.title(),
         text: (await p.locator('body').innerText()).slice(0, 20000)
       };
+    case 'qa-smoke': {
+      const email = body.email || process.env.E2E_EMAIL;
+      const password = body.password || process.env.E2E_PASSWORD;
+      if (!email || !password) throw new Error('Missing E2E_EMAIL/E2E_PASSWORD environment variables.');
+      const artifactDir = path.join(ARTIFACT_DIR, `smoke-${Date.now()}`);
+      const result = await runSmoke({ page: p, baseUrl: TARGET_ORIGIN, email, password, artifactDir });
+      return { artifactDir, ...result };
+    }
     case 'back':
       await p.goBack({ waitUntil: 'domcontentloaded' });
       return { url: p.url() };
@@ -81,7 +94,7 @@ async function action(body) {
 const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') return json(res, 204, {});
   if (req.url === '/health' && req.method === 'GET') {
-    return json(res, 200, { ok: true, agent: 'workforce-local-agent', version: '0.1.0' });
+    return json(res, 200, { ok: true, agent: 'workforce-local-agent', version: '0.2.0', targetOrigin: TARGET_ORIGIN });
   }
   if (req.url !== '/action' || req.method !== 'POST') return json(res, 404, { error: 'Not found' });
 
@@ -101,6 +114,7 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, HOST, () => {
   console.log(`Workforce Local Agent running at http://${HOST}:${PORT}`);
   console.log(`Target origin: ${TARGET_ORIGIN}`);
+  console.log(`Artifacts: ${ARTIFACT_DIR}`);
 });
 
 process.on('SIGINT', async () => { await closeBrowser(); process.exit(0); });
