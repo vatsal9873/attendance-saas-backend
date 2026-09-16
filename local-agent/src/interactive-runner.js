@@ -2,7 +2,9 @@ const fs = require('fs');
 const path = require('path');
 const { DEFAULT_PAGES } = require('./qa-runner');
 
-const MUTATING_WORDS = /\b(add|create|save|submit|update|edit|delete|remove|approve|reject|assign|unassign|import|export|logout|log out|reset|change password|disable|enable)\b/i;
+// Buttons/links matching these words are not safe to click during generic QA.
+// Generic QA must never change production/demo data accidentally.
+const MUTATING_WORDS = /\b(add|create|save|submit|update|edit|delete|remove|approve|reject|assign|unassign|import|logout|log out|reset|change password|disable|enable|deactivate|archive|restore|revoke|rotate|punch|check in|check out|mark (back )?online|mark (back )?offline|run payroll|apply leave|fix missing|confirm|activate|cancel)\b/i;
 const SAFE_ROLES = new Set(['button', 'link', 'tab', 'a']);
 const MAX_INTERACTIONS_PER_PAGE = 40;
 const ACTION_DELAY_MS = 1000;
