@@ -6,6 +6,39 @@ const { tenantContext } = require('../middleware/tenant_context');
 const router = express.Router();
 router.use(verifyToken, tenantContext);
 
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function validateDays(days) {
+  if (!days || typeof days !== 'object' || Array.isArray(days)) return 'days must be an object.';
+  const keys = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+  let workingDays = 0;
+
+  for (const key of keys) {
+    const cfg = days[key];
+    if (!cfg || cfg.working !== true) continue;
+    workingDays += 1;
+    if (!TIME_RE.test(String(cfg.start || '')) || !TIME_RE.test(String(cfg.end || ''))) {
+      return `${key} must have valid 24-hour start and end times (HH:MM).`;
+    }
+    if (cfg.start === cfg.end) return `${key} start and end times cannot be the same.`;
+    if (cfg.isHalfDay && cfg.end < cfg.start) return `${key} half-day cannot cross midnight.`;
+  }
+
+  if (workingDays === 0) return 'At least one working day is required.';
+  return null;
+}
+
+async function duplicateName(name, tenantId, excludeId = null) {
+  const result = await query(
+    `SELECT id FROM shifts
+     WHERE tenant_id = $1 AND LOWER(TRIM(name)) = LOWER(TRIM($2))
+       AND ($3::uuid IS NULL OR id <> $3::uuid)
+     LIMIT 1`,
+    [tenantId, name, excludeId]
+  );
+  return result.rows.length > 0;
+}
+
 router.get('/', async (req, res) => {
   try {
     const shiftsRes = await query(
@@ -26,34 +59,58 @@ router.get('/', async (req, res) => {
 
 router.post('/', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
   const { name, days, gracePeriodMinutes = 10 } = req.body || {};
-  if (!name || !days) return res.status(400).json({ error: 'name and days are required' });
+  const cleanName = String(name || '').trim();
+  if (!cleanName || !days) return res.status(400).json({ error: 'Shift name and schedule are required.' });
+  if (cleanName.length > 100) return res.status(400).json({ error: 'Shift name must be 100 characters or fewer.' });
+  const daysError = validateDays(days);
+  if (daysError) return res.status(400).json({ error: daysError });
+  const grace = Number(gracePeriodMinutes);
+  if (!Number.isInteger(grace) || grace < 0 || grace > 240) return res.status(400).json({ error: 'Grace period must be between 0 and 240 minutes.' });
+
   try {
+    if (await duplicateName(cleanName, req.tenantId)) return res.status(409).json({ error: 'A shift with this name already exists.' });
     const insertRes = await query(
       `INSERT INTO shifts (tenant_id, name, grace_period_minutes, schedule) VALUES ($1, $2, $3, $4)
        RETURNING id, tenant_id, name, schedule AS days, grace_period_minutes`,
-      [req.tenantId, name.trim(), Number(gracePeriodMinutes), JSON.stringify(days)]
+      [req.tenantId, cleanName, grace, JSON.stringify(days)]
     );
     res.status(201).json({ shift: insertRes.rows[0] });
   } catch (err) {
     console.error('[Create Shift Error]', err);
+    if (err.code === '23505') return res.status(409).json({ error: 'A shift with this name already exists.' });
     res.status(500).json({ error: 'Failed to create shift.' });
   }
 });
 
 router.put('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
   const { name, days, gracePeriodMinutes } = req.body || {};
+  const cleanName = name === undefined ? undefined : String(name).trim();
+  if (cleanName !== undefined && !cleanName) return res.status(400).json({ error: 'Shift name cannot be empty.' });
+  if (cleanName && cleanName.length > 100) return res.status(400).json({ error: 'Shift name must be 100 characters or fewer.' });
+  if (days !== undefined) {
+    const daysError = validateDays(days);
+    if (daysError) return res.status(400).json({ error: daysError });
+  }
+  let grace = null;
+  if (gracePeriodMinutes !== undefined) {
+    grace = Number(gracePeriodMinutes);
+    if (!Number.isInteger(grace) || grace < 0 || grace > 240) return res.status(400).json({ error: 'Grace period must be between 0 and 240 minutes.' });
+  }
+
   try {
+    if (cleanName && await duplicateName(cleanName, req.tenantId, req.params.id)) return res.status(409).json({ error: 'A shift with this name already exists.' });
     const updateRes = await query(
       `UPDATE shifts SET name = COALESCE($1, name), grace_period_minutes = COALESCE($2, grace_period_minutes),
               schedule = COALESCE($3, schedule), updated_at = NOW()
        WHERE id = $4 AND tenant_id = $5
        RETURNING id, tenant_id, name, schedule AS days, grace_period_minutes`,
-      [name, gracePeriodMinutes !== undefined ? Number(gracePeriodMinutes) : null, days ? JSON.stringify(days) : null, req.params.id, req.tenantId]
+      [cleanName, grace, days ? JSON.stringify(days) : null, req.params.id, req.tenantId]
     );
     if (updateRes.rows.length === 0) return res.status(404).json({ error: 'Shift not found.' });
     res.json({ shift: updateRes.rows[0] });
   } catch (err) {
     console.error('[Update Shift Error]', err);
+    if (err.code === '23505') return res.status(409).json({ error: 'A shift with this name already exists.' });
     res.status(500).json({ error: 'Failed to update shift.' });
   }
 });
