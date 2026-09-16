@@ -11,6 +11,10 @@ function safeName(value) {
 }
 function pause(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
 
+function cssEscape(value) {
+  return String(value).replace(/([\\"'#.:\[\],= >+~*()])/g, '\\$1');
+}
+
 function attachDiagnostics(page) {
   const consoleErrors = [], pageErrors = [], failedRequests = [], badResponses = [];
   const onConsole = msg => { if (msg.type() === 'error') consoleErrors.push(msg.text()); };
@@ -66,7 +70,7 @@ function benignValue(field) {
 }
 
 function selectorFor(field) {
-  if (field.id) return `#${CSS.escape(field.id)}`;
+  if (field.id) return `#${cssEscape(field.id)}`;
   if (field.name) return `${field.tag}[name="${field.name.replace(/"/g, '\\"')}"]`;
   return `${field.tag}`;
 }
