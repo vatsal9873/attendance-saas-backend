@@ -5,9 +5,15 @@ const { DEFAULT_PAGES } = require('./qa-runner');
 const MUTATING_WORDS = /\b(add|create|save|submit|update|edit|delete|remove|approve|reject|assign|unassign|import|export|logout|log out|reset|change password|disable|enable)\b/i;
 const SAFE_ROLES = new Set(['button', 'link', 'tab', 'a']);
 const MAX_INTERACTIONS_PER_PAGE = 40;
+const ACTION_DELAY_MS = 1000;
+const FILL_DELAY_MS = 400;
 
 function safeName(value) {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+}
+
+async function pause(ms = ACTION_DELAY_MS) {
+  await new Promise(resolve => setTimeout(resolve, ms));
 }
 
 function attachDiagnostics(page) {
@@ -29,6 +35,7 @@ function attachDiagnostics(page) {
 
 async function login(page, baseUrl, email, password) {
   await page.goto(`${baseUrl}/login.html`, { waitUntil: 'domcontentloaded' });
+  await pause(ACTION_DELAY_MS);
   if (!page.url().endsWith('/login.html')) return;
 
   const emailInput = page.locator('input[type="email"]').first();
@@ -36,9 +43,12 @@ async function login(page, baseUrl, email, password) {
   await emailInput.waitFor({ state: 'visible', timeout: 15000 });
   await passwordInput.waitFor({ state: 'visible', timeout: 15000 });
   await emailInput.fill(email);
+  await pause(FILL_DELAY_MS);
   await passwordInput.fill(password);
+  await pause(FILL_DELAY_MS);
   await page.getByText('Log In', { exact: true }).first().click();
   await page.waitForURL(url => !url.pathname.endsWith('/login.html'), { timeout: 15000 });
+  await pause(ACTION_DELAY_MS);
 }
 
 async function inventory(page) {
@@ -56,8 +66,6 @@ async function inventory(page) {
 }
 
 function locatorForItem(page, item) {
-  // Anchors are identified by href because their visible text often contains
-  // Material Icons, which makes text-only matching unreliable.
   if (item.tag === 'a' && item.href) {
     return page.locator(`a[href="${item.href.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"]`).first();
   }
@@ -75,6 +83,11 @@ function locatorForItem(page, item) {
   return page.getByText(item.text, { exact: false }).first();
 }
 
+async function waitForUiToSettle(page) {
+  await page.locator('body').waitFor({ state: 'visible', timeout: 10000 });
+  await pause(ACTION_DELAY_MS);
+}
+
 async function runInteractive({ page, baseUrl, email, password, artifactDir, pages = DEFAULT_PAGES }) {
   fs.mkdirSync(artifactDir, { recursive: true });
   const startedAt = new Date().toISOString();
@@ -90,7 +103,7 @@ async function runInteractive({ page, baseUrl, email, password, artifactDir, pag
       const pageResult = { name, route, status: 'PASS', interactions: [], skipped: [] };
       try {
         await page.goto(`${baseUrl}${route}`, { waitUntil: 'domcontentloaded', timeout: 20000 });
-        await page.locator('body').waitFor({ state: 'visible', timeout: 10000 });
+        await waitForUiToSettle(page);
         const items = await inventory(page);
         inventories.push({ name, route, items });
 
@@ -121,16 +134,17 @@ async function runInteractive({ page, baseUrl, email, password, artifactDir, pag
           const item = capped[i];
           try {
             await page.goto(`${baseUrl}${route}`, { waitUntil: 'domcontentloaded', timeout: 20000 });
-            await page.locator('body').waitFor({ state: 'visible', timeout: 10000 });
+            await waitForUiToSettle(page);
             const locator = locatorForItem(page, item);
             if (!(await locator.count())) {
               pageResult.interactions.push({ item, status: 'FAIL', error: 'Control not found after reload' });
+              await pause(ACTION_DELAY_MS);
               continue;
             }
             await locator.scrollIntoViewIfNeeded();
             const beforeUrl = page.url();
             await locator.click({ timeout: 5000 });
-            await page.waitForTimeout(500);
+            await waitForUiToSettle(page);
             const screenshot = path.join(artifactDir, `${safeName(name)}-${i + 1}-${safeName(item.text)}.png`);
             await page.screenshot({ path: screenshot, fullPage: true });
             pageResult.interactions.push({ item, status: 'PASS', beforeUrl, afterUrl: page.url(), screenshot });
@@ -139,6 +153,7 @@ async function runInteractive({ page, baseUrl, email, password, artifactDir, pag
             try { await page.screenshot({ path: screenshot, fullPage: true }); } catch (_) {}
             pageResult.interactions.push({ item, status: 'FAIL', error: error.message, screenshot });
           }
+          await pause(ACTION_DELAY_MS);
         }
 
         pageResult.skipped.push(...items.filter(item =>
