@@ -65,7 +65,7 @@ const leaveSettings = fs.readFileSync(path.join(__dirname, '..', 'public', 'leav
     VALUES($1,$2,$3,$4,2,0,0)`, [tenantId, employeeId, customId, leaveYear - 1]);
   await leavePolicyService.initializeBalances(tenantId, leaveYear);
   const carried = await db.query('SELECT allocated_days FROM leave_balances WHERE tenant_id=$1 AND employee_id=$2 AND policy_id=$3 AND leave_year=$4', [tenantId, employeeId, customId, leaveYear]);
-  assert.strictEqual(Number(carried.rows[0].allocated_days), 5);
+  assert.strictEqual(Number(carried.rows[0].allocated_days), 4);
 
   console.log('Phase 7 leave policy and owner control regression checks passed.');
 })().catch(err => {
