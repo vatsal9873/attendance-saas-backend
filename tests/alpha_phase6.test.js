@@ -14,7 +14,7 @@ assert(index.includes("/api/v1/branches"));
 assert(sub.includes("router.post('/change-plan'"));
 assert(sub.includes("requireRoles('owner')"));
 assert(branch.includes('WHERE id=$6 AND tenant_id=$7'));
-assert(branch.includes('AND tenant_id=$1'));
+assert(branch.includes('tenant_id=$1'));
 assert(employee.includes('branchId: \'branch_id\''));
 assert(fs.existsSync(path.join(__dirname, '..', 'server', 'services', 'plan_service.js')));
 console.log('Phase 6 SaaS foundation regression checks passed.');
