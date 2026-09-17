@@ -14,7 +14,7 @@ realtime.init(server);
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(securityHeaders);
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '5mb' }));
 app.use('/api/v1', rateLimit({ windowMs: 60 * 1000, max: 300, keyPrefix: 'api' }));
 app.use(express.static(path.join(__dirname, '..', 'public')));
 app.use('/api/v1', (req, res, next) => { const originalJson = res.json.bind(res); res.json = body => originalJson(camelizeKeys(body)); next(); });
