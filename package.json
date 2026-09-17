@@ -18,7 +18,8 @@
     "test:phase7": "node tests/alpha_phase7.test.js",
     "test:phase8": "node tests/alpha_phase8_employee_profile.test.js",
     "test:phase9": "node tests/alpha_phase9_audit.test.js",
-    "test:phase10": "node tests/alpha_phase10_employee_management.test.js"
+    "test:phase10": "node tests/alpha_phase10_employee_management.test.js",
+    "test:phase11": "node tests/alpha_phase11_attendance.test.js"
   },
   "dependencies": {
     "@neon/config": "^1.7.0",
