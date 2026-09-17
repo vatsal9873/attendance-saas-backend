@@ -18,6 +18,7 @@ const {
 
 const router = express.Router();
 router.use(verifyToken, tenantContext);
+const LEGACY_BALANCE_KEYS = { 'Sick Leave': 'sick', 'Casual Leave': 'casual', 'Paid Leave': 'paid' };
 
 function parseDateOnly(value) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return null;
@@ -28,6 +29,11 @@ function parseDateOnly(value) {
 function inclusiveDays(start, end) { return Math.round((end - start) / 86400000) + 1; }
 function yearRange(year) { return { start: `${year}-01-01`, end: `${Number(year) + 1}-01-01` }; }
 function cleanDate(value) { return value instanceof Date ? value.toISOString().slice(0, 10) : String(value || '').slice(0, 10); }
+function normalizeLegacyBalances(value) {
+  if (!value) return {};
+  if (typeof value === 'object') return value;
+  try { const parsed = JSON.parse(value); return parsed && typeof parsed === 'object' ? parsed : {}; } catch { return {}; }
+}
 
 const VALID_APPLICABILITY = new Set(['all', 'selected']);
 function validatePolicyInput(body, existing = {}) {
@@ -97,7 +103,6 @@ async function approvedUsageForBalance(tenantId, employeeId, policy, startYear, 
   return number(result.rows[0]?.used_days);
 }
 
-// Read-only leave settings are available to all tenant roles; mutations below remain Owner-only.
 router.get('/settings', requireRoles('owner', 'admin', 'manager', 'viewer'), async (req, res) => {
   try { res.json(await ensureAndReadSettings(req.tenantId, yearOf())); }
   catch (err) { console.error('[Get Leave Settings Error]', err); res.status(500).json({ error: 'Failed to load leave settings.' }); }
@@ -237,6 +242,18 @@ async function transitionLeave(req,status,leaveId){
         const balanceRow=balanceRes.rows[0]; const range=yearRange(year); const priorUsage=await client.query(`SELECT COALESCE(SUM(days_count),0)::numeric AS used_days FROM leave_requests WHERE tenant_id=$1 AND employee_id=$2 AND status='Approved' AND start_date >= $3::date AND start_date < $4::date AND (leave_policy_id=$5 OR (leave_policy_id IS NULL AND leave_type=$6)) AND id<>$7`,[req.tenantId,existing.employee_id,range.start,range.end,policy.id,policy.paid?policy.name:'Unpaid Leave',leaveId]);
         const syncedUsed=Math.max(number(balanceRow.used_days),number(priorUsage.rows[0]?.used_days)); if(syncedUsed!==number(balanceRow.used_days))await client.query('UPDATE leave_balances SET used_days=$1,updated_at=NOW() WHERE id=$2',[syncedUsed,balanceRow.id]);
         balanceBefore=number(balanceRow.allocated_days)+number(balanceRow.adjustment_days)-syncedUsed; if(Number(existing.days_count)>balanceBefore){await client.query('ROLLBACK');return{code:409,body:{error:`Insufficient ${existing.policy_name||existing.leave_type} balance. Available: ${balanceBefore} day(s).`}};} balanceAfter=balanceBefore-Number(existing.days_count); await client.query('UPDATE leave_balances SET used_days=$1,updated_at=NOW() WHERE id=$2',[syncedUsed+Number(existing.days_count),balanceRow.id]);
+        const legacyKey = LEGACY_BALANCE_KEYS[policy.name];
+        if (legacyKey) {
+          const legacyRes = await client.query('SELECT leave_balances FROM employees WHERE id=$1 AND tenant_id=$2 FOR UPDATE', [existing.employee_id, req.tenantId]);
+          if (legacyRes.rows.length) {
+            const legacy = normalizeLegacyBalances(legacyRes.rows[0].leave_balances);
+            const item = legacy[legacyKey] && typeof legacy[legacyKey] === 'object' ? legacy[legacyKey] : { total: number(policy.annualAllowance), used: 0 };
+            item.used = number(item.used) + Number(existing.days_count);
+            if (item.total === undefined) item.total = number(policy.annualAllowance);
+            legacy[legacyKey] = item;
+            await client.query('UPDATE employees SET leave_balances=$1,updated_at=NOW() WHERE id=$2 AND tenant_id=$3', [JSON.stringify(legacy), existing.employee_id, req.tenantId]);
+          }
+        }
       }
       const startValue=cleanDate(existing.start_date),endValue=cleanDate(existing.end_date),start=parseDateOnly(startValue),end=parseDateOnly(endValue);
       for(let d=new Date(start);d<=end;d.setUTCDate(d.getUTCDate()+1)){const dateStr=d.toISOString().slice(0,10);await client.query(`INSERT INTO daily_attendance(tenant_id,employee_id,work_date,status,updated_at) VALUES($1,$2,$3::date,'On Leave',NOW()) ON CONFLICT(tenant_id,employee_id,work_date) DO UPDATE SET status=CASE WHEN daily_attendance.status IN ('Absent','Off','On Leave') THEN 'On Leave' ELSE daily_attendance.status END,updated_at=NOW()`,[req.tenantId,existing.employee_id,dateStr]);}
