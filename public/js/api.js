@@ -61,7 +61,13 @@ const Api = (() => {
   const del = (path) => req(path, { method: 'DELETE' });
 
   async function loadCurrentUser() {
-    const data = await get('/api/v1/auth/me');
+    // This is used by the login page as a harmless session probe. It MUST NOT
+    // use req(), because req() redirects every 401 to login.html and would make
+    // an unauthenticated login page redirect to itself forever.
+    const res = await fetch('/api/v1/auth/me', { credentials: 'same-origin' });
+    if (res.status === 401) throw new Error('Not authenticated');
+    if (!res.ok) throw new Error('Failed to load current user');
+    const data = await res.json();
     setSession(null, data.user);
     return data.user;
   }
