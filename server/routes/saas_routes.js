@@ -17,9 +17,12 @@ router.get('/stats', async (req, res) => {
     const userCountRes = await query('SELECT COUNT(*)::int AS count FROM users');
     const employeeCountRes = await query('SELECT COUNT(*)::int AS count FROM employees');
     const deviceCountRes = await query('SELECT COUNT(*)::int AS count FROM devices');
+    // Compare timestamptz with an explicit IST midnight instant. This avoids the
+    // date-vs-timestamptz coercion that pg-mem rejects while preserving IST semantics.
+    const todayISTStart = `${getISTDateStr()}T00:00:00+05:30`;
     const todayPunchesRes = await query(
-      "SELECT COUNT(*)::int AS count FROM punch_logs WHERE punch_time >= $1::date",
-      [getISTDateStr()]
+      "SELECT COUNT(*)::int AS count FROM punch_logs WHERE punch_time >= $1::timestamptz",
+      [todayISTStart]
     );
 
     res.json({
