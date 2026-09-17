@@ -50,7 +50,7 @@ router.post('/', requireRoles('owner', 'admin', 'manager'), async (req, res) => 
 
     const overlapRes = await query(`SELECT id FROM leave_requests
       WHERE tenant_id = $1 AND employee_id = $2 AND status IN ('Pending','Approved')
-      AND start_date <= $4 AND end_date >= $3 LIMIT 1`, [req.tenantId, employeeId, startDate, endDate]);
+      AND start_date <= $4::date AND end_date >= $3::date LIMIT 1`, [req.tenantId, employeeId, startDate, endDate]);
     if (overlapRes.rows.length) return res.status(409).json({ error: 'This employee already has a pending or approved leave overlapping these dates.' });
 
     const key = BALANCE_KEYS[finalType];
@@ -61,7 +61,7 @@ router.post('/', requireRoles('owner', 'admin', 'manager'), async (req, res) => 
     }
     const insertRes = await query(`INSERT INTO leave_requests
       (tenant_id, employee_id, leave_type, start_date, end_date, days_count, reason, status, applied_on)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,'Pending',$8) RETURNING *`,
+      VALUES ($1,$2,$3,$4::date,$5::date,$6,$7,'Pending',$8::date) RETURNING *`,
       [req.tenantId, employeeId, finalType, startDate, endDate, finalDays, String(reason || '').trim(), getISTDateStr()]);
     res.status(201).json({ leaveRequest: insertRes.rows[0] });
   } catch (err) { console.error('[Create Leave Error]', err); res.status(500).json({ error: 'Failed to submit leave request.' }); }
@@ -124,7 +124,7 @@ async function setStatus(req, res, status) {
       for (let d = new Date(start); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
         const dateStr = d.toISOString().slice(0, 10);
         await client.query(`INSERT INTO daily_attendance (tenant_id, employee_id, work_date, status, updated_at)
-          VALUES ($1,$2,$3,'On Leave',NOW())
+          VALUES ($1,$2,$3::date,'On Leave',NOW())
           ON CONFLICT (tenant_id,employee_id,work_date) DO UPDATE SET
             status = CASE WHEN daily_attendance.status IN ('Absent','Off','On Leave') THEN 'On Leave' ELSE daily_attendance.status END,
             updated_at = NOW()`, [req.tenantId, existing.employee_id, dateStr]);
