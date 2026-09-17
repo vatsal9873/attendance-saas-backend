@@ -2589,3 +2589,27 @@ Phase 9 full product audit was completed against the current repository implemen
 - Reliable absent/off attendance materialization is addressed in Phase 11.
 
 This checkpoint reflects the state before Phase 10 changes and is intentionally preserved as a historical phase boundary.
+
+
+---
+
+## Phase 10 checkpoint — 2026-09-18
+
+Phase 10 employee management hardening is complete.
+
+### Phase 10 changes now in source
+- Employee document files have dedicated tenant-scoped storage metadata in employee_documents and are encrypted with AES-256-GCM before database storage.
+- Document upload/download/delete APIs enforce Owner/Admin write and download permissions; lower roles can inspect metadata only.
+- Document uploads are bounded to 1.5 MB and restricted to approved MIME types.
+- Employee onboarding UI can upload one selected document during save and shows stored secure files when editing a profile.
+- Employee status history is persisted in employee_status_history and exposed through a tenant-scoped status-history API.
+- Employee creation, status changes, and archive transitions write status-history records and audit events.
+- Manager employee-update permissions no longer allow salary, joining date, biometric PIN, or status changes.
+- Manager basic-profile updates preserve existing financial/payroll fields instead of accepting unauthorized changes.
+- Archive is now an Owner/Admin operation.
+- The Phase 10 regression suite covers encryption helpers, schema, UI, status history, and document storage and is included in CI.
+
+### Phase 10 data-storage limitation
+Employee files are intentionally stored in PostgreSQL as encrypted payloads to avoid relying on Render ephemeral filesystem storage. This is suitable for small HR documents and a bounded implementation; a future object-storage migration can be made without exposing plaintext documents.
+
+This checkpoint is preserved before Phase 11 attendance changes.
