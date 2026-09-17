@@ -55,9 +55,19 @@ const Api = (() => {
     return res.text();
   }
 
+  function addEmployeeDateJoined(path, body) {
+    if (!body || typeof body !== 'object') return body;
+    const isEmployeeCreate = path === '/api/v1/employees';
+    const isEmployeeProfile = /^\/api\/v1\/employees\/[^/]+\/profile(?:\/basic)?$/.test(path);
+    if (!isEmployeeCreate && !isEmployeeProfile) return body;
+    const dateInput = typeof document !== 'undefined' ? document.querySelector('[name="dateJoined"]') : null;
+    if (!dateInput || !dateInput.value || body.dateJoined) return body;
+    return Object.assign({}, body, { dateJoined: dateInput.value });
+  }
+
   const get = (path) => req(path);
-  const post = (path, body) => req(path, { method: 'POST', body: JSON.stringify(body || {}) });
-  const put = (path, body) => req(path, { method: 'PUT', body: JSON.stringify(body || {}) });
+  const post = (path, body) => req(path, { method: 'POST', body: JSON.stringify(addEmployeeDateJoined(path, body || {})) });
+  const put = (path, body) => req(path, { method: 'PUT', body: JSON.stringify(addEmployeeDateJoined(path, body || {})) });
   const del = (path) => req(path, { method: 'DELETE' });
 
   async function loadCurrentUser() {
