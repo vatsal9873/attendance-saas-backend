@@ -15,25 +15,37 @@ function mapPolicy(row) {
 }
 async function ensureDefaultLeavePolicies(tenantId) {
   for (const policy of DEFAULT_LEAVE_POLICIES) {
-    await query(`INSERT INTO leave_policies(tenant_id,name,paid,annual_allowance,max_consecutive_days,requires_approval,deducts_balance,carry_forward,carry_forward_max,applicability,effective_from,is_active) SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,'all',CURRENT_DATE,TRUE WHERE NOT EXISTS(SELECT 1 FROM leave_policies WHERE tenant_id=$1 AND name=$2)`, [tenantId,policy.name,policy.paid,policy.annualAllowance,policy.maxConsecutiveDays,policy.requiresApproval,policy.deductsBalance,policy.carryForward,policy.carryForwardMax]);
+    await query(`INSERT INTO leave_policies(tenant_id,name,paid,annual_allowance,max_consecutive_days,requires_approval,deducts_balance,carry_forward,carry_forward_max,applicability,effective_from,is_active)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'all',CURRENT_DATE,TRUE)
+      ON CONFLICT(tenant_id,name) DO NOTHING`,
+      [tenantId,policy.name,policy.paid,policy.annualAllowance,policy.maxConsecutiveDays,policy.requiresApproval,policy.deductsBalance,policy.carryForward,policy.carryForwardMax]);
   }
   const result=await query('SELECT * FROM leave_policies WHERE tenant_id=$1 ORDER BY is_active DESC,name ASC',[tenantId]); return result.rows.map(mapPolicy);
 }
 async function initializeBalances(tenantId,leaveYear) {
   const year=Number(leaveYear)||yearOf();
-  const previousYear = year - 1;
-  await query(`INSERT INTO leave_balances(tenant_id,employee_id,policy_id,leave_year,allocated_days,used_days,adjustment_days)
-    SELECT e.tenant_id,e.id,p.id,$2,
-      p.annual_allowance + CASE
-        WHEN p.carry_forward=TRUE THEN LEAST(GREATEST(COALESCE(prev.allocated_days,0)+COALESCE(prev.adjustment_days,0)-COALESCE(prev.used_days,0),0),p.carry_forward_max)
-        ELSE 0
-      END,
-      0,0
-    FROM employees e CROSS JOIN leave_policies p
-    LEFT JOIN leave_balances prev ON prev.tenant_id=e.tenant_id AND prev.employee_id=e.id AND prev.policy_id=p.id AND prev.leave_year=$3
-    WHERE e.tenant_id=$1 AND e.status='Active' AND p.tenant_id=$1 AND p.is_active=TRUE AND p.deducts_balance=TRUE
-      AND (p.applicability='all' OR EXISTS(SELECT 1 FROM leave_policy_assignments a WHERE a.policy_id=p.id AND a.employee_id=e.id))
-    ON CONFLICT(tenant_id,employee_id,policy_id,leave_year) DO NOTHING`,[tenantId,year,previousYear]);
+  const previousYear=year-1;
+  const employees=(await query("SELECT id FROM employees WHERE tenant_id=$1 AND status='Active' ORDER BY id",[tenantId])).rows;
+  const policies=(await query("SELECT * FROM leave_policies WHERE tenant_id=$1 AND is_active=TRUE AND deducts_balance=TRUE ORDER BY name",[tenantId])).rows.map(mapPolicy);
+  for(const employee of employees){
+    for(const policy of policies){
+      if(policy.applicability==='selected'){
+        const assignment=await query('SELECT 1 FROM leave_policy_assignments WHERE policy_id=$1 AND employee_id=$2',[policy.id,employee.id]);
+        if(!assignment.rows.length)continue;
+      }
+      let allocation=number(policy.annualAllowance);
+      if(policy.carryForward){
+        const previous=await query('SELECT allocated_days,used_days,adjustment_days FROM leave_balances WHERE tenant_id=$1 AND employee_id=$2 AND policy_id=$3 AND leave_year=$4',[tenantId,employee.id,policy.id,previousYear]);
+        if(previous.rows.length){
+          const available=number(previous.rows[0].allocated_days)+number(previous.rows[0].adjustment_days)-number(previous.rows[0].used_days);
+          allocation+=Math.max(0,Math.min(available,number(policy.carryForwardMax)));
+        }
+      }
+      await query(`INSERT INTO leave_balances(tenant_id,employee_id,policy_id,leave_year,allocated_days,used_days,adjustment_days)
+        VALUES($1,$2,$3,$4,$5,0,0) ON CONFLICT(tenant_id,employee_id,policy_id,leave_year) DO NOTHING`,
+        [tenantId,employee.id,policy.id,year,allocation]);
+    }
+  }
 }
 async function getPolicyForLeave(tenantId,{policyId,leaveType}) {
   if(policyId){const result=await query('SELECT * FROM leave_policies WHERE id=$1 AND tenant_id=$2',[policyId,tenantId]);return result.rows[0]?mapPolicy(result.rows[0]):null;}
