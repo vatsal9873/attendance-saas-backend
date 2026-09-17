@@ -2565,3 +2565,27 @@ When an AI needs a compact mental model, use this:
 ## 51. Final rule
 
 **Do not optimize for "make the change work." Optimize for "make the change work without breaking tenant isolation, security, attendance integrity, leave balances, payroll correctness, biometric idempotency, or existing customer data."**
+
+
+---
+
+## Phase 9 checkpoint — 2026-09-18
+
+Phase 9 full product audit was completed against the current repository implementation.
+
+### Phase 9 fixes now in source
+- Employee list/profile responses sanitize base_salary, biometric_pin, and legacy leave_balances for Manager/Viewer roles.
+- Attendance punch-history responses use an explicit safe column projection and do not return punch_logs.raw_payload.
+- Employee quota enforcement counts only employees whose status is Active, matching subscription downgrade accounting.
+- docs/PHASE9_AUDIT.md records audited modules, resolved findings, and remaining production dependencies.
+- tests/alpha_phase9_audit.test.js is part of CI through npm run test:phase9.
+
+### Phase 9 audit limitations carried forward
+- Rate limiting remains process-local and needs a shared store before horizontal scaling.
+- Real payment provider/webhook integration is not implemented.
+- Payroll remains attendance-based rather than a complete Indian statutory payroll engine.
+- Vendor-specific biometric adapters are still future work.
+- Binary employee document storage/upload is addressed in Phase 10.
+- Reliable absent/off attendance materialization is addressed in Phase 11.
+
+This checkpoint reflects the state before Phase 10 changes and is intentionally preserved as a historical phase boundary.
