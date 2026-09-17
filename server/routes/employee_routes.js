@@ -57,31 +57,76 @@ router.get('/', async (req, res) => {
 });
 
 router.post('/', requireRoles('owner', 'admin', 'manager'), checkEmployeeQuota, async (req, res) => {
-  const { empCode, name, email, phone, department, role, baseSalary = 0, shiftId, assignedDeviceId, biometricPin, branchId } = req.body || {};
-  if (!name || !department || !role || baseSalary === undefined || Number(baseSalary) < 0) {
+  const body = req.body || {};
+  const name = typeof body.name === 'string' ? body.name.trim() : '';
+  const email = typeof body.email === 'string' ? body.email.trim() : '';
+  const phone = typeof body.phone === 'string' ? body.phone.trim() : '';
+  const department = typeof body.department === 'string' ? body.department.trim() : '';
+  const role = typeof body.role === 'string' ? body.role.trim() : '';
+  const empCodeInput = typeof body.empCode === 'string' ? body.empCode.trim() : '';
+  const biometricPinInput = body.biometricPin === undefined || body.biometricPin === null ? '' : String(body.biometricPin).trim();
+  const baseSalary = body.baseSalary;
+  const { shiftId, assignedDeviceId, branchId } = body;
+
+  if (!name || !department || !role || baseSalary === undefined || baseSalary === null || baseSalary === '' || !Number.isFinite(Number(baseSalary)) || Number(baseSalary) < 0) {
     return res.status(400).json({ error: 'name, department, role, and a non-negative baseSalary are required' });
   }
-  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email).trim())) return res.status(400).json({ error: 'Please provide a valid email address.' });
-  if (biometricPin !== undefined && biometricPin !== null && String(biometricPin).trim() === '') return res.status(400).json({ error: 'biometricPin cannot be empty.' });
-  if (biometricPin && !/^\d{1,20}$/.test(String(biometricPin).trim())) return res.status(400).json({ error: 'Biometric PIN must contain digits only.' });
+  if (name.length > 255 || department.length > 100 || role.length > 100) {
+    return res.status(400).json({ error: 'name, department, and role exceed the allowed length.' });
+  }
+  if (empCodeInput && empCodeInput.length > 50) return res.status(400).json({ error: 'Employee code must be 50 characters or fewer.' });
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'Please provide a valid email address.' });
+  if (biometricPinInput && !/^\d{1,20}$/.test(biometricPinInput)) return res.status(400).json({ error: 'Biometric PIN must contain digits only and be at most 20 digits.' });
 
   try {
     const foreignKeyError = await validateForeignKeys({ tenantId: req.tenantId, shiftId, assignedDeviceId, branchId });
     if (foreignKeyError) return res.status(400).json({ error: foreignKeyError });
 
-    let finalEmpCode = empCode ? empCode.trim() : null;
-    if (!finalEmpCode) {
-      const countRes = await query('SELECT COUNT(*)::int AS count FROM employees WHERE tenant_id = $1', [req.tenantId]);
-      finalEmpCode = `EMP-${String(1000 + countRes.rows[0].count + 1)}`;
-    }
-    const insertRes = await query(
-      `INSERT INTO employees (tenant_id, emp_code, name, email, phone, department, role, base_salary, shift_id, assigned_device_id, biometric_pin, branch_id, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'Active')
-       RETURNING *`,
-      [req.tenantId, finalEmpCode, name.trim(), email ? email.trim() : null, phone || null, department, role,
-       Number(baseSalary) || 0, shiftId || null, assignedDeviceId || null, biometricPin ? String(biometricPin).trim() : finalEmpCode, branchId || null]
+    const latestCodeRes = await query(
+      `SELECT emp_code FROM employees
+       WHERE tenant_id = $1 AND emp_code ~ '^EMP-[0-9]+$'
+       ORDER BY CAST(SUBSTRING(emp_code FROM 5) AS INTEGER) DESC
+       LIMIT 1`,
+      [req.tenantId]
     );
-    res.status(201).json({ employee: insertRes.rows[0] });
+    const latestCode = latestCodeRes.rows[0]?.emp_code;
+    const latestNumber = latestCode ? Number(String(latestCode).slice(4)) : 1000;
+    let finalEmpCode = empCodeInput || `EMP-${Math.max(1001, latestNumber + 1)}`;
+    const finalPin = biometricPinInput || finalEmpCode;
+
+    const duplicate = await query(
+      `SELECT emp_code, biometric_pin FROM employees
+       WHERE tenant_id = $1 AND (emp_code = $2 OR biometric_pin = $3)
+       LIMIT 1`,
+      [req.tenantId, finalEmpCode, finalPin]
+    );
+    if (duplicate.rows.length) {
+      const row = duplicate.rows[0];
+      if (row.emp_code === finalEmpCode && row.biometric_pin === finalPin) {
+        return res.status(409).json({ error: 'Employee code and biometric PIN already exist in this organization.' });
+      }
+      if (row.emp_code === finalEmpCode) return res.status(409).json({ error: 'Employee code already exists in this organization.' });
+      return res.status(409).json({ error: 'Biometric PIN already exists in this organization.' });
+    }
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      try {
+        const insertRes = await query(
+          `INSERT INTO employees (tenant_id, emp_code, name, email, phone, department, role, base_salary, shift_id, assigned_device_id, biometric_pin, branch_id, status)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'Active')
+           RETURNING *`,
+          [req.tenantId, finalEmpCode, name, email || null, phone || null, department, role,
+           Number(baseSalary), shiftId || null, assignedDeviceId || null, finalPin, branchId || null]
+        );
+        await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'employee.created', entityType: 'employee', entityId: insertRes.rows[0].id, ipAddress: req.ip });
+        return res.status(201).json({ employee: insertRes.rows[0] });
+      } catch (err) {
+        if (err.code !== '23505' || empCodeInput || biometricPinInput) throw err;
+        const current = Number(finalEmpCode.slice(4));
+        finalEmpCode = `EMP-${current + 1}`;
+      }
+    }
+    return res.status(409).json({ error: 'Could not allocate a unique employee code. Please provide an employee code manually and try again.' });
   } catch (err) {
     if (err.code === '23505') return res.status(409).json({ error: 'Employee code or biometric PIN already exists in this organization.' });
     console.error('[Create Employee Error]', err);
@@ -99,13 +144,26 @@ router.put('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) =
   const params = [];
   for (const [bodyKey, column] of Object.entries(fieldMap)) {
     if (Object.prototype.hasOwnProperty.call(req.body || {}, bodyKey)) {
-      if (bodyKey === 'baseSalary' && (!Number.isFinite(Number(req.body[bodyKey])) || Number(req.body[bodyKey]) < 0)) {
-        return res.status(400).json({ error: 'Base salary must be a non-negative number.' });
+      if (['name', 'department', 'role'].includes(bodyKey)) {
+        const text = typeof req.body[bodyKey] === 'string' ? req.body[bodyKey].trim() : '';
+        if (!text) return res.status(400).json({ error: `${bodyKey} cannot be empty.` });
+        params.push(text);
+      } else if (bodyKey === 'baseSalary') {
+        if (!Number.isFinite(Number(req.body[bodyKey])) || Number(req.body[bodyKey]) < 0) {
+          return res.status(400).json({ error: 'Base salary must be a non-negative number.' });
+        }
+        params.push(Number(req.body[bodyKey]));
+      } else if (bodyKey === 'biometricPin') {
+        const pin = req.body[bodyKey] === null || req.body[bodyKey] === '' ? null : String(req.body[bodyKey]).trim();
+        if (pin !== null && !/^\d{1,20}$/.test(pin)) return res.status(400).json({ error: 'Biometric PIN must contain digits only and be at most 20 digits.' });
+        params.push(pin);
+      } else if (['email', 'phone'].includes(bodyKey) && typeof req.body[bodyKey] === 'string') {
+        const text = req.body[bodyKey].trim();
+        if (bodyKey === 'email' && text && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text)) return res.status(400).json({ error: 'Please provide a valid email address.' });
+        params.push(text || null);
+      } else {
+        params.push(req.body[bodyKey]);
       }
-      if (bodyKey === 'biometricPin' && req.body[bodyKey] && !/^\d{1,20}$/.test(String(req.body[bodyKey]).trim())) {
-        return res.status(400).json({ error: 'Biometric PIN must contain digits only.' });
-      }
-      params.push(bodyKey === 'baseSalary' ? Number(req.body[bodyKey]) : req.body[bodyKey]);
       sets.push(`${column} = $${params.length}`);
     }
   }
@@ -140,7 +198,7 @@ router.delete('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res
   try {
     const archiveRes = await query(`UPDATE employees SET status = 'Inactive', updated_at = NOW() WHERE id = $1 AND tenant_id = $2 RETURNING id, status`, [req.params.id, req.tenantId]);
     if (archiveRes.rows.length === 0) return res.status(404).json({ error: 'Employee not found.' });
-    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'employee.archived', entityType: 'employee', entityId: archiveRes.rows[0].id });
+    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'employee.archived', entityType: 'employee', entityId: archiveRes.rows[0].id, ipAddress: req.ip });
     res.json({ message: 'Employee archived successfully. Attendance history was preserved.', employee: archiveRes.rows[0] });
   } catch (err) {
     console.error('[Archive Employee Error]', err);
