@@ -1,0 +1,45 @@
+name: Dependency Refresh
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    if: ${{ !contains(github.event.head_commit.message, '[deps-refresh]') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Refresh compatible runtime dependencies
+        run: |
+          npm install --save \
+            express@4.22.3 \
+            bcryptjs@3.0.3 \
+            jsonwebtoken@9.0.3 \
+            @neon/config@1.7.0 \
+            @neon/env@1.4.1
+          npm install --save-dev jsdom@30.1.0
+
+      - name: Commit lockfile and manifest updates
+        shell: bash
+        run: |
+          if git diff --quiet -- package.json package-lock.json; then
+            echo "Dependencies already current."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json package-lock.json
+          git commit -m "chore(deps): refresh runtime dependencies [deps-refresh]"
+          git push
