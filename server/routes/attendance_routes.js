@@ -5,6 +5,7 @@ const { tenantContext } = require('../middleware/tenant_context');
 const { ingestPunch } = require('../services/device_service');
 const { getISTDateStr, formatISTTime, getISTMinutesOfDay } = require('../utils/istTime');
 const { audit } = require('../services/audit_service');
+const { evaluateDayAttendance, ensureDailyAttendanceForDate } = require('../services/attendance_service');
 
 function monthRange(month) {
   if (!/^\d{4}-\d{2}$/.test(String(month || ''))) throw new Error('Invalid month.');
@@ -29,6 +30,9 @@ router.use(verifyToken, tenantContext);
 
 router.get('/', async (req, res) => {
   const { date, employeeId, month, filter } = req.query;
+  if (date) {
+    try { await ensureDailyAttendanceForDate(req.tenantId, String(date)); } catch (err) { return res.status(400).json({ error: err.message || 'Invalid attendance date.' }); }
+  }
   const conditions = ['a.tenant_id = $1'];
   const params = [req.tenantId];
   if (date) { params.push(date); conditions.push(`a.work_date = $${params.length}`); }
@@ -46,6 +50,7 @@ router.get('/', async (req, res) => {
 
 router.post('/:id/correction', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
   const { reason, proposedOut } = req.body || {};
+  if (reason !== undefined && String(reason).length > 1000) return res.status(400).json({ error: 'Correction reason is too long.' });
   if (!/^\d{2}:\d{2}$/.test(String(proposedOut || '')) || Number(proposedOut.slice(0,2)) > 23 || Number(proposedOut.slice(3,5)) > 59) return res.status(400).json({ error: 'proposedOut must be a valid HH:MM time.' });
   try {
     const existing = await query('SELECT id, work_date, first_in, correction_requested FROM daily_attendance WHERE id = $1 AND tenant_id = $2', [req.params.id, req.tenantId]);
@@ -62,7 +67,12 @@ router.post('/:id/correction', requireRoles('owner', 'admin', 'manager'), async 
 
 router.post('/:id/approve-correction', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
   try {
-    const existing = await query('SELECT * FROM daily_attendance WHERE id = $1 AND tenant_id = $2', [req.params.id, req.tenantId]);
+    const existing = await query(
+      `SELECT a.*,s.schedule,s.grace_period_minutes
+       FROM daily_attendance a LEFT JOIN shifts s ON s.id=a.shift_id
+       WHERE a.id = $1 AND a.tenant_id = $2`,
+      [req.params.id, req.tenantId]
+    );
     if (existing.rows.length === 0) return res.status(404).json({ error: 'Record not found.' });
     const record = existing.rows[0];
     if (!record.correction_requested || !record.proposed_out) return res.status(400).json({ error: 'No pending proposed out time is available.' });
@@ -70,11 +80,31 @@ router.post('/:id/approve-correction', requireRoles('owner', 'admin', 'manager')
     const proposedOut = new Date(record.proposed_out);
     if (Number.isNaN(proposedOut.getTime())) return res.status(400).json({ error: 'Stored proposed checkout is invalid.' });
     if (record.first_in && proposedOut <= new Date(record.first_in)) return res.status(400).json({ error: 'Proposed checkout must be after check-in.' });
-    const effectiveMinutes = record.first_in ? Math.max(0, Math.round((proposedOut - new Date(record.first_in)) / 60000)) : 0;
-    const overtimeMinutes = Math.max(0, effectiveMinutes - Number(record.expected_minutes || 0));
-    const result = await query(`UPDATE daily_attendance SET last_out = $1, effective_minutes = $2, overtime_minutes = $3, correction_requested = FALSE, correction_reviewed_by = $4, correction_reviewed_at = NOW(), updated_at = NOW() WHERE id = $5 AND tenant_id = $6 AND correction_requested = TRUE RETURNING *`, [proposedOut, effectiveMinutes, overtimeMinutes, req.user.id, req.params.id, req.tenantId]);
+
+    const schedule = typeof record.schedule === 'string' ? JSON.parse(record.schedule) : (record.schedule || {});
+    const evaluated = evaluateDayAttendance(
+      { schedule, grace_period_minutes: record.grace_period_minutes || 10 },
+      [
+        { punch_time: record.first_in, punch_type: 'in' },
+        { punch_time: proposedOut.toISOString(), punch_type: 'out' }
+      ].filter(p => p.punch_time),
+      record.work_date instanceof Date ? record.work_date.toISOString().slice(0, 10) : String(record.work_date).slice(0, 10)
+    );
+
+    const result = await query(
+      `UPDATE daily_attendance SET
+        status = $1, first_in = COALESCE(first_in,$2), last_out = $3,
+        effective_minutes = $4, expected_minutes = $5, overtime_minutes = $6, late_minutes = $7,
+        is_half_day = $8, correction_requested = FALSE, correction_reviewed_by = $9,
+        correction_reviewed_at = NOW(), updated_at = NOW()
+       WHERE id = $10 AND tenant_id = $11 AND correction_requested = TRUE RETURNING *`,
+      [
+        evaluated.status, record.first_in || null, proposedOut, evaluated.effectiveMinutes, evaluated.expectedMinutes,
+        evaluated.overtimeMinutes, evaluated.lateMinutes, evaluated.isHalfDay, req.user.id, req.params.id, req.tenantId
+      ]
+    );
     if (!result.rows.length) return res.status(409).json({ error: 'Correction was already processed. Refresh and try again.' });
-    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'attendance.correction_approved', entityType: 'attendance', entityId: req.params.id, metadata: { requestedBy: record.correction_requested_by || null, effectiveMinutes, overtimeMinutes }, ipAddress: req.ip });
+    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'attendance.correction_approved', entityType: 'attendance', entityId: req.params.id, metadata: { requestedBy: record.correction_requested_by || null, effectiveMinutes: evaluated.effectiveMinutes, overtimeMinutes: evaluated.overtimeMinutes, status: evaluated.status }, ipAddress: req.ip });
     res.json({ attendance: result.rows[0] });
   } catch (err) { console.error('[Approve Correction Error]', err); res.status(500).json({ error: 'Failed to approve correction.' }); }
 });
@@ -82,6 +112,7 @@ router.post('/:id/approve-correction', requireRoles('owner', 'admin', 'manager')
 router.get('/daily', async (req, res) => {
   const dateStr = req.query.date || getISTDateStr();
   try {
+    await ensureDailyAttendanceForDate(req.tenantId, dateStr);
     const recordsRes = await query(`SELECT a.*, e.name AS employee_name, e.emp_code, e.department, e.role, s.name AS shift_name FROM daily_attendance a JOIN employees e ON a.employee_id = e.id LEFT JOIN shifts s ON a.shift_id = s.id WHERE a.tenant_id = $1 AND a.work_date = $2 ORDER BY a.first_in ASC NULLS LAST, e.name ASC`, [req.tenantId, dateStr]);
     res.json({ date: dateStr, attendance: recordsRes.rows });
   } catch (err) { console.error('[Get Daily Attendance Error]', err); res.status(500).json({ error: 'Failed to fetch daily attendance.' }); }
@@ -90,6 +121,7 @@ router.get('/daily', async (req, res) => {
 router.get('/stats', async (req, res) => {
   const dateStr = req.query.date || getISTDateStr();
   try {
+    await ensureDailyAttendanceForDate(req.tenantId, dateStr);
     const totalEmpRes = await query("SELECT COUNT(*)::int AS count FROM employees WHERE tenant_id = $1 AND status = 'Active'", [req.tenantId]);
     const totalEmployees = totalEmpRes.rows[0].count;
     const statsRes = await query(`SELECT COUNT(*) FILTER (WHERE status = 'Present')::int AS present_count, COUNT(*) FILTER (WHERE status = 'Late')::int AS late_count, COUNT(*) FILTER (WHERE status = 'Half Day')::int AS half_day_count, COUNT(*) FILTER (WHERE status = 'Absent')::int AS absent_count, COUNT(*) FILTER (WHERE status = 'On Leave')::int AS on_leave_count, COALESCE(SUM(overtime_minutes), 0)::int AS total_overtime_minutes FROM daily_attendance WHERE tenant_id = $1 AND work_date = $2`, [req.tenantId, dateStr]);
@@ -101,7 +133,11 @@ router.get('/stats', async (req, res) => {
 router.get('/punches', async (req, res) => {
   const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
   try {
-    const punchesRes = await query(`SELECT p.*, e.name AS employee_name, e.emp_code, e.department, d.name AS device_name, d.serial_number AS device_serial FROM punch_logs p JOIN employees e ON p.employee_id = e.id LEFT JOIN devices d ON p.device_id = d.id WHERE p.tenant_id = $1 ORDER BY p.punch_time DESC LIMIT $2`, [req.tenantId, limit]);
+    const punchesRes = await query(`SELECT p.id,p.tenant_id,p.device_id,p.employee_id,p.punch_time,p.punch_type,p.verify_mode,p.external_event_id,p.created_at,
+      e.name AS employee_name,e.emp_code,e.department,d.name AS device_name,d.serial_number AS device_serial
+      FROM punch_logs p JOIN employees e ON p.employee_id = e.id
+      LEFT JOIN devices d ON p.device_id = d.id
+      WHERE p.tenant_id = $1 ORDER BY p.punch_time DESC LIMIT $2`, [req.tenantId, limit]);
     res.json(punchesRes.rows);
   } catch (err) { console.error('[Get Punches Error]', err); res.status(500).json({ error: 'Failed to fetch punch logs.' }); }
 });

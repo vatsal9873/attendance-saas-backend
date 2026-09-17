@@ -61,3 +61,32 @@ CREATE INDEX IF NOT EXISTS idx_employees_rfid ON employees(tenant_id, rfid_card)
 CREATE UNIQUE INDEX IF NOT EXISTS unique_tenant_employee_rfid
   ON employees(tenant_id, rfid_card)
   WHERE rfid_card IS NOT NULL AND rfid_card <> '';
+
+
+CREATE TABLE IF NOT EXISTS employee_documents (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    employee_id UUID NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    document_type VARCHAR(50) NOT NULL,
+    original_name VARCHAR(255) NOT NULL,
+    mime_type VARCHAR(120) NOT NULL,
+    size_bytes INT NOT NULL,
+    encrypted_content TEXT NOT NULL,
+    uploaded_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT employee_document_size_positive CHECK (size_bytes > 0)
+);
+CREATE INDEX IF NOT EXISTS idx_employee_documents_tenant_employee ON employee_documents(tenant_id, employee_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS employee_status_history (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    employee_id UUID NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    previous_status VARCHAR(50),
+    new_status VARCHAR(50) NOT NULL,
+    effective_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    reason TEXT,
+    changed_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_employee_status_history_tenant_employee ON employee_status_history(tenant_id, employee_id, effective_at DESC);

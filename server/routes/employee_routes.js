@@ -5,10 +5,36 @@ const { tenantContext } = require('../middleware/tenant_context');
 const { checkEmployeeQuota } = require('../middleware/quota_guard');
 const { audit } = require('../services/audit_service');
 const { formatISTTime } = require('../utils/istTime');
-const { encryptObject, decryptObject, maskPrivateData } = require('../services/employee_privacy_service');
+const { encryptObject, decryptObject, encryptBuffer, decryptBuffer, maskPrivateData } = require('../services/employee_privacy_service');
 
 const router = express.Router();
 router.use(verifyToken, tenantContext);
+
+const ALLOWED_EMPLOYEE_STATUSES = ['Active', 'Inactive', 'Resigned'];
+const DOCUMENT_RULES = {
+  aadhaar: ['Aadhaar card', ['application/pdf', 'image/jpeg', 'image/png', 'image/webp']],
+  pan: ['PAN card', ['application/pdf', 'image/jpeg', 'image/png', 'image/webp']],
+  bankProof: ['Bank account proof / cancelled cheque', ['application/pdf', 'image/jpeg', 'image/png', 'image/webp']],
+  addressProof: ['Address proof', ['application/pdf', 'image/jpeg', 'image/png', 'image/webp']],
+  appointmentLetter: ['Appointment letter', ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']],
+  offerLetter: ['Offer letter', ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']],
+  educationProof: ['Education proof', ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']],
+  experienceProof: ['Experience proof', ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']],
+  other: ['Other document', ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']],
+};
+const MAX_EMPLOYEE_DOCUMENT_BYTES = 1.5 * 1024 * 1024;
+
+function normalizeDocumentBase64(value) {
+  const text = String(value || '').trim();
+  const match = /^data:[^;]+;base64,(.+)$/i.exec(text);
+  return match ? match[1] : text;
+}
+
+function safeDocumentName(value) {
+  const name = String(value || '').trim().replace(/\\/g, '/').split('/').pop() || 'document';
+  if (name.length > 255) return name.slice(-255);
+  return name;
+}
 
 async function validateForeignKeys({ tenantId, shiftId, assignedDeviceId, branchId, reportingManagerId, employeeId }) {
   if (shiftId) {
@@ -112,7 +138,15 @@ router.get('/', async (req, res) => {
         lastCheckInByEmployee[row.employee_id] = `${row.work_date.toISOString().slice(0, 10)} ${formatISTTime(row.first_in)}`;
       }
     }
-    const employees = employeesRes.rows.map(e => ({ ...e, last_check_in: lastCheckInByEmployee[e.id] || null }));
+    const employees = employeesRes.rows.map(e => {
+      const safe = { ...e, last_check_in: lastCheckInByEmployee[e.id] || null };
+      if (!['owner', 'admin'].includes(req.user.role)) {
+        delete safe.base_salary;
+        delete safe.biometric_pin;
+        delete safe.leave_balances;
+      }
+      return safe;
+    });
     res.json({ employees, total: employees.length });
   } catch (err) {
     console.error('[Get Employees Error]', err);
@@ -186,6 +220,7 @@ router.post('/', requireRoles('owner', 'admin', 'manager'), checkEmployeeQuota, 
         );
         const createdId = insertRes.rows[0].id;
         await query('INSERT INTO employee_profiles(employee_id) VALUES($1) ON CONFLICT(employee_id) DO NOTHING', [createdId]);
+        await query('INSERT INTO employee_status_history(tenant_id,employee_id,previous_status,new_status,reason,changed_by) VALUES($1,$2,$3,$4,$5,$6)', [req.tenantId, createdId, null, 'Active', 'Employee created', req.user.id]);
         await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'employee.created', entityType: 'employee', entityId: createdId, ipAddress: req.ip });
         return res.status(201).json({ employee: insertRes.rows[0] });
       } catch (err) {
@@ -220,8 +255,14 @@ router.get('/:id/profile', requireRoles('owner', 'admin', 'manager', 'viewer'), 
     const privateRes = await query('SELECT encrypted_payload FROM employee_private_data WHERE employee_id=$1', [req.params.id]);
     const decrypted = privateRes.rows.length ? decryptObject(privateRes.rows[0].encrypted_payload) : {};
     const isSensitiveAllowed = ['owner', 'admin'].includes(req.user.role) && String(req.query.includeSensitive) === 'true';
+    const safeEmployee = { ...employeeRes.rows[0] };
+    if (!['owner', 'admin'].includes(req.user.role)) {
+      delete safeEmployee.base_salary;
+      delete safeEmployee.biometric_pin;
+      delete safeEmployee.leave_balances;
+    }
     res.json({
-      employee: employeeRes.rows[0],
+      employee: safeEmployee,
       profile: profileRes.rows[0] || null,
       private: isSensitiveAllowed ? decrypted : maskPrivateData(decrypted),
       sensitiveIncluded: isSensitiveAllowed,
@@ -243,6 +284,31 @@ async function saveBasicProfile(req, res, allowSensitive) {
 
   try {
     const dateOfBirth = validateDate(body.dateOfBirth, 'Date of birth');
+    let protectedExisting = {};
+    if (!allowSensitive) {
+      const existingProfile = await query(
+        'SELECT monthly_ctc,basic_salary,hra,special_allowance,variable_pay,overtime_rate,pf_applicable,esic_applicable,pt_applicable,tds_applicable FROM employee_profiles WHERE employee_id=$1',
+        [employeeId]
+      );
+      const row = existingProfile.rows[0] || {};
+      protectedExisting = {
+        monthlyCtc: row.monthly_ctc == null ? null : Number(row.monthly_ctc),
+        basicSalary: row.basic_salary == null ? null : Number(row.basic_salary),
+        hra: row.hra == null ? null : Number(row.hra),
+        specialAllowance: row.special_allowance == null ? null : Number(row.special_allowance),
+        variablePay: row.variable_pay == null ? null : Number(row.variable_pay),
+        overtimeRate: row.overtime_rate == null ? null : Number(row.overtime_rate),
+        pfApplicable: Boolean(row.pf_applicable),
+        esicApplicable: Boolean(row.esic_applicable),
+        ptApplicable: Boolean(row.pt_applicable),
+        tdsApplicable: Boolean(row.tds_applicable),
+      };
+    }
+    let protectedDateJoined = null;
+    if (!allowSensitive) {
+      const currentEmployee = await query('SELECT date_joined FROM employees WHERE id=$1 AND tenant_id=$2', [employeeId, req.tenantId]);
+      if (currentEmployee.rows.length) protectedDateJoined = currentEmployee.rows[0].date_joined;
+    }
     const nomineeDob = validateDate(body.nomineeDateOfBirth, 'Nominee date of birth');
     const profile = {
       dateOfBirth,
@@ -252,16 +318,16 @@ async function saveBasicProfile(req, res, allowSensitive) {
       state: cleanString(body.state, 100),
       pincode: cleanString(body.pincode, 20),
       country: cleanString(body.country, 100) || 'India',
-      monthlyCtc: nullableNumber(body.monthlyCtc, 'Monthly CTC'),
-      basicSalary: nullableNumber(body.basicSalary, 'Basic salary'),
-      hra: nullableNumber(body.hra, 'HRA'),
-      specialAllowance: nullableNumber(body.specialAllowance, 'Special allowance'),
-      variablePay: nullableNumber(body.variablePay, 'Variable pay'),
-      overtimeRate: nullableNumber(body.overtimeRate, 'Overtime rate'),
-      pfApplicable: Boolean(body.pfApplicable),
-      esicApplicable: Boolean(body.esicApplicable),
-      ptApplicable: Boolean(body.ptApplicable),
-      tdsApplicable: Boolean(body.tdsApplicable),
+      monthlyCtc: allowSensitive ? nullableNumber(body.monthlyCtc, 'Monthly CTC') : protectedExisting.monthlyCtc,
+      basicSalary: allowSensitive ? nullableNumber(body.basicSalary, 'Basic salary') : protectedExisting.basicSalary,
+      hra: allowSensitive ? nullableNumber(body.hra, 'HRA') : protectedExisting.hra,
+      specialAllowance: allowSensitive ? nullableNumber(body.specialAllowance, 'Special allowance') : protectedExisting.specialAllowance,
+      variablePay: allowSensitive ? nullableNumber(body.variablePay, 'Variable pay') : protectedExisting.variablePay,
+      overtimeRate: allowSensitive ? nullableNumber(body.overtimeRate, 'Overtime rate') : protectedExisting.overtimeRate,
+      pfApplicable: allowSensitive ? Boolean(body.pfApplicable) : protectedExisting.pfApplicable,
+      esicApplicable: allowSensitive ? Boolean(body.esicApplicable) : protectedExisting.esicApplicable,
+      ptApplicable: allowSensitive ? Boolean(body.ptApplicable) : protectedExisting.ptApplicable,
+      tdsApplicable: allowSensitive ? Boolean(body.tdsApplicable) : protectedExisting.tdsApplicable,
       emergencyContactName: cleanString(body.emergencyContactName),
       emergencyContactRelationship: cleanString(body.emergencyContactRelationship, 100),
       emergencyContactPhone: cleanString(body.emergencyContactPhone, 50),
@@ -307,7 +373,7 @@ async function saveBasicProfile(req, res, allowSensitive) {
       personalEmail: cleanString(body.personalEmail, 255),
       gender: cleanString(body.gender, 30),
       employmentType: cleanString(body.employmentType, 50) || 'full_time',
-      dateJoined: validateDate(body.dateJoined, 'Joining date'),
+      dateJoined: allowSensitive ? validateDate(body.dateJoined, 'Joining date') : protectedDateJoined,
       reportingManagerId: body.reportingManagerId || null,
       rfidCard: cleanString(body.rfidCard, 100),
       fingerprintEnrollmentStatus: cleanString(body.fingerprintEnrollmentStatus, 30) || 'not_enrolled',
@@ -357,6 +423,15 @@ router.put('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) =
     baseSalary: 'base_salary', dateJoined: 'date_joined', shiftId: 'shift_id', assignedDeviceId: 'assigned_device_id',
     biometricPin: 'biometric_pin', branchId: 'branch_id', status: 'status',
   };
+  const managerEditableFields = new Set(['name', 'email', 'phone', 'department', 'role', 'shiftId', 'branchId', 'assignedDeviceId']);
+  const requestedFields = Object.keys(req.body || {}).filter(key => Object.prototype.hasOwnProperty.call(fieldMap, key));
+  if (req.user.role === 'manager') {
+    const forbidden = requestedFields.filter(key => !managerEditableFields.has(key));
+    if (forbidden.length) return res.status(403).json({ error: 'Managers may not change salary, joining date, biometric PIN, or employee status.' });
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'status') && !ALLOWED_EMPLOYEE_STATUSES.includes(String(req.body.status))) {
+    return res.status(400).json({ error: 'Invalid employee status.' });
+  }
   const sets = [];
   const params = [];
   for (const [bodyKey, column] of Object.entries(fieldMap)) {
@@ -400,11 +475,24 @@ router.put('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) =
   params.push(req.params.id, req.tenantId);
 
   try {
+    let previousStatus = null;
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, 'status')) {
+      const currentStatus = await query('SELECT status FROM employees WHERE id=$1 AND tenant_id=$2', [req.params.id, req.tenantId]);
+      if (currentStatus.rows.length === 0) return res.status(404).json({ error: 'Employee not found.' });
+      previousStatus = currentStatus.rows[0].status;
+    }
     const updateRes = await query(
-      `UPDATE employees SET ${sets.join(', ')} WHERE id = $${params.length - 1} AND tenant_id = $${params.length} RETURNING *`,
+      `UPDATE employees SET ${sets.join(', ')} WHERE id = ${params.length - 1} AND tenant_id = ${params.length} RETURNING *`,
       params
     );
     if (updateRes.rows.length === 0) return res.status(404).json({ error: 'Employee not found.' });
+    if (previousStatus !== null && previousStatus !== updateRes.rows[0].status) {
+      await query(
+        'INSERT INTO employee_status_history(tenant_id,employee_id,previous_status,new_status,reason,changed_by) VALUES($1,$2,$3,$4,$5,$6)',
+        [req.tenantId, req.params.id, previousStatus, updateRes.rows[0].status, 'Status changed from employee management', req.user.id]
+      );
+      await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'employee.status_changed', entityType: 'employee', entityId: req.params.id, metadata: { from: previousStatus, to: updateRes.rows[0].status }, ipAddress: req.ip });
+    }
     res.json({ employee: updateRes.rows[0] });
   } catch (err) {
     if (err.code === '23505') return res.status(409).json({ error: 'Employee code or biometric PIN already exists in this organization.' });
@@ -413,15 +501,126 @@ router.put('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) =
   }
 });
 
-router.delete('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
+router.delete('/:id', requireRoles('owner', 'admin'), async (req, res) => {
   try {
+    const current = await query('SELECT status FROM employees WHERE id=$1 AND tenant_id=$2', [req.params.id, req.tenantId]);
+    if (!current.rows.length) return res.status(404).json({ error: 'Employee not found.' });
     const archiveRes = await query(`UPDATE employees SET status = 'Inactive', updated_at = NOW() WHERE id = $1 AND tenant_id = $2 RETURNING id, status`, [req.params.id, req.tenantId]);
     if (archiveRes.rows.length === 0) return res.status(404).json({ error: 'Employee not found.' });
+    if (current.rows[0].status !== 'Inactive') {
+      await query(
+        'INSERT INTO employee_status_history(tenant_id,employee_id,previous_status,new_status,reason,changed_by) VALUES($1,$2,$3,$4,$5,$6)',
+        [req.tenantId, req.params.id, current.rows[0].status, 'Inactive', 'Employee archived', req.user.id]
+      );
+    }
     await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'employee.archived', entityType: 'employee', entityId: archiveRes.rows[0].id, ipAddress: req.ip });
     res.json({ message: 'Employee archived successfully. Attendance history was preserved.', employee: archiveRes.rows[0] });
   } catch (err) {
     console.error('[Archive Employee Error]', err);
     res.status(500).json({ error: 'Failed to archive employee.' });
+  }
+});
+
+
+router.get('/:id/status-history', requireRoles('owner', 'admin', 'manager', 'viewer'), async (req, res) => {
+  try {
+    const employee = await query('SELECT id,name FROM employees WHERE id=$1 AND tenant_id=$2', [req.params.id, req.tenantId]);
+    if (!employee.rows.length) return res.status(404).json({ error: 'Employee not found.' });
+    const history = await query(
+      `SELECT h.id,h.previous_status,h.new_status,h.effective_at,h.reason,h.changed_by,u.name AS changed_by_name
+       FROM employee_status_history h LEFT JOIN users u ON u.id=h.changed_by
+       WHERE h.employee_id=$1 AND h.tenant_id=$2 ORDER BY h.effective_at DESC,h.created_at DESC`,
+      [req.params.id, req.tenantId]
+    );
+    res.json({ history: history.rows });
+  } catch (err) {
+    console.error('[Employee Status History Error]', err);
+    res.status(500).json({ error: 'Failed to fetch employee status history.' });
+  }
+});
+
+router.get('/:id/documents', requireRoles('owner', 'admin', 'manager', 'viewer'), async (req, res) => {
+  try {
+    const employee = await query('SELECT id,name FROM employees WHERE id=$1 AND tenant_id=$2', [req.params.id, req.tenantId]);
+    if (!employee.rows.length) return res.status(404).json({ error: 'Employee not found.' });
+    const documents = await query(
+      `SELECT id,document_type,original_name,mime_type,size_bytes,uploaded_by,created_at,updated_at
+       FROM employee_documents WHERE employee_id=$1 AND tenant_id=$2 ORDER BY created_at DESC`,
+      [req.params.id, req.tenantId]
+    );
+    res.json({ documents: documents.rows });
+  } catch (err) {
+    console.error('[Employee Documents List Error]', err);
+    res.status(500).json({ error: 'Failed to list employee documents.' });
+  }
+});
+
+router.post('/:id/documents', requireRoles('owner', 'admin'), async (req, res) => {
+  const documentType = String(req.body?.documentType || '').trim();
+  const rule = DOCUMENT_RULES[documentType];
+  if (!rule) return res.status(400).json({ error: 'Invalid document type.' });
+  const originalName = safeDocumentName(req.body?.fileName);
+  const mimeType = String(req.body?.mimeType || '').trim().toLowerCase();
+  if (!rule[1].includes(mimeType)) return res.status(400).json({ error: 'Unsupported document file type.' });
+  const encoded = normalizeDocumentBase64(req.body?.contentBase64);
+  if (!encoded) return res.status(400).json({ error: 'contentBase64 is required.' });
+  if (!/^[A-Za-z0-9+/=_-]+$/.test(encoded)) return res.status(400).json({ error: 'Invalid base64 document data.' });
+  let buffer;
+  try { buffer = Buffer.from(encoded, 'base64'); } catch { return res.status(400).json({ error: 'Invalid document content.' }); }
+  if (!buffer.length) return res.status(400).json({ error: 'Document is empty.' });
+  if (buffer.length > MAX_EMPLOYEE_DOCUMENT_BYTES) return res.status(413).json({ error: 'Employee documents are limited to 1.5 MB each.' });
+
+  try {
+    const employee = await query('SELECT id FROM employees WHERE id=$1 AND tenant_id=$2', [req.params.id, req.tenantId]);
+    if (!employee.rows.length) return res.status(404).json({ error: 'Employee not found.' });
+    const encryptedContent = encryptBuffer(buffer);
+    const inserted = await query(
+      `INSERT INTO employee_documents(tenant_id,employee_id,document_type,original_name,mime_type,size_bytes,encrypted_content,uploaded_by)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,document_type,original_name,mime_type,size_bytes,uploaded_by,created_at`,
+      [req.tenantId, req.params.id, documentType, originalName, mimeType, buffer.length, encryptedContent, req.user.id]
+    );
+    const profileRes = await query('SELECT documents_received FROM employee_profiles WHERE employee_id=$1', [req.params.id]);
+    const currentDocs = profileRes.rows[0]?.documents_received && typeof profileRes.rows[0].documents_received === 'object'
+      ? profileRes.rows[0].documents_received
+      : {};
+    currentDocs[documentType] = true;
+    await query('UPDATE employee_profiles SET documents_received=$1,updated_at=NOW() WHERE employee_id=$2', [JSON.stringify(currentDocs), req.params.id]);
+    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'employee.document_uploaded', entityType: 'employee_document', entityId: inserted.rows[0].id, metadata: { employeeId: req.params.id, documentType, sizeBytes: buffer.length }, ipAddress: req.ip });
+    res.status(201).json({ document: inserted.rows[0] });
+  } catch (err) {
+    console.error('[Employee Document Upload Error]', err);
+    res.status(500).json({ error: 'Failed to store employee document.' });
+  }
+});
+
+router.get('/:id/documents/:documentId/download', requireRoles('owner', 'admin'), async (req, res) => {
+  try {
+    const document = await query(
+      'SELECT original_name,mime_type,size_bytes,encrypted_content FROM employee_documents WHERE id=$1 AND employee_id=$2 AND tenant_id=$3',
+      [req.params.documentId, req.params.id, req.tenantId]
+    );
+    if (!document.rows.length) return res.status(404).json({ error: 'Document not found.' });
+    const buffer = decryptBuffer(document.rows[0].encrypted_content);
+    res.setHeader('Content-Type', document.rows[0].mime_type);
+    res.setHeader('Content-Length', String(buffer.length));
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(document.rows[0].original_name)}`);
+    res.send(buffer);
+  } catch (err) {
+    console.error('[Employee Document Download Error]', err);
+    res.status(500).json({ error: 'Failed to download employee document.' });
+  }
+});
+
+router.delete('/:id/documents/:documentId', requireRoles('owner', 'admin'), async (req, res) => {
+  try {
+    const document = await query('SELECT id,document_type FROM employee_documents WHERE id=$1 AND employee_id=$2 AND tenant_id=$3', [req.params.documentId, req.params.id, req.tenantId]);
+    if (!document.rows.length) return res.status(404).json({ error: 'Document not found.' });
+    await query('DELETE FROM employee_documents WHERE id=$1 AND tenant_id=$2', [req.params.documentId, req.tenantId]);
+    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'employee.document_deleted', entityType: 'employee_document', entityId:req.params.documentId, metadata:{ employeeId:req.params.id, documentType:document.rows[0].document_type }, ipAddress:req.ip });
+    res.status(204).end();
+  } catch (err) {
+    console.error('[Employee Document Delete Error]', err);
+    res.status(500).json({ error: 'Failed to delete employee document.' });
   }
 });
 

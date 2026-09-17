@@ -198,14 +198,34 @@ async function load(search = '') {
           </section>
 
           <section data-step="5" class="step-panel hidden space-y-5">
-            <div><h3 class="font-semibold text-slate-900">5. Document checklist</h3><p class="text-xs text-slate-500">This tracks whether HR has received the document. Actual file upload/storage is kept separate from the employee database.</p></div>
+            <div><h3 class="font-semibold text-slate-900">5. Document checklist & secure files</h3><p class="text-xs text-slate-500">Checklist status is stored with the profile. Uploaded files are encrypted before storage and limited to 1.5 MB each.</p></div>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
               ${[
                 ['aadhaar','Aadhaar card'],['pan','PAN card'],['bankProof','Bank account proof / cancelled cheque'],['addressProof','Address proof'],
                 ['appointmentLetter','Appointment letter'],['offerLetter','Offer letter'],['educationProof','Education proof'],['experienceProof','Experience proof'],['other','Other required document']
               ].map(([key,label]) => `<label class="flex items-center gap-3 p-3 border rounded-lg"><input name="doc_${key}" type="checkbox" class="h-4 w-4"><span class="text-sm text-slate-700">${label}</span></label>`).join('')}
             </div>
-            <div class="rounded-xl border border-indigo-100 bg-indigo-50 p-4 text-sm text-indigo-900">Recommended operating rule: keep document files in dedicated secure storage, keep only document metadata/checklist here, and show sensitive fields masked by default.</div>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3 border-t pt-4">
+              <label class="field">Document type
+                <select name="documentType" class="input">
+                  <option value="aadhaar">Aadhaar card</option>
+                  <option value="pan">PAN card</option>
+                  <option value="bankProof">Bank proof</option>
+                  <option value="addressProof">Address proof</option>
+                  <option value="appointmentLetter">Appointment letter</option>
+                  <option value="offerLetter">Offer letter</option>
+                  <option value="educationProof">Education proof</option>
+                  <option value="experienceProof">Experience proof</option>
+                  <option value="other">Other</option>
+                </select>
+              </label>
+              <label class="field md:col-span-2">Upload a file (optional)
+                <input name="documentFile" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.docx" class="input" />
+              </label>
+            </div>
+            <div id="secure-documents-list" class="space-y-2"></div>
+            <div id="employee-status-history" class="space-y-2"></div>
+            <div class="rounded-xl border border-indigo-100 bg-indigo-50 p-4 text-sm text-indigo-900">Sensitive document files are encrypted before storage. Only Owner/Admin can download or delete files; Manager/Viewer can see metadata.</div>
           </section>
 
           <p id="form-error" class="hidden text-sm text-red-600 bg-red-50 border border-red-100 rounded-lg p-3 mt-5"></p>
@@ -301,6 +321,44 @@ function getProfilePayload(){
   };
 }
 
+async function loadEmployeeDocuments(employeeId){
+  const box=document.getElementById('secure-documents-list'); if(!box || !employeeId) return;
+  try {
+    const data=await Api.get('/api/v1/employees/'+employeeId+'/documents');
+    if(!data.documents || !data.documents.length){ box.innerHTML='<div class="text-xs text-slate-400">No secure files uploaded yet.</div>'; return; }
+    const canManage=['owner','admin'].includes(currentRole);
+    box.innerHTML='<div class="text-sm font-semibold text-slate-800 mt-2 mb-2">Stored files</div>'+data.documents.map(doc=>{
+      const size=Math.round(Number(doc.sizeBytes||0)/1024);
+      const name=escHtml(doc.originalName||'document');
+      const type=escHtml(doc.documentType||'other');
+      const actions=canManage ? '<div class="flex gap-2"><button type="button" class="text-xs text-indigo-600" onclick="downloadEmployeeDocument(\''+doc.id+'\',\''+encodeURIComponent(doc.originalName||'employee-document')+'\')">Download</button><button type="button" class="text-xs text-red-600" onclick="deleteEmployeeDocument(\''+doc.id+'\')">Delete</button></div>' : '';
+      return '<div class="flex items-center justify-between gap-3 rounded-lg border border-slate-200 p-3 text-sm"><div><div class="font-medium text-slate-800">'+name+'</div><div class="text-xs text-slate-400">'+type+' • '+size+' KB</div></div>'+actions+'</div>';
+    }).join('');
+  } catch(err) { box.innerHTML='<div class="text-xs text-red-600">'+escHtml(err.message||'Failed to load documents.')+'</div>'; }
+}
+
+async function loadEmployeeStatusHistory(employeeId){
+  const box=document.getElementById('employee-status-history'); if(!box || !employeeId) return;
+  try {
+    const data=await Api.get('/api/v1/employees/'+employeeId+'/status-history');
+    if(!data.history || !data.history.length){ box.innerHTML='<div class="text-xs text-slate-400 mt-3">No status history yet.</div>'; return; }
+    box.innerHTML='<div class="text-sm font-semibold text-slate-800 mt-4 mb-2">Status history</div>'+data.history.map(h=>'<div class="rounded-lg border border-slate-200 p-3 text-xs text-slate-600"><b>'+escHtml(h.newStatus||'')+'</b>'+((h.previousStatus||'')?' from '+escHtml(h.previousStatus):'')+' • '+escHtml(new Date(h.effectiveAt).toLocaleString('en-IN'))+(h.reason?' — '+escHtml(h.reason):'')+(h.changedByName?' • '+escHtml(h.changedByName):'')+'</div>').join('');
+  } catch(err) { box.innerHTML='<div class="text-xs text-red-600 mt-3">'+escHtml(err.message||'Failed to load status history.')+'</div>'; }
+}
+
+async function uploadSelectedEmployeeDocument(employeeId){
+  const input=document.querySelector('[name="documentFile"]'); const typeInput=document.querySelector('[name="documentType"]'); const file=input && input.files ? input.files[0] : null;
+  if(!file || !employeeId) return;
+  if(!['owner','admin'].includes(currentRole)) return;
+  if(file.size>1.5*1024*1024) throw new Error('Employee documents are limited to 1.5 MB each.');
+  const contentBase64=await new Promise((resolve,reject)=>{ const reader=new FileReader(); reader.onload=()=>resolve(String(reader.result||'')); reader.onerror=()=>reject(new Error('Failed to read the selected document.')); reader.readAsDataURL(file); });
+  await Api.post('/api/v1/employees/'+employeeId+'/documents',{documentType:(typeInput&&typeInput.value)||'other',fileName:file.name,mimeType:file.type,contentBase64});
+  input.value='';
+  await loadEmployeeDocuments(employeeId);
+}
+
+async function downloadEmployeeDocument(documentId,fileName){ await Api.downloadFile('/api/v1/employees/'+currentEmployeeId+'/documents/'+documentId+'/download',decodeURIComponent(fileName||'employee-document')); }
+async function deleteEmployeeDocument(documentId){ if(!confirm('Delete this secure employee document?')) return; await Api.del('/api/v1/employees/'+currentEmployeeId+'/documents/'+documentId); await loadEmployeeDocuments(currentEmployeeId); UI.toast('Document deleted.'); }
 async function submitEmployee(e){
   e.preventDefault();
   clearFormError();
@@ -331,6 +389,9 @@ async function submitEmployee(e){
     const endpoint = ['owner','admin'].includes(currentRole) ? `/api/v1/employees/${employeeId}/profile` : `/api/v1/employees/${employeeId}/profile/basic`;
     const profilePayload = ['owner','admin'].includes(currentRole) ? profile : Object.fromEntries(Object.entries(profile).filter(([k]) => !['aadhaar','pan','uan','esicIp','bankName','bankAccountHolderName','bankAccountNumber','ifsc','bankBranch','paymentMode'].includes(k)));
     await Api.put(endpoint, profilePayload);
+    await uploadSelectedEmployeeDocument(employeeId);
+    await loadEmployeeDocuments(employeeId);
+    await loadEmployeeStatusHistory(employeeId);
     closeEmployeeModal();
     UI.toast(currentEmployeeId ? 'Employee profile saved.' : 'Employee added successfully.');
     await load();
@@ -354,6 +415,8 @@ async function openProfile(id){
     const includeSensitive = ['owner','admin'].includes(currentRole);
     const data = await Api.get(`/api/v1/employees/${id}/profile${includeSensitive ? '?includeSensitive=true' : ''}`);
     fillProfileForm(data);
+    await loadEmployeeDocuments(id);
+    await loadEmployeeStatusHistory(id);
   } catch (err) {
     showFormError(err.message || 'Failed to load employee profile.');
   }

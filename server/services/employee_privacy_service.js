@@ -18,6 +18,24 @@ function encryptObject(value) {
   return [iv.toString('base64url'), tag.toString('base64url'), encrypted.toString('base64url')].join('.');
 }
 
+function encryptBuffer(buffer) {
+  if (!Buffer.isBuffer(buffer)) throw new Error('A Buffer is required.');
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getEncryptionKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(buffer), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return [iv.toString('base64url'), tag.toString('base64url'), encrypted.toString('base64url')].join('.');
+}
+
+function decryptBuffer(payload) {
+  if (!payload) return null;
+  const [ivPart, tagPart, dataPart] = String(payload).split('.');
+  if (!ivPart || !tagPart || !dataPart) throw new Error('Invalid encrypted employee document format.');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', getEncryptionKey(), Buffer.from(ivPart, 'base64url'));
+  decipher.setAuthTag(Buffer.from(tagPart, 'base64url'));
+  return Buffer.concat([decipher.update(Buffer.from(dataPart, 'base64url')), decipher.final()]);
+}
+
 function decryptObject(payload) {
   if (!payload) return null;
   const [ivPart, tagPart, dataPart] = String(payload).split('.');
@@ -61,5 +79,7 @@ function maskPrivateData(privateData) {
 module.exports = {
   encryptObject,
   decryptObject,
+  encryptBuffer,
+  decryptBuffer,
   maskPrivateData,
 };

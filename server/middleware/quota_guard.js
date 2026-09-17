@@ -14,7 +14,7 @@ async function checkEmployeeQuota(req, res, next) {
 
     // Count existing active employees
     const countRes = await query(
-      "SELECT COUNT(*)::int AS count FROM employees WHERE tenant_id = $1 AND status != 'Resigned'",
+      "SELECT COUNT(*)::int AS count FROM employees WHERE tenant_id = $1 AND status = 'Active'",
       [tenantId]
     );
     const currentCount = countRes.rows[0].count;

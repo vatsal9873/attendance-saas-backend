@@ -50,6 +50,15 @@ jobs:
       - name: Phase 8 employee-profile regression
         run: npm run test:phase8
 
+      - name: Phase 9 full product audit regression
+        run: npm run test:phase9
+
+      - name: Phase 10 employee management regression
+        run: npm run test:phase10
+
+      - name: Phase 11 attendance regression
+        run: npm run test:phase11
+
       - name: SaaS isolated regression
         id: saas
         shell: bash

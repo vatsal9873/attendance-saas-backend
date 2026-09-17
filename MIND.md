@@ -2565,3 +2565,81 @@ When an AI needs a compact mental model, use this:
 ## 51. Final rule
 
 **Do not optimize for "make the change work." Optimize for "make the change work without breaking tenant isolation, security, attendance integrity, leave balances, payroll correctness, biometric idempotency, or existing customer data."**
+
+
+---
+
+## Phase 9 checkpoint — 2026-09-18
+
+Phase 9 full product audit was completed against the current repository implementation.
+
+### Phase 9 fixes now in source
+- Employee list/profile responses sanitize base_salary, biometric_pin, and legacy leave_balances for Manager/Viewer roles.
+- Attendance punch-history responses use an explicit safe column projection and do not return punch_logs.raw_payload.
+- Employee quota enforcement counts only employees whose status is Active, matching subscription downgrade accounting.
+- docs/PHASE9_AUDIT.md records audited modules, resolved findings, and remaining production dependencies.
+- tests/alpha_phase9_audit.test.js is part of CI through npm run test:phase9.
+
+### Phase 9 audit limitations carried forward
+- Rate limiting remains process-local and needs a shared store before horizontal scaling.
+- Real payment provider/webhook integration is not implemented.
+- Payroll remains attendance-based rather than a complete Indian statutory payroll engine.
+- Vendor-specific biometric adapters are still future work.
+- Binary employee document storage/upload is addressed in Phase 10.
+- Reliable absent/off attendance materialization is addressed in Phase 11.
+
+This checkpoint reflects the state before Phase 10 changes and is intentionally preserved as a historical phase boundary.
+
+
+---
+
+## Phase 10 checkpoint — 2026-09-18
+
+Phase 10 employee management hardening is complete.
+
+### Phase 10 changes now in source
+- Employee document files have dedicated tenant-scoped storage metadata in employee_documents and are encrypted with AES-256-GCM before database storage.
+- Document upload/download/delete APIs enforce Owner/Admin write and download permissions; lower roles can inspect metadata only.
+- Document uploads are bounded to 1.5 MB and restricted to approved MIME types.
+- Employee onboarding UI can upload one selected document during save and shows stored secure files when editing a profile.
+- Employee status history is persisted in employee_status_history and exposed through a tenant-scoped status-history API.
+- Employee creation, status changes, and archive transitions write status-history records and audit events.
+- Manager employee-update permissions no longer allow salary, joining date, biometric PIN, or status changes.
+- Manager basic-profile updates preserve existing financial/payroll fields instead of accepting unauthorized changes.
+- Archive is now an Owner/Admin operation.
+- The Phase 10 regression suite covers encryption helpers, schema, UI, status history, and document storage and is included in CI.
+
+### Phase 10 data-storage limitation
+Employee files are intentionally stored in PostgreSQL as encrypted payloads to avoid relying on Render ephemeral filesystem storage. This is suitable for small HR documents and a bounded implementation; a future object-storage migration can be made without exposing plaintext documents.
+
+This checkpoint is preserved before Phase 11 attendance changes.
+
+
+---
+
+## Phase 11 checkpoint — 2026-09-18
+
+Phase 11 production-grade attendance hardening is complete.
+
+### Phase 11 changes now in source
+- Daily attendance materialization now creates missing Active-employee rows as Absent or Off, while honoring approved leave as On Leave.
+- Date-specific attendance list, daily, and stats APIs reconcile missing rows before returning results, so totals no longer depend on a punch existing first.
+- Punch evaluation supports explicit IN/OUT sessions while preserving first-to-last behavior for vendor streams that only send auto punches.
+- Overnight attendance late calculation now uses the scheduled start/grace window instead of skipping late detection for overnight shifts.
+- Overnight continuation punches are assigned to the previous work date even when the current calendar day is itself configured as another overnight-work day.
+- Overnight punch query windows now end shortly after the configured shift end instead of using a fixed noon cutoff that could absorb the next shift's punch.
+- Punch ingestion writes the punch log and daily attendance update inside one database transaction; failed attendance writes no longer leave an orphan punch insert.
+- Device punches validate that a supplied device ID belongs to the current tenant.
+- Raw vendor punch payloads are limited to 32 KB before database storage.
+- Attendance correction approval now re-evaluates status, expected minutes, late minutes, overtime, and effective minutes using the employee shift rather than only changing last_out.
+- Attendance correction reasons are bounded to 1000 characters.
+- Phase 11 regression coverage exercises overnight attendance, multi-session IN/OUT, absent materialization, raw-payload limits, overnight work-date assignment, and transactional ingestion wiring.
+
+### Phase 11 remaining scope
+- Vendor-specific ZKTeco/eSSL/Hikvision/Suprema adapters remain a separate integration phase.
+- Shared distributed rate limiting, payment webhooks, and statutory Indian payroll calculations remain outside Phases 9-11.
+
+Phases 9, 10, and 11 are now represented as historical checkpoints in this file. Source code/tests/deployed configuration remain authoritative.
+
+### CI maintenance note — Phase 11
+The existing Phase 2 correction test was updated to validate that a reviewer placeholder is persisted without depending on one specific PostgreSQL parameter number; the implementation now has additional correction-calculation fields and therefore legitimately uses a different parameter index.
