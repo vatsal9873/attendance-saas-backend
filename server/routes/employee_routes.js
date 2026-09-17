@@ -84,13 +84,14 @@ router.post('/', requireRoles('owner', 'admin', 'manager'), checkEmployeeQuota, 
 
     const latestCodeRes = await query(
       `SELECT emp_code FROM employees
-       WHERE tenant_id = $1 AND emp_code ~ '^EMP-[0-9]+$'
-       ORDER BY CAST(SUBSTRING(emp_code FROM 5) AS INTEGER) DESC
-       LIMIT 1`,
+       WHERE tenant_id = $1 AND emp_code LIKE 'EMP-%'`,
       [req.tenantId]
     );
-    const latestCode = latestCodeRes.rows[0]?.emp_code;
-    const latestNumber = latestCode ? Number(String(latestCode).slice(4)) : 1000;
+    let latestNumber = 1000;
+    for (const row of latestCodeRes.rows) {
+      const match = /^EMP-(\d+)$/.exec(String(row.emp_code || ''));
+      if (match) latestNumber = Math.max(latestNumber, Number(match[1]));
+    }
     let finalEmpCode = empCodeInput || `EMP-${Math.max(1001, latestNumber + 1)}`;
     const finalPin = biometricPinInput || finalEmpCode;
 
