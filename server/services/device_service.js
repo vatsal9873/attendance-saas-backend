@@ -1,4 +1,4 @@
-const { query } = require('../config/database');
+const { query, getClient } = require('../config/database');
 const { evaluateDayAttendance } = require('./attendance_service');
 const realtime = require('./realtime_service');
 const { getISTDateStr, getISTMinutesOfDay } = require('../utils/istTime');
@@ -37,6 +37,16 @@ async function ingestPunch({ tenantId, deviceId, biometricPin, punchTime, punchT
 
   const employee = empRes.rows[0];
 
+  if (deviceId) {
+    const deviceRes = await query('SELECT id FROM devices WHERE id=$1 AND tenant_id=$2', [deviceId, tenantId]);
+    if (!deviceRes.rows.length) throw new Error('The selected biometric device does not belong to this organization.');
+  }
+
+  const rawPayloadJson = rawPayload == null ? null : JSON.stringify(rawPayload);
+  if (rawPayloadJson && Buffer.byteLength(rawPayloadJson, 'utf8') > 32 * 1024) {
+    throw new Error('Device punch payload is too large. Raw vendor payloads are limited to 32 KB.');
+  }
+
   // If this is an overnight shift and the punch occurs after midnight before the
   // shift's end time, assign it to the previous IST work date.
   let employeeSchedule = null;
@@ -57,7 +67,7 @@ async function ingestPunch({ tenantId, deviceId, biometricPin, punchTime, punchT
   const currentEndMin = currentRule?.end ? Number(currentRule.end.slice(0,2)) * 60 + Number(currentRule.end.slice(3,5)) : null;
   const isCurrentOvernight = currentRule?.working && currentStartMin !== null && currentEndMin !== null && currentEndMin < currentStartMin;
   const isPreviousOvernightContinuation = previousRule?.working && previousStartMin !== null && previousEndMin !== null && previousEndMin < previousStartMin && punchMin < previousEndMin;
-  if (isPreviousOvernightContinuation && !isCurrentOvernight) dateStr = previousDateStr;
+  if (isPreviousOvernightContinuation) dateStr = previousDateStr;
 
   // 2. Insert into punch_logs. Hardware should send a stable externalEventId so
   // retries after an internet outage are idempotent. As a safety net, exact duplicate
@@ -80,89 +90,99 @@ async function ingestPunch({ tenantId, deviceId, biometricPin, punchTime, punchT
     if (duplicate.rows.length) return { punch: duplicate.rows[0], attendance: null, duplicate: true };
   }
 
+
   let punchRes;
+  let newPunch;
+  let dailyRecord;
+
   try {
-    punchRes = await query(
-      `INSERT INTO punch_logs (tenant_id, device_id, employee_id, punch_time, punch_type, verify_mode, raw_payload, external_event_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-       RETURNING *`,
-      [tenantId, deviceId || null, employee.id, timestamp.toISOString(), normalizedPunchType, normalizedVerifyMode, rawPayload ? JSON.stringify(rawPayload) : null, normalizedEventId || null]
-    );
-  } catch (err) {
-    if (err.code === '23505' && normalizedEventId) {
-      const existing = await query(`SELECT * FROM punch_logs WHERE tenant_id = $1 AND device_id = $2 AND external_event_id = $3 LIMIT 1`, [tenantId, deviceId || null, normalizedEventId]);
-      if (existing.rows.length) return { punch: existing.rows[0], attendance: null, duplicate: true };
+    const client = await getClient();
+    try {
+      await client.query('BEGIN');
+
+      punchRes = await client.query(
+        `INSERT INTO punch_logs (tenant_id, device_id, employee_id, punch_time, punch_type, verify_mode, raw_payload, external_event_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         RETURNING *`,
+        [tenantId, deviceId || null, employee.id, timestamp.toISOString(), normalizedPunchType, normalizedVerifyMode, rawPayloadJson, normalizedEventId || null]
+      );
+      newPunch = punchRes.rows[0];
+
+      // Fetch the complete work-day punch set inside the same transaction so the
+      // attendance row cannot be left behind if an insert/upsert fails.
+      const dayAnchor = new Date(`${dateStr}T12:00:00Z`);
+      const dayNamesForQuery = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+      const dayRuleForQuery = employeeSchedule?.[dayNamesForQuery[dayAnchor.getUTCDay()]];
+      const overnightForQuery = dayRuleForQuery?.working && dayRuleForQuery.start && dayRuleForQuery.end
+        && Number(dayRuleForQuery.end.slice(0, 2)) * 60 + Number(dayRuleForQuery.end.slice(3, 5))
+        < Number(dayRuleForQuery.start.slice(0, 2)) * 60 + Number(dayRuleForQuery.start.slice(3, 5));
+      const startInstant = `${dateStr}T00:00:00+05:30`;
+      const endAnchor = new Date(dayAnchor);
+      endAnchor.setUTCDate(endAnchor.getUTCDate() + 1);
+      const endDateStr = endAnchor.toISOString().slice(0, 10);
+      let endInstant = `${endDateStr}T00:00:00+05:30`;
+      if (overnightForQuery) {
+        const scheduledEnd = new Date(`${endDateStr}T${dayRuleForQuery.end}:00+05:30`);
+        const bufferMinutes = Math.max(120, Number(employee.grace_period_minutes || 10) + 60);
+        endInstant = new Date(scheduledEnd.getTime() + bufferMinutes * 60000).toISOString();
+      }
+
+      const dayPunchesRes = await client.query(
+        `SELECT * FROM punch_logs
+         WHERE tenant_id = $1 AND employee_id = $2
+           AND punch_time >= $3::timestamptz AND punch_time < $4::timestamptz
+         ORDER BY punch_time ASC`,
+        [tenantId, employee.id, startInstant, endInstant]
+      );
+
+      const shift = {
+        schedule: typeof employee.schedule === 'string' ? JSON.parse(employee.schedule) : employee.schedule,
+        grace_period_minutes: employee.grace_period_minutes || 10
+      };
+      const evalResult = evaluateDayAttendance(shift, dayPunchesRes.rows, dateStr);
+
+      const attendanceUpsert = await client.query(
+        `INSERT INTO daily_attendance (
+           tenant_id, employee_id, work_date, shift_id, status,
+           first_in, last_out, effective_minutes, expected_minutes,
+           overtime_minutes, late_minutes, is_half_day, updated_at
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW())
+         ON CONFLICT (tenant_id, employee_id, work_date)
+         DO UPDATE SET
+           shift_id = EXCLUDED.shift_id,
+           status = EXCLUDED.status,
+           first_in = EXCLUDED.first_in,
+           last_out = EXCLUDED.last_out,
+           effective_minutes = EXCLUDED.effective_minutes,
+           expected_minutes = EXCLUDED.expected_minutes,
+           overtime_minutes = EXCLUDED.overtime_minutes,
+           late_minutes = EXCLUDED.late_minutes,
+           is_half_day = EXCLUDED.is_half_day,
+           updated_at = NOW()
+         RETURNING *`,
+        [tenantId, employee.id, dateStr, employee.shift_id, evalResult.status, evalResult.firstIn, evalResult.lastOut,
+          evalResult.effectiveMinutes, evalResult.expectedMinutes, evalResult.overtimeMinutes, evalResult.lateMinutes, evalResult.isHalfDay]
+      );
+      dailyRecord = attendanceUpsert.rows[0];
+
+      await client.query('COMMIT');
+    } catch (err) {
+      try { await client.query('ROLLBACK'); } catch {}
+      if (err.code === '23505' && normalizedEventId) {
+        const existing = await query(
+          `SELECT * FROM punch_logs WHERE tenant_id = $1 AND device_id = $2 AND external_event_id = $3 LIMIT 1`,
+          [tenantId, deviceId || null, normalizedEventId]
+        );
+        if (existing.rows.length) return { punch: existing.rows[0], attendance: null, duplicate: true };
+      }
+      throw err;
+    } finally {
+      client.release();
     }
+  } catch (err) {
     throw err;
   }
-  const newPunch = punchRes.rows[0];
-
-  // 3. Fetch all punches for this employee today to evaluate day attendance
-  const dayAnchor = new Date(`${dateStr}T12:00:00Z`);
-  const dayNamesForQuery = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
-  const dayRuleForQuery = employeeSchedule?.[dayNamesForQuery[dayAnchor.getUTCDay()]];
-  const overnightForQuery = dayRuleForQuery?.working && dayRuleForQuery.start && dayRuleForQuery.end
-    && getISTMinutesOfDay(new Date(`1970-01-01T${dayRuleForQuery.end}:00+05:30`)) < getISTMinutesOfDay(new Date(`1970-01-01T${dayRuleForQuery.start}:00+05:30`));
-  const startInstant = `${dateStr}T00:00:00+05:30`;
-  const endAnchor = new Date(dayAnchor);
-  endAnchor.setUTCDate(endAnchor.getUTCDate() + 1);
-  const endDateStr = endAnchor.toISOString().slice(0, 10);
-  // Overnight shifts need a wider window so the following morning's OUT punch is included.
-  // Noon is intentionally used as a safe cutoff for overtime while excluding the next shift.
-  const endInstant = overnightForQuery ? `${endDateStr}T12:00:00+05:30` : `${endDateStr}T00:00:00+05:30`;
-
-  const dayPunchesRes = await query(
-    `SELECT * FROM punch_logs
-     WHERE tenant_id = $1 AND employee_id = $2
-       AND punch_time >= $3::timestamptz AND punch_time < $4::timestamptz
-     ORDER BY punch_time ASC`,
-    [tenantId, employee.id, startInstant, endInstant]
-  );
-
-  const shift = {
-    schedule: typeof employee.schedule === 'string' ? JSON.parse(employee.schedule) : employee.schedule,
-    grace_period_minutes: employee.grace_period_minutes || 10
-  };
-
-  const evalResult = evaluateDayAttendance(shift, dayPunchesRes.rows, dateStr);
-
-  // 4. Upsert into daily_attendance
-  const attendanceUpsert = await query(
-    `INSERT INTO daily_attendance (
-       tenant_id, employee_id, work_date, shift_id, status, 
-       first_in, last_out, effective_minutes, expected_minutes, 
-       overtime_minutes, late_minutes, is_half_day, updated_at
-     )
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW())
-     ON CONFLICT (tenant_id, employee_id, work_date)
-     DO UPDATE SET
-       shift_id = EXCLUDED.shift_id,
-       status = EXCLUDED.status,
-       first_in = EXCLUDED.first_in,
-       last_out = EXCLUDED.last_out,
-       effective_minutes = EXCLUDED.effective_minutes,
-       expected_minutes = EXCLUDED.expected_minutes,
-       overtime_minutes = EXCLUDED.overtime_minutes,
-       late_minutes = EXCLUDED.late_minutes,
-       is_half_day = EXCLUDED.is_half_day,
-       updated_at = NOW()
-     RETURNING *`,
-    [
-      tenantId,
-      employee.id,
-      dateStr,
-      employee.shift_id,
-      evalResult.status,
-      evalResult.firstIn,
-      evalResult.lastOut,
-      evalResult.effectiveMinutes,
-      evalResult.expectedMinutes,
-      evalResult.overtimeMinutes,
-      evalResult.lateMinutes,
-      evalResult.isHalfDay
-    ]
-  );
-  const dailyRecord = attendanceUpsert.rows[0];
 
   // 5. Broadcast real-time notifications
   const enrichedPunch = {
