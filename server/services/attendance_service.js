@@ -26,6 +26,78 @@ function minutesBetweenSchedule(start, end) {
   return endMin >= startMin ? endMin - startMin : (24 * 60 - startMin) + endMin;
 }
 
+function calculatePunchWindow(sorted) {
+  if (!sorted.length) return { firstIn: null, lastOut: null, effectiveMinutes: 0 };
+
+  const hasExplicitInOut = sorted.some(p => ['in', 'out'].includes(String(p.punch_type || '').toLowerCase()));
+  if (!hasExplicitInOut) {
+    const firstIn = sorted[0];
+    const lastOut = sorted.length > 1 ? sorted[sorted.length - 1] : null;
+    return {
+      firstIn: firstIn.punch_time,
+      lastOut: lastOut ? lastOut.punch_time : null,
+      effectiveMinutes: lastOut ? Math.max(0, Math.round((new Date(lastOut.punch_time) - new Date(firstIn.punch_time)) / 60000)) : 0,
+    };
+  }
+
+  let firstIn = null;
+  let lastOut = null;
+  let openIn = null;
+  let effectiveMinutes = 0;
+
+  for (const punch of sorted) {
+    const type = String(punch.punch_type || 'auto').toLowerCase();
+    const time = new Date(punch.punch_time);
+    if (Number.isNaN(time.getTime())) continue;
+
+    if (type === 'in') {
+      if (!firstIn) firstIn = punch;
+      if (!openIn) openIn = punch;
+      continue;
+    }
+
+    if (type === 'out') {
+      if (openIn) {
+        const minutes = Math.round((time - new Date(openIn.punch_time)) / 60000);
+        if (minutes >= 0) effectiveMinutes += minutes;
+        lastOut = punch;
+        openIn = null;
+      }
+      continue;
+    }
+
+    // A mixed stream can still contain vendor "auto" punches. Treat a pair of
+    // auto punches as an interval only when explicit in/out events are present.
+    if (!firstIn) firstIn = punch;
+    if (openIn) {
+      const minutes = Math.round((time - new Date(openIn.punch_time)) / 60000);
+      if (minutes >= 0) effectiveMinutes += minutes;
+      lastOut = punch;
+      openIn = null;
+    } else {
+      openIn = punch;
+    }
+  }
+
+  if (!firstIn && sorted[0]) firstIn = sorted[0];
+  if (!lastOut && sorted.length > 1) {
+    const candidate = sorted[sorted.length - 1];
+    if (firstIn && new Date(candidate.punch_time) > new Date(firstIn.punch_time)) lastOut = candidate;
+  }
+
+  // If explicit in/out events were malformed and produced no interval, fall back
+  // to the first-to-last window instead of incorrectly showing zero attendance.
+  if (effectiveMinutes === 0 && firstIn && lastOut) {
+    effectiveMinutes = Math.max(0, Math.round((new Date(lastOut.punch_time) - new Date(firstIn.punch_time)) / 60000));
+  }
+
+  return {
+    firstIn: firstIn ? firstIn.punch_time : null,
+    lastOut: lastOut ? lastOut.punch_time : null,
+    effectiveMinutes,
+  };
+}
+
 function evaluateDayAttendance(shift, punches, dateStr) {
   const schedule = shift?.schedule || {};
   const dayKey = getDayKeyFromDateStr(dateStr);
@@ -36,30 +108,102 @@ function evaluateDayAttendance(shift, punches, dateStr) {
     : 0;
 
   if (!punches || punches.length === 0) {
-    return { status: dayRule.working ? 'Absent' : 'Off', firstIn: null, lastOut: null, effectiveMinutes: 0,
-      expectedMinutes, overtimeMinutes: 0, lateMinutes: 0, isHalfDay: Boolean(dayRule.working && dayRule.isHalfDay) };
+    return {
+      status: dayRule.working ? 'Absent' : 'Off',
+      firstIn: null,
+      lastOut: null,
+      effectiveMinutes: 0,
+      expectedMinutes,
+      overtimeMinutes: 0,
+      lateMinutes: 0,
+      isHalfDay: Boolean(dayRule.working && dayRule.isHalfDay),
+    };
   }
 
   const sorted = [...punches].sort((a, b) => new Date(a.punch_time) - new Date(b.punch_time));
-  const firstPunch = sorted[0]; const lastPunch = sorted.length > 1 ? sorted[sorted.length - 1] : sorted[0];
-  const firstInDate = new Date(firstPunch.punch_time); const lastOutDate = new Date(lastPunch.punch_time);
-  const punchInMinutes = getISTMinutesOfDay(firstInDate);
-  const effectiveMinutes = sorted.length > 1 ? Math.max(0, Math.round((lastOutDate - firstInDate) / 60000)) : 0;
+  const window = calculatePunchWindow(sorted);
+  const firstInDate = window.firstIn ? new Date(window.firstIn) : null;
+  const punchInMinutes = firstInDate ? getISTMinutesOfDay(firstInDate) : 0;
 
   if (!dayRule.working) {
-    return { status: 'Present', firstIn: firstPunch.punch_time, lastOut: sorted.length > 1 ? lastPunch.punch_time : null,
-      effectiveMinutes, expectedMinutes: 0, overtimeMinutes: effectiveMinutes, lateMinutes: 0, isHalfDay: false };
+    return {
+      status: 'Present',
+      firstIn: window.firstIn,
+      lastOut: window.lastOut,
+      effectiveMinutes: window.effectiveMinutes,
+      expectedMinutes: 0,
+      overtimeMinutes: window.effectiveMinutes,
+      lateMinutes: 0,
+      isHalfDay: false,
+    };
   }
 
   const expectedStart = timeStringToMinutes(dayRule.start || '09:00');
-  const isOvernight = timeStringToMinutes(dayRule.end || '18:00') < expectedStart;
-  let lateMinutes = 0; let status = 'Present';
-  if (!isOvernight && punchInMinutes > expectedStart + graceMinutes) { lateMinutes = punchInMinutes - expectedStart; status = 'Late'; }
+  let lateMinutes = 0;
+  let status = 'Present';
+  if (firstInDate && punchInMinutes > expectedStart + graceMinutes) {
+    lateMinutes = punchInMinutes - expectedStart;
+    status = 'Late';
+  }
   if (dayRule.isHalfDay) status = 'Half Day';
 
-  return { status, firstIn: firstPunch.punch_time, lastOut: sorted.length > 1 ? lastPunch.punch_time : null,
-    effectiveMinutes, expectedMinutes, overtimeMinutes: Math.max(0, effectiveMinutes - expectedMinutes),
-    lateMinutes, isHalfDay: Boolean(dayRule.isHalfDay) };
+  return {
+    status,
+    firstIn: window.firstIn,
+    lastOut: window.lastOut,
+    effectiveMinutes: window.effectiveMinutes,
+    expectedMinutes,
+    overtimeMinutes: Math.max(0, window.effectiveMinutes - expectedMinutes),
+    lateMinutes,
+    isHalfDay: Boolean(dayRule.isHalfDay),
+  };
 }
 
-module.exports = { timeStringToMinutes, getDayKey, evaluateDayAttendance };
+async function ensureDailyAttendanceForDate(tenantId, dateStr) {
+  if (!tenantId || !/^\\d{4}-\\d{2}-\\d{2}$/.test(String(dateStr || ''))) {
+    throw new Error('tenantId and a valid YYYY-MM-DD date are required.');
+  }
+
+  const employeesRes = await require('../config/database').query(
+    `SELECT e.id,e.shift_id,s.schedule,s.grace_period_minutes
+     FROM employees e
+     LEFT JOIN shifts s ON s.id=e.shift_id
+     WHERE e.tenant_id=$1 AND e.status='Active'`,
+    [tenantId]
+  );
+  if (!employeesRes.rows.length) return { created: 0 };
+
+  const existingRes = await require('../config/database').query(
+    'SELECT employee_id,status FROM daily_attendance WHERE tenant_id=$1 AND work_date=$2::date',
+    [tenantId, dateStr]
+  );
+  const existing = new Set(existingRes.rows.map(row => String(row.employee_id)));
+
+  const leaveRes = await require('../config/database').query(
+    `SELECT employee_id FROM leave_requests
+     WHERE tenant_id=$1 AND status='Approved' AND start_date <= $2::date AND end_date >= $2::date`,
+    [tenantId, dateStr]
+  );
+  const onLeave = new Set(leaveRes.rows.map(row => String(row.employee_id)));
+
+  let created = 0;
+  for (const employee of employeesRes.rows) {
+    if (existing.has(String(employee.id))) continue;
+    const schedule = typeof employee.schedule === 'string' ? JSON.parse(employee.schedule) : (employee.schedule || {});
+    const evaluated = evaluateDayAttendance({ schedule, grace_period_minutes: employee.grace_period_minutes || 10 }, [], dateStr);
+    const status = onLeave.has(String(employee.id)) ? 'On Leave' : evaluated.status;
+    await require('../config/database').query(
+      `INSERT INTO daily_attendance(
+        tenant_id,employee_id,work_date,shift_id,status,first_in,last_out,effective_minutes,expected_minutes,overtime_minutes,late_minutes,is_half_day,updated_at
+       ) VALUES($1,$2,$3::date,$4,$5,NULL,NULL,0,$6,0,0,$7,NOW())
+       ON CONFLICT(tenant_id,employee_id,work_date) DO NOTHING`,
+      [tenantId, employee.id, dateStr, employee.shift_id, status, evaluated.expectedMinutes, evaluated.isHalfDay]
+    );
+    created += 1;
+  }
+
+  return { created };
+}
+
+
+module.exports = { timeStringToMinutes, getDayKey, evaluateDayAttendance, calculatePunchWindow, ensureDailyAttendanceForDate };
