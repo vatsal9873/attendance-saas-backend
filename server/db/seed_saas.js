@@ -16,8 +16,19 @@ function assertDevelopmentSeedAllowed() {
   }
 }
 
+function seedSecret(name, testFallback) {
+  const configured = process.env[name];
+  if (configured) return configured;
+  if (String(process.env.NODE_ENV || '').toLowerCase() === 'test') return testFallback;
+  throw new Error(`Missing ${name}. Provide development fixture secrets explicitly; test-only fallback is disabled outside NODE_ENV=test.`);
+}
+
 async function seed() {
   assertDevelopmentSeedAllowed();
+  const superAdminPassword = seedSecret('SAAS_SEED_SUPERADMIN_PASSWORD', 'SuperAdmin123!');
+  const demoUserPassword = seedSecret('SAAS_SEED_DEMO_PASSWORD', 'demo1234');
+  const acmeDeviceRawKey = seedSecret('SAAS_SEED_DEVICE_KEY', 'acme_device_main_gate_secret_2026');
+
   console.log('[Seed] Cleaning old records...');
   await query('DELETE FROM daily_attendance');
   await query('DELETE FROM punch_logs');
@@ -31,7 +42,7 @@ async function seed() {
   await query('DELETE FROM tenants');
 
   console.log('[Seed] Seeding SuperAdmin...');
-  const superAdminPasswordHash = await bcrypt.hash('SuperAdmin123!', 10);
+  const superAdminPasswordHash = await bcrypt.hash(superAdminPassword, 10);
   const superAdminRes = await query(`INSERT INTO users (tenant_id,email,password_hash,name,role,title,is_active)
     VALUES (NULL,$1,$2,$3,'superadmin','SaaS Platform Owner',TRUE) RETURNING id,email,role`,
     ['superadmin@saasattendance.com', superAdminPasswordHash, 'SaaS Super Admin']);
@@ -43,9 +54,9 @@ async function seed() {
   await query(`INSERT INTO subscriptions (tenant_id,plan_tier,status,billing_cycle,amount,currency,current_period_start,current_period_end,provider)
     VALUES ($1,'pro','active','monthly',4999.00,'INR',NOW(),NOW()+INTERVAL '30 days','manual')`, [acme.id]);
 
-  const demoUserPassword = await bcrypt.hash('demo1234', 10);
-  await query(`INSERT INTO users (tenant_id,email,password_hash,name,role,title) VALUES ($1,'elena@workforceclarity.demo',$2,'Elena Vasquez','owner','Operations Director')`, [acme.id, demoUserPassword]);
-  await query(`INSERT INTO users (tenant_id,email,password_hash,name,role,title) VALUES ($1,'arjun@workforceclarity.demo',$2,'Arjun Mehta','manager','HR Manager')`, [acme.id, demoUserPassword]);
+  const demoUserPasswordHash = await bcrypt.hash(demoUserPassword, 10);
+  await query(`INSERT INTO users (tenant_id,email,password_hash,name,role,title) VALUES ($1,'elena@workforceclarity.demo',$2,'Elena Vasquez','owner','Operations Director')`, [acme.id, demoUserPasswordHash]);
+  await query(`INSERT INTO users (tenant_id,email,password_hash,name,role,title) VALUES ($1,'arjun@workforceclarity.demo',$2,'Arjun Mehta','manager','HR Manager')`, [acme.id, demoUserPasswordHash]);
 
   const shift1 = { mon:{working:true,start:'09:00',end:'18:00',isHalfDay:false}, tue:{working:true,start:'09:00',end:'18:00',isHalfDay:false}, wed:{working:true,start:'09:00',end:'18:00',isHalfDay:false}, thu:{working:true,start:'09:00',end:'18:00',isHalfDay:false}, fri:{working:true,start:'09:00',end:'18:00',isHalfDay:false}, sat:{working:true,start:'09:00',end:'18:00',isHalfDay:false}, sun:{working:false} };
   const shift1Res = await query(`INSERT INTO shifts (tenant_id,name,grace_period_minutes,schedule) VALUES ($1,'Slot 1 — Full Week (Mon–Sat, Sun Off)',10,$2) RETURNING id`, [acme.id, JSON.stringify(shift1)]);
@@ -54,7 +65,6 @@ async function seed() {
   const shift2Res = await query(`INSERT INTO shifts (tenant_id,name,grace_period_minutes,schedule) VALUES ($1,'Slot 2 — Mon–Fri Full, Sat Half-Day',10,$2) RETURNING id`, [acme.id, JSON.stringify(shift2)]);
   const shift2Id = shift2Res.rows[0].id;
 
-  const acmeDeviceRawKey = 'acme_device_main_gate_secret_2026';
   const deviceRes = await query(`INSERT INTO devices (tenant_id,name,serial_number,device_type,api_key_hash,location,status)
     VALUES ($1,'Main Entrance Scanner','BIO-ACME-01','fingerprint',$2,'Bengaluru HQ - Gate 1','online') RETURNING id`, [acme.id, hashApiKey(acmeDeviceRawKey)]);
   const device1Id = deviceRes.rows[0].id;
@@ -67,7 +77,7 @@ async function seed() {
   const globexRes = await query(`INSERT INTO tenants (slug,name,plan_tier,status,max_employees,max_devices,billing_email)
     VALUES ('globex','Globex International','starter','active',10,1,'contact@globex.demo') RETURNING id,slug,name`, []);
   const globex = globexRes.rows[0];
-  await query(`INSERT INTO users (tenant_id,email,password_hash,name,role,title) VALUES ($1,'sarah@globex.demo',$2,'Sarah Connor','owner','Managing Director')`, [globex.id, demoUserPassword]);
+  await query(`INSERT INTO users (tenant_id,email,password_hash,name,role,title) VALUES ($1,'sarah@globex.demo',$2,'Sarah Connor','owner','Managing Director')`, [globex.id, demoUserPasswordHash]);
 
   if (!superAdmin || !emp1Res.rows[0] || !emp2Res.rows[0]) throw new Error('Seed verification failed.');
   console.log('[Seed] SaaS Database seeded successfully!');
@@ -78,4 +88,4 @@ if (require.main === module) {
   migrate().then(seed).then(() => process.exit(0)).catch(err => { console.error('[Seed Error]', err); process.exit(1); });
 }
 
-module.exports = { seed, hashApiKey, assertDevelopmentSeedAllowed };
+module.exports = { seed, hashApiKey, assertDevelopmentSeedAllowed, seedSecret };
