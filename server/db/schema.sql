@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS daily_attendance (
 );
 CREATE TABLE IF NOT EXISTS leave_requests (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE, employee_id UUID NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
-    leave_type VARCHAR(50) NOT NULL, start_date DATE NOT NULL, end_date DATE NOT NULL, days_count NUMERIC(4,1) NOT NULL, reason TEXT,
+    leave_type VARCHAR(100) NOT NULL, start_date DATE NOT NULL, end_date DATE NOT NULL, days_count NUMERIC(4,1) NOT NULL, reason TEXT,
     status VARCHAR(50) NOT NULL DEFAULT 'Pending', applied_on DATE NOT NULL DEFAULT CURRENT_DATE, reviewed_by UUID REFERENCES users(id) ON DELETE SET NULL, reviewed_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE TABLE IF NOT EXISTS payroll_runs (
@@ -95,3 +95,41 @@ CREATE TABLE IF NOT EXISTS branches (
 ALTER TABLE employees ADD COLUMN IF NOT EXISTS branch_id UUID REFERENCES branches(id) ON DELETE SET NULL;
 ALTER TABLE devices ADD COLUMN IF NOT EXISTS branch_id UUID REFERENCES branches(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS idx_branches_tenant ON branches(tenant_id); CREATE INDEX IF NOT EXISTS idx_employees_branch ON employees(tenant_id, branch_id); CREATE INDEX IF NOT EXISTS idx_devices_branch ON devices(tenant_id, branch_id);
+
+CREATE TABLE IF NOT EXISTS leave_policies (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    name VARCHAR(100) NOT NULL, paid BOOLEAN NOT NULL DEFAULT TRUE, annual_allowance NUMERIC(6,1) NOT NULL DEFAULT 0,
+    max_consecutive_days INT, requires_approval BOOLEAN NOT NULL DEFAULT TRUE, deducts_balance BOOLEAN NOT NULL DEFAULT TRUE,
+    carry_forward BOOLEAN NOT NULL DEFAULT FALSE, carry_forward_max NUMERIC(6,1) NOT NULL DEFAULT 0, applicability VARCHAR(20) NOT NULL DEFAULT 'all',
+    effective_from DATE NOT NULL DEFAULT CURRENT_DATE, effective_to DATE, is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), CONSTRAINT unique_tenant_leave_policy_name UNIQUE (tenant_id, name)
+);
+CREATE TABLE IF NOT EXISTS leave_policy_assignments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    policy_id UUID NOT NULL REFERENCES leave_policies(id) ON DELETE CASCADE, employee_id UUID NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), CONSTRAINT unique_leave_policy_employee UNIQUE (policy_id, employee_id)
+);
+CREATE TABLE IF NOT EXISTS leave_balances (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    employee_id UUID NOT NULL REFERENCES employees(id) ON DELETE CASCADE, policy_id UUID NOT NULL REFERENCES leave_policies(id) ON DELETE CASCADE,
+    leave_year INT NOT NULL, allocated_days NUMERIC(6,1) NOT NULL DEFAULT 0, used_days NUMERIC(6,1) NOT NULL DEFAULT 0, adjustment_days NUMERIC(6,1) NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), CONSTRAINT unique_leave_balance_period UNIQUE (tenant_id, employee_id, policy_id, leave_year)
+);
+CREATE INDEX IF NOT EXISTS idx_leave_policies_tenant_active ON leave_policies(tenant_id, is_active);
+CREATE INDEX IF NOT EXISTS idx_leave_policy_assignments_tenant ON leave_policy_assignments(tenant_id, policy_id, employee_id);
+CREATE INDEX IF NOT EXISTS idx_leave_balances_tenant_year ON leave_balances(tenant_id, leave_year, employee_id);
+ALTER TABLE leave_requests ALTER COLUMN leave_type TYPE VARCHAR(100);
+ALTER TABLE leave_requests ADD COLUMN IF NOT EXISTS leave_policy_id UUID REFERENCES leave_policies(id) ON DELETE SET NULL;
+ALTER TABLE leave_requests ADD COLUMN IF NOT EXISTS is_paid BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE leave_requests ADD COLUMN IF NOT EXISTS balance_before NUMERIC(6,1);
+ALTER TABLE leave_requests ADD COLUMN IF NOT EXISTS balance_after NUMERIC(6,1);
+CREATE INDEX IF NOT EXISTS idx_leave_requests_policy ON leave_requests(tenant_id, leave_policy_id, status);
+
+INSERT INTO leave_policies(tenant_id,name,paid,annual_allowance,max_consecutive_days,requires_approval,deducts_balance,carry_forward,carry_forward_max,applicability,effective_from,is_active)
+SELECT t.id,'Sick Leave',TRUE,12,NULL,TRUE,TRUE,FALSE,0,'all',CURRENT_DATE,TRUE FROM tenants t WHERE NOT EXISTS(SELECT 1 FROM leave_policies p WHERE p.tenant_id=t.id AND p.name='Sick Leave');
+INSERT INTO leave_policies(tenant_id,name,paid,annual_allowance,max_consecutive_days,requires_approval,deducts_balance,carry_forward,carry_forward_max,applicability,effective_from,is_active)
+SELECT t.id,'Casual Leave',TRUE,10,NULL,TRUE,TRUE,FALSE,0,'all',CURRENT_DATE,TRUE FROM tenants t WHERE NOT EXISTS(SELECT 1 FROM leave_policies p WHERE p.tenant_id=t.id AND p.name='Casual Leave');
+INSERT INTO leave_policies(tenant_id,name,paid,annual_allowance,max_consecutive_days,requires_approval,deducts_balance,carry_forward,carry_forward_max,applicability,effective_from,is_active)
+SELECT t.id,'Paid Leave',TRUE,15,NULL,TRUE,TRUE,FALSE,0,'all',CURRENT_DATE,TRUE FROM tenants t WHERE NOT EXISTS(SELECT 1 FROM leave_policies p WHERE p.tenant_id=t.id AND p.name='Paid Leave');
+INSERT INTO leave_policies(tenant_id,name,paid,annual_allowance,max_consecutive_days,requires_approval,deducts_balance,carry_forward,carry_forward_max,applicability,effective_from,is_active)
+SELECT t.id,'Unpaid Leave',FALSE,0,NULL,TRUE,FALSE,FALSE,0,'all',CURRENT_DATE,TRUE FROM tenants t WHERE NOT EXISTS(SELECT 1 FROM leave_policies p WHERE p.tenant_id=t.id AND p.name='Unpaid Leave');

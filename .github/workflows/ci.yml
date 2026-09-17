@@ -9,7 +9,7 @@ on:
 jobs:
   regression:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     env:
       NODE_ENV: test
       ALLOW_DESTRUCTIVE_SEED: true
@@ -43,6 +43,9 @@ jobs:
 
       - name: Phase 6 regression
         run: npm run test:phase6
+
+      - name: Phase 7 leave-policy regression
+        run: npm run test:phase7
 
       - name: SaaS isolated regression
         id: saas
