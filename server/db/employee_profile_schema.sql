@@ -61,16 +61,3 @@ CREATE INDEX IF NOT EXISTS idx_employees_rfid ON employees(tenant_id, rfid_card)
 CREATE UNIQUE INDEX IF NOT EXISTS unique_tenant_employee_rfid
   ON employees(tenant_id, rfid_card)
   WHERE rfid_card IS NOT NULL AND rfid_card <> '';
-
-CREATE OR REPLACE FUNCTION touch_employee_profile_updated_at()
-RETURNS TRIGGER AS $$
-BEGIN
-  NEW.updated_at = NOW();
-  RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-DROP TRIGGER IF EXISTS trg_employee_profiles_updated_at ON employee_profiles;
-CREATE TRIGGER trg_employee_profiles_updated_at
-BEFORE UPDATE ON employee_profiles
-FOR EACH ROW EXECUTE FUNCTION touch_employee_profile_updated_at();
