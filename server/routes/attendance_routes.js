@@ -101,7 +101,11 @@ router.get('/stats', async (req, res) => {
 router.get('/punches', async (req, res) => {
   const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
   try {
-    const punchesRes = await query(`SELECT p.*, e.name AS employee_name, e.emp_code, e.department, d.name AS device_name, d.serial_number AS device_serial FROM punch_logs p JOIN employees e ON p.employee_id = e.id LEFT JOIN devices d ON p.device_id = d.id WHERE p.tenant_id = $1 ORDER BY p.punch_time DESC LIMIT $2`, [req.tenantId, limit]);
+    const punchesRes = await query(`SELECT p.id,p.tenant_id,p.device_id,p.employee_id,p.punch_time,p.punch_type,p.verify_mode,p.external_event_id,p.created_at,
+      e.name AS employee_name,e.emp_code,e.department,d.name AS device_name,d.serial_number AS device_serial
+      FROM punch_logs p JOIN employees e ON p.employee_id = e.id
+      LEFT JOIN devices d ON p.device_id = d.id
+      WHERE p.tenant_id = $1 ORDER BY p.punch_time DESC LIMIT $2`, [req.tenantId, limit]);
     res.json(punchesRes.rows);
   } catch (err) { console.error('[Get Punches Error]', err); res.status(500).json({ error: 'Failed to fetch punch logs.' }); }
 });
