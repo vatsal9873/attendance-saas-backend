@@ -151,7 +151,7 @@ async function runTests() {
   const validPunch = await api('/api/v1/devices/punch', {
     method: 'POST',
     headers: { 'X-Device-Serial': seedData.deviceSerial, 'X-Device-Key': seedData.deviceKey },
-    body: { biometricPin: '1001', punchTime: '2026-09-10T08:55:00Z', verifyMode: 'fingerprint' }
+    body: { biometricPin: '1001', punchTime: '2026-09-10T08:55:00+05:30', verifyMode: 'fingerprint' }
   });
   assert(validPunch.status === 201, 'Valid biometric punch is accepted');
   assert(validPunch.data.attendance.status === 'Present', 'Morning punch is evaluated as Present');
@@ -162,7 +162,7 @@ async function runTests() {
   const clockOut = await api('/api/v1/devices/punch', {
     method: 'POST',
     headers: { 'X-Device-Serial': seedData.deviceSerial, 'X-Device-Key': seedData.deviceKey },
-    body: { biometricPin: '1001', punchTime: '2026-09-10T18:30:00Z', verifyMode: 'fingerprint' }
+    body: { biometricPin: '1001', punchTime: '2026-09-10T18:30:00+05:30', verifyMode: 'fingerprint' }
   });
   assert(clockOut.status === 201, 'Clock-out punch is accepted');
   assert(clockOut.data.attendance.effective_minutes > 500, 'Effective minutes are calculated');
