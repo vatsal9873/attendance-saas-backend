@@ -266,6 +266,14 @@ async function runTests() {
   });
   assert(lockedPreview.status === 200 && lockedPreview.data.locked === true, 'Finalized payroll month is locked');
 
+  console.log('\n[Test Step 7] Subscription lifecycle enforcement');
+  await query("UPDATE subscriptions SET current_period_end = NOW() - INTERVAL '1 day' WHERE tenant_id = $1", [acme.user.tenantId]);
+  const expiredTenantAccess = await api('/api/v1/employees', {
+    headers: { Authorization: `Bearer ${acme.token}` }
+  });
+  assert(expiredTenantAccess.status === 403, `Expired subscription blocks tenant API access: ${JSON.stringify(expiredTenantAccess.data)}`);
+  assert(expiredTenantAccess.data?.code === 'SUBSCRIPTION_INACTIVE', 'Expired subscription returns a stable lifecycle error code');
+
   console.log('\n========================================================');
   console.log(' SAFE SAAS BACKEND VERIFICATION SUITE PASSED');
   console.log('========================================================');
