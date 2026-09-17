@@ -34,7 +34,6 @@ function getPool() {
     const { newDb } = require('pg-mem');
     const memDb = newDb();
 
-    // Register gen_random_uuid() function for pg-mem compatibility
     memDb.public.registerFunction({
       name: 'gen_random_uuid',
       impure: true,
@@ -80,9 +79,9 @@ async function migrate() {
   const sql = fs.readFileSync(schemaPath, 'utf8');
 
   console.log('[Migration] Applying schema.sql...');
-  // pg-mem does not execute anonymous PL/pgSQL DO blocks. Replace this
-  // PostgreSQL-only idempotent block with the equivalent one-time ALTER for
-  // the fresh in-memory test database while leaving production SQL unchanged.
+  // pg-mem has limited support for correlated INSERT...SELECT expressions.
+  // Leave tenant default-policy creation to the leave policy service in tests;
+  // production PostgreSQL still executes the complete schema.sql unchanged.
   const sanitizedSql = isInMemory
     ? sql
         .replace(/CREATE EXTENSION IF NOT EXISTS "uuid-ossp";/gi, '')
@@ -90,6 +89,7 @@ async function migrate() {
           /DO \$\$ BEGIN IF NOT EXISTS \(SELECT 1 FROM pg_constraint WHERE conname = 'devices_status_check'\) THEN ALTER TABLE devices ADD CONSTRAINT devices_status_check CHECK \(status IN \('online', 'offline'\)\); END IF; END \$\$;/gis,
           "ALTER TABLE devices ADD CONSTRAINT devices_status_check CHECK (status IN ('online', 'offline'));"
         )
+        .replace(/INSERT INTO leave_policies[\s\S]*?;\s*(?=\n|$)/gi, '')
     : sql;
 
   await p.query(sanitizedSql);
