@@ -5,10 +5,36 @@ const { tenantContext } = require('../middleware/tenant_context');
 const { checkEmployeeQuota } = require('../middleware/quota_guard');
 const { audit } = require('../services/audit_service');
 const { formatISTTime } = require('../utils/istTime');
-const { encryptObject, decryptObject, maskPrivateData } = require('../services/employee_privacy_service');
+const { encryptObject, decryptObject, encryptBuffer, decryptBuffer, maskPrivateData } = require('../services/employee_privacy_service');
 
 const router = express.Router();
 router.use(verifyToken, tenantContext);
+
+const ALLOWED_EMPLOYEE_STATUSES = ['Active', 'Inactive', 'Resigned'];
+const DOCUMENT_RULES = {
+  aadhaar: ['Aadhaar card', ['application/pdf', 'image/jpeg', 'image/png', 'image/webp']],
+  pan: ['PAN card', ['application/pdf', 'image/jpeg', 'image/png', 'image/webp']],
+  bankProof: ['Bank account proof / cancelled cheque', ['application/pdf', 'image/jpeg', 'image/png', 'image/webp']],
+  addressProof: ['Address proof', ['application/pdf', 'image/jpeg', 'image/png', 'image/webp']],
+  appointmentLetter: ['Appointment letter', ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']],
+  offerLetter: ['Offer letter', ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']],
+  educationProof: ['Education proof', ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']],
+  experienceProof: ['Experience proof', ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']],
+  other: ['Other document', ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']],
+};
+const MAX_EMPLOYEE_DOCUMENT_BYTES = 1.5 * 1024 * 1024;
+
+function normalizeDocumentBase64(value) {
+  const text = String(value || '').trim();
+  const match = /^data:[^;]+;base64,(.+)$/i.exec(text);
+  return match ? match[1] : text;
+}
+
+function safeDocumentName(value) {
+  const name = String(value || '').trim().replace(/\\/g, '/').split('/').pop() || 'document';
+  if (name.length > 255) return name.slice(-255);
+  return name;
+}
 
 async function validateForeignKeys({ tenantId, shiftId, assignedDeviceId, branchId, reportingManagerId, employeeId }) {
   if (shiftId) {
@@ -194,6 +220,7 @@ router.post('/', requireRoles('owner', 'admin', 'manager'), checkEmployeeQuota, 
         );
         const createdId = insertRes.rows[0].id;
         await query('INSERT INTO employee_profiles(employee_id) VALUES($1) ON CONFLICT(employee_id) DO NOTHING', [createdId]);
+        await query('INSERT INTO employee_status_history(tenant_id,employee_id,previous_status,new_status,reason,changed_by) VALUES($1,$2,$3,$4,$5,$6)', [req.tenantId, createdId, null, 'Active', 'Employee created', req.user.id]);
         await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'employee.created', entityType: 'employee', entityId: createdId, ipAddress: req.ip });
         return res.status(201).json({ employee: insertRes.rows[0] });
       } catch (err) {
