@@ -11,6 +11,7 @@ const privacy = require('../server/services/employee_privacy_service');
 const routes = fs.readFileSync(path.join(__dirname, '..', 'server', 'routes', 'employee_routes.js'), 'utf8');
 const profileSchema = fs.readFileSync(path.join(__dirname, '..', 'server', 'db', 'employee_profile_schema.sql'), 'utf8');
 const employeesPage = fs.readFileSync(path.join(__dirname, '..', 'public', 'employees.html'), 'utf8');
+const apiJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'api.js'), 'utf8');
 
 (async () => {
   await db.migrate();
@@ -29,6 +30,8 @@ const employeesPage = fs.readFileSync(path.join(__dirname, '..', 'public', 'empl
   assert(employeesPage.includes('Document checklist'));
   assert(employeesPage.includes('Aadhaar number'));
   assert(employeesPage.includes('Bank account number'));
+  assert(apiJs.includes('function addEmployeeDateJoined'));
+  assert(apiJs.includes("const isEmployeeProfile = /^\\/api\\/v1\\/employees\\/[^/]+\\/profile(?:\\/basic)?$/"));
 
   const tenant = await db.query("INSERT INTO tenants(slug,name) VALUES($1,$2) RETURNING id", [`employee-profile-${Date.now()}`, 'Employee Profile Test']);
   const tenantId = tenant.rows[0].id;
