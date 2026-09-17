@@ -1,5 +1,5 @@
 const express = require('express');
-const { query } = require('../config/database');
+const { query, getClient } = require('../config/database');
 const { verifyToken, requireRoles } = require('../middleware/auth');
 const { tenantContext } = require('../middleware/tenant_context');
 const { getISTDateStr } = require('../utils/istTime');
@@ -68,43 +68,87 @@ router.post('/', requireRoles('owner', 'admin', 'manager'), async (req, res) => 
 });
 
 async function setStatus(req, res, status) {
+  let client;
   try {
-    const existingRes = await query('SELECT * FROM leave_requests WHERE id = $1 AND tenant_id = $2', [req.params.id, req.tenantId]);
-    if (!existingRes.rows.length) return res.status(404).json({ error: 'Leave request not found.' });
+    client = await getClient();
+    await client.query('BEGIN');
+
+    const existingRes = await client.query(
+      'SELECT * FROM leave_requests WHERE id = $1 AND tenant_id = $2 FOR UPDATE',
+      [req.params.id, req.tenantId]
+    );
+    if (!existingRes.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Leave request not found.' });
+    }
     const existing = existingRes.rows[0];
-    if (existing.status === status) return res.status(409).json({ error: `Leave request is already ${status}.` });
-    if (existing.status !== 'Pending') return res.status(409).json({ error: 'Only pending leave requests can be approved or rejected.' });
+    if (existing.status === status) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: `Leave request is already ${status}.` });
+    }
+    if (existing.status !== 'Pending') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Only pending leave requests can be approved or rejected.' });
+    }
 
     if (status === 'Approved') {
       const key = BALANCE_KEYS[existing.leave_type];
       if (key) {
-        const empRes = await query('SELECT leave_balances FROM employees WHERE id = $1 AND tenant_id = $2', [existing.employee_id, req.tenantId]);
-        if (!empRes.rows.length) return res.status(404).json({ error: 'Employee not found.' });
+        const empRes = await client.query(
+          'SELECT leave_balances FROM employees WHERE id = $1 AND tenant_id = $2 FOR UPDATE',
+          [existing.employee_id, req.tenantId]
+        );
+        if (!empRes.rows.length) {
+          await client.query('ROLLBACK');
+          return res.status(404).json({ error: 'Employee not found.' });
+        }
         const balances = empRes.rows[0].leave_balances || {};
         const item = balances[key] || { total: 0, used: 0 };
         const available = Number(item.total || 0) - Number(item.used || 0);
-        if (Number(existing.days_count) > available) return res.status(409).json({ error: `Insufficient ${existing.leave_type} balance. Available: ${available} day(s).` });
+        if (Number(existing.days_count) > available) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({ error: `Insufficient ${existing.leave_type} balance. Available: ${available} day(s).` });
+        }
         item.used = Number(item.used || 0) + Number(existing.days_count);
         balances[key] = item;
-        await query('UPDATE employees SET leave_balances = $1, updated_at = NOW() WHERE id = $2 AND tenant_id = $3', [JSON.stringify(balances), existing.employee_id, req.tenantId]);
+        await client.query(
+          'UPDATE employees SET leave_balances = $1, updated_at = NOW() WHERE id = $2 AND tenant_id = $3',
+          [JSON.stringify(balances), existing.employee_id, req.tenantId]
+        );
       }
 
-      const start = parseDateOnly(existing.start_date.toISOString().slice(0,10));
-      const end = parseDateOnly(existing.end_date.toISOString().slice(0,10));
+      const startValue = existing.start_date instanceof Date ? existing.start_date.toISOString().slice(0, 10) : String(existing.start_date).slice(0, 10);
+      const endValue = existing.end_date instanceof Date ? existing.end_date.toISOString().slice(0, 10) : String(existing.end_date).slice(0, 10);
+      const start = parseDateOnly(startValue);
+      const end = parseDateOnly(endValue);
       for (let d = new Date(start); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
-        const dateStr = d.toISOString().slice(0,10);
-        await query(`INSERT INTO daily_attendance (tenant_id, employee_id, work_date, status, updated_at)
+        const dateStr = d.toISOString().slice(0, 10);
+        await client.query(`INSERT INTO daily_attendance (tenant_id, employee_id, work_date, status, updated_at)
           VALUES ($1,$2,$3,'On Leave',NOW())
           ON CONFLICT (tenant_id,employee_id,work_date) DO UPDATE SET
             status = CASE WHEN daily_attendance.status IN ('Absent','Off','On Leave') THEN 'On Leave' ELSE daily_attendance.status END,
             updated_at = NOW()`, [req.tenantId, existing.employee_id, dateStr]);
       }
     }
-    const updateRes = await query(`UPDATE leave_requests SET status=$1, reviewed_by=$2, reviewed_at=NOW()
+
+    const updateRes = await client.query(`UPDATE leave_requests SET status=$1, reviewed_by=$2, reviewed_at=NOW()
       WHERE id=$3 AND tenant_id=$4 AND status='Pending' RETURNING *`, [status, req.user.id, req.params.id, req.tenantId]);
-    if (!updateRes.rows.length) return res.status(409).json({ error: 'Leave request was changed by another user. Refresh and try again.' });
-    res.json({ leaveRequest: updateRes.rows[0] });
-  } catch (err) { console.error('[Update Leave Status Error]', err); res.status(500).json({ error: 'Failed to update leave request.' }); }
+    if (!updateRes.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Leave request was changed by another user. Refresh and try again.' });
+    }
+
+    await client.query('COMMIT');
+    return res.json({ leaveRequest: updateRes.rows[0] });
+  } catch (err) {
+    if (client) {
+      try { await client.query('ROLLBACK'); } catch {}
+    }
+    console.error('[Update Leave Status Error]', err);
+    return res.status(500).json({ error: 'Failed to update leave request.' });
+  } finally {
+    if (client) client.release();
+  }
 }
 
 router.patch('/:id/status', requireRoles('owner','admin','manager'), async (req,res) => {
