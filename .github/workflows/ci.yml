@@ -10,6 +10,9 @@ jobs:
   regression:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      NODE_ENV: test
+      ALLOW_DESTRUCTIVE_SEED: true
     steps:
       - name: Checkout
         uses: actions/checkout@v4
