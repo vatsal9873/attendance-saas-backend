@@ -17,7 +17,7 @@ let server;
 let socketServer;
 
 async function api(path, options = {}) {
-  const headers = { ...(options.headers || {}) };
+  const headers = { Connection: 'close', ...(options.headers || {}) };
   if (options.body !== undefined) headers['content-type'] = 'application/json';
   const response = await fetch(`${baseUrl}${path}`, {
     method: options.method || 'GET',
@@ -49,9 +49,12 @@ async function login(email, password) {
 async function closeServers(socketClient) {
   try { socketClient?.disconnect(); } catch {}
   try { socketServer?.close(); } catch {}
-  if (server) {
-    await new Promise(resolve => server.close(() => resolve()));
-  }
+  if (!server) return;
+  if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+  await Promise.race([
+    new Promise(resolve => server.close(() => resolve())),
+    new Promise(resolve => setTimeout(resolve, 1000))
+  ]);
 }
 
 async function runTests() {
