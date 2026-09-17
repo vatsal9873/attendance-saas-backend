@@ -58,10 +58,11 @@ async function seed() {
   const deviceRes = await query(`INSERT INTO devices (tenant_id,name,serial_number,device_type,api_key_hash,location,status)
     VALUES ($1,'Main Entrance Scanner','BIO-ACME-01','fingerprint',$2,'Bengaluru HQ - Gate 1','online') RETURNING id`, [acme.id, hashApiKey(acmeDeviceRawKey)]);
   const device1Id = deviceRes.rows[0].id;
-  const emp1Res = await query(`INSERT INTO employees (tenant_id,emp_code,name,email,phone,department,role,base_salary,shift_id,assigned_device_id,biometric_pin,status)
-    VALUES ($1,'EMP-1001','Tejas Patel','tejas@acmetechnologies.demo','+91 98765 43210','Engineering','Senior Developer',85000.00,$2,$3,'1001','Active') RETURNING id`, [acme.id, shift1Id, device1Id]);
-  const emp2Res = await query(`INSERT INTO employees (tenant_id,emp_code,name,email,phone,department,role,base_salary,shift_id,assigned_device_id,biometric_pin,status)
-    VALUES ($1,'EMP-1002','Priya Sharma','priya@acmetechnologies.demo','+91 98765 43211','Human Resources','HR Lead',65000.00,$2,$3,'1002','Active') RETURNING id`, [acme.id, shift2Id, device1Id]);
+  const defaultLeaveBalances = JSON.stringify({ sick: { total: 12, used: 0 }, casual: { total: 10, used: 0 }, paid: { total: 15, used: 0 } });
+  const emp1Res = await query(`INSERT INTO employees (tenant_id,emp_code,name,email,phone,department,role,base_salary,shift_id,assigned_device_id,biometric_pin,status,leave_balances)
+    VALUES ($1,'EMP-1001','Tejas Patel','tejas@acmetechnologies.demo','+91 98765 43210','Engineering','Senior Developer',85000.00,$2,$3,'1001','Active',$4) RETURNING id`, [acme.id, shift1Id, device1Id, defaultLeaveBalances]);
+  const emp2Res = await query(`INSERT INTO employees (tenant_id,emp_code,name,email,phone,department,role,base_salary,shift_id,assigned_device_id,biometric_pin,status,leave_balances)
+    VALUES ($1,'EMP-1002','Priya Sharma','priya@acmetechnologies.demo','priya@acmetechnologies.demo','+91 98765 43211','Human Resources','HR Lead',65000.00,$2,$3,'1002','Active',$4) RETURNING id`, [acme.id, shift2Id, device1Id, defaultLeaveBalances]);
 
   const globexRes = await query(`INSERT INTO tenants (slug,name,plan_tier,status,max_employees,max_devices,billing_email)
     VALUES ('globex','Globex International','starter','active',10,1,'contact@globex.demo') RETURNING id,slug,name`, []);
