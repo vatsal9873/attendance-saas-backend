@@ -48,7 +48,7 @@ async function login(email, password) {
   const result = await api('/api/v1/auth/login', { method: 'POST', body: { email, password } });
   assert(result.status === 200, `Login succeeded for ${email}`);
   assert(typeof result.setCookie === 'string' && result.setCookie.includes('wc_session='), `HttpOnly session cookie issued for ${email}`);
-  return result.data;
+  return { ...result.data, _sessionCookie: result.setCookie.split(';')[0] };
 }
 
 async function runTests() {
@@ -90,6 +90,11 @@ async function runTests() {
   const superAdmin = await login('superadmin@saasattendance.com', 'SuperAdmin123!');
   const acme = await login('elena@workforceclarity.demo', 'demo1234');
   const globex = await login('sarah@globex.demo', 'demo1234');
+
+  const cookieMeRes = await fetch(`${baseUrl}/api/v1/auth/me`, { headers: { Cookie: acme._sessionCookie } });
+  assert(cookieMeRes.status === 200, 'HttpOnly session cookie authenticates the /me endpoint');
+  const cookieMe = await cookieMeRes.json();
+  assert(cookieMe.user?.email === 'elena@workforceclarity.demo', 'Cookie session resolves the correct tenant user');
 
   const acmeEmployees = await api('/api/v1/employees', {
     headers: { Authorization: `Bearer ${acme.token}` }
