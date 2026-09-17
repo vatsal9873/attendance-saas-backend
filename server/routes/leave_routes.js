@@ -28,8 +28,7 @@ router.get('/', async (req, res) => {
     const leavesRes = await query(`SELECT l.*, e.name AS employee_name, e.emp_code, e.department
       FROM leave_requests l JOIN employees e ON l.employee_id = e.id
       WHERE ${conditions.join(' AND ')} ORDER BY l.applied_on DESC, l.created_at DESC`, params);
-    const leaveRequests = leavesRes.rows.map(r => ({ ...r, type: r.leave_type, days: Number(r.days_count),
-      employee: { name: r.employee_name, empCode: r.emp_code, department: r.department } }));
+    const leaveRequests = leavesRes.rows.map(r => ({ ...r, type: r.leave_type, days: Number(r.days_count), employee: { name: r.employee_name, empCode: r.emp_code, department: r.department } }));
     res.json({ leaveRequests, total: leaveRequests.length });
   } catch (err) { console.error('[Get Leaves Error]', err); res.status(500).json({ error: 'Failed to fetch leave requests.' }); }
 });
@@ -43,7 +42,7 @@ router.post('/', requireRoles('owner', 'admin', 'manager'), async (req, res) => 
     return res.status(400).json({ error: 'Provide a valid employee, leave type, start date, end date and positive number of days.' });
   }
   const calendarDays = inclusiveDays(start, end);
-  if (finalDays > calendarDays || finalDays > 0.5 + calendarDays) return res.status(400).json({ error: 'Leave days cannot exceed the selected date range.' });
+  if (!Number.isInteger(calendarDays) || finalDays !== calendarDays) return res.status(400).json({ error: `Leave days must exactly match the selected date range (${calendarDays} day(s)).` });
   try {
     const empRes = await query('SELECT id, status, leave_balances FROM employees WHERE id = $1 AND tenant_id = $2', [employeeId, req.tenantId]);
     if (!empRes.rows.length) return res.status(404).json({ error: 'Employee not found in this organization.' });
