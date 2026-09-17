@@ -2613,3 +2613,30 @@ Phase 10 employee management hardening is complete.
 Employee files are intentionally stored in PostgreSQL as encrypted payloads to avoid relying on Render ephemeral filesystem storage. This is suitable for small HR documents and a bounded implementation; a future object-storage migration can be made without exposing plaintext documents.
 
 This checkpoint is preserved before Phase 11 attendance changes.
+
+
+---
+
+## Phase 11 checkpoint — 2026-09-18
+
+Phase 11 production-grade attendance hardening is complete.
+
+### Phase 11 changes now in source
+- Daily attendance materialization now creates missing Active-employee rows as Absent or Off, while honoring approved leave as On Leave.
+- Date-specific attendance list, daily, and stats APIs reconcile missing rows before returning results, so totals no longer depend on a punch existing first.
+- Punch evaluation supports explicit IN/OUT sessions while preserving first-to-last behavior for vendor streams that only send auto punches.
+- Overnight attendance late calculation now uses the scheduled start/grace window instead of skipping late detection for overnight shifts.
+- Overnight continuation punches are assigned to the previous work date even when the current calendar day is itself configured as another overnight-work day.
+- Overnight punch query windows now end shortly after the configured shift end instead of using a fixed noon cutoff that could absorb the next shift's punch.
+- Punch ingestion writes the punch log and daily attendance update inside one database transaction; failed attendance writes no longer leave an orphan punch insert.
+- Device punches validate that a supplied device ID belongs to the current tenant.
+- Raw vendor punch payloads are limited to 32 KB before database storage.
+- Attendance correction approval now re-evaluates status, expected minutes, late minutes, overtime, and effective minutes using the employee shift rather than only changing last_out.
+- Attendance correction reasons are bounded to 1000 characters.
+- Phase 11 regression coverage exercises overnight attendance, multi-session IN/OUT, absent materialization, raw-payload limits, overnight work-date assignment, and transactional ingestion wiring.
+
+### Phase 11 remaining scope
+- Vendor-specific ZKTeco/eSSL/Hikvision/Suprema adapters remain a separate integration phase.
+- Shared distributed rate limiting, payment webhooks, and statutory Indian payroll calculations remain outside Phases 9-11.
+
+Phases 9, 10, and 11 are now represented as historical checkpoints in this file. Source code/tests/deployed configuration remain authoritative.
