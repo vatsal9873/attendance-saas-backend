@@ -45,4 +45,20 @@ jobs:
         run: npm run test:phase6
 
       - name: SaaS isolated regression
-        run: npm run test:saas
+        id: saas
+        continue-on-error: true
+        shell: bash
+        run: npm run test:saas 2>&1 | tee saas-regression.log
+
+      - name: Upload SaaS regression log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: saas-regression-log
+          path: saas-regression.log
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Fail when SaaS regression failed
+        if: steps.saas.outcome == 'failure'
+        run: exit 1
