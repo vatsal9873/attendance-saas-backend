@@ -1,30 +1,35 @@
 require('dotenv').config();
-const assertJwt = require('assert');
 process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'ci-test-jwt-secret';
 if (process.env.DATABASE_URL || process.env.DATABASE_URL_UNPOOLED) {
   throw new Error('SaaS regression suite must run against isolated pg-mem; refusing configured PostgreSQL connection.');
 }
 
-const request = require('supertest');
 const { Server } = require('socket.io');
 const { io: Client } = require('socket.io-client');
 const http = require('http');
 const app = require('../server/index').app;
-const { migrate, query } = require('../server/config/database');
+const { migrate } = require('../server/config/database');
 const { seed } = require('../server/db/seed_saas');
 
+let baseUrl;
+let server;
+let socketServer;
+
 async function api(path, options = {}) {
-  const method = options.method || 'GET';
-  let req = request(app)[method.toLowerCase()](path);
-  for (const [key, value] of Object.entries(options.headers || {})) req = req.set(key, value);
-  if (options.body !== undefined) req = req.send(options.body);
-  const res = await req;
-  let data = res.body;
-  if (typeof data === 'string') {
-    try { data = JSON.parse(data); } catch {}
+  const headers = { ...(options.headers || {}) };
+  if (options.body !== undefined) headers['content-type'] = 'application/json';
+  const response = await fetch(`${baseUrl}${path}`, {
+    method: options.method || 'GET',
+    headers,
+    body: options.body === undefined ? undefined : JSON.stringify(options.body)
+  });
+  const text = await response.text();
+  let data = text;
+  if (text) {
+    try { data = JSON.parse(text); } catch {}
   }
-  return { status: res.status, data };
+  return { status: response.status, data };
 }
 
 function assert(condition, message) {
@@ -41,6 +46,14 @@ async function login(email, password) {
   return result.data.token;
 }
 
+async function closeServers(socketClient) {
+  try { socketClient?.disconnect(); } catch {}
+  try { socketServer?.close(); } catch {}
+  if (server) {
+    await new Promise(resolve => server.close(() => resolve()));
+  }
+}
+
 async function runTests() {
   console.log('========================================================');
   console.log(' STARTING SAFE SAAS BACKEND VERIFICATION SUITE');
@@ -53,6 +66,15 @@ async function runTests() {
   console.log('  ✓ Acme tenant seeded');
   console.log('  ✓ Globex tenant seeded');
 
+  server = http.createServer(app);
+  socketServer = new Server(server, { cors: { origin: '*' } });
+  require('../server/socket')(socketServer);
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => resolve());
+  });
+  baseUrl = `http://127.0.0.1:${server.address().port}`;
+
   console.log('\n[Test Step 2] Authentication & tenant isolation');
   const superAdminToken = await login('superadmin@saasattendance.com', 'SuperAdmin123!');
   const acmeToken = await login('elena@workforceclarity.demo', 'demo1234');
@@ -62,7 +84,7 @@ async function runTests() {
   console.log('  ✓ Login succeeded for sarah@globex.demo');
 
   const acmeEmployees = await api('/api/v1/employees', { headers: { Authorization: `Bearer ${acmeToken}` } });
-  assert(acmeEmployees.status === 200, 'Acme employee list returned 200');
+  assert(acmeEmployees.status === 200, `Acme employee list returned 200: ${JSON.stringify(acmeEmployees.data)}`);
   assert(Array.isArray(acmeEmployees.data?.employees), 'Employee API returns the current { employees, total } shape');
   console.log('  ✓ Acme employee list returned 200');
   console.log('  ✓ Employee API returns the current { employees, total } shape');
@@ -73,13 +95,13 @@ async function runTests() {
   console.log('  ✓ Tejas belongs to Acme');
 
   const globexEmployees = await api('/api/v1/employees', { headers: { Authorization: `Bearer ${globexToken}` } });
-  assert(globexEmployees.status === 200, 'Globex employee list returned 200');
+  assert(globexEmployees.status === 200, `Globex employee list returned 200: ${JSON.stringify(globexEmployees.data)}`);
   assert(!globexEmployees.data.employees.some(e => e.tenant_id === tejasInitial.tenant_id), 'Globex cannot see Acme employees');
   console.log('  ✓ Globex employee list returned 200');
   console.log('  ✓ Globex cannot see Acme employees');
 
   const stats = await api('/api/v1/saas/stats', { headers: { Authorization: `Bearer ${superAdminToken}` } });
-  assert(stats.status === 200, 'SuperAdmin SaaS stats returned 200');
+  assert(stats.status === 200, `SuperAdmin SaaS stats returned 200: ${JSON.stringify(stats.data)}`);
   assert(stats.data?.tenants?.length >= 2, 'SaaS stats include both seeded tenants');
   console.log('  ✓ SuperAdmin SaaS stats returned 200');
   console.log('  ✓ SaaS stats include both seeded tenants');
@@ -110,15 +132,8 @@ async function runTests() {
   console.log('  ✓ Quota error explains the limit');
 
   console.log('\n[Test Step 4] Biometric authentication & attendance');
-  const server = http.createServer(app);
-  const socketServer = new Server(server, { cors: { origin: '*' } });
-  require('../server/socket')(socketServer);
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const port = server.address().port;
-  let socketReceivedPunches = [];
-  const socketClient = Client(`http://127.0.0.1:${port}`, {
-    auth: { token: acmeToken }, transports: ['websocket']
-  });
+  const socketReceivedPunches = [];
+  const socketClient = Client(baseUrl, { auth: { token: acmeToken }, transports: ['websocket'] });
   socketClient.on('attendance:updated', payload => socketReceivedPunches.push(payload));
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Socket.io dashboard connection timed out')), 4000);
@@ -132,7 +147,7 @@ async function runTests() {
     headers: { 'X-Device-Serial': seedData.deviceSerial, 'X-Device-Key': 'invalid-key' },
     body: { biometricPin: '1001', punchTime: '2026-09-10T08:55:00+05:30', verifyMode: 'fingerprint' }
   });
-  assert(invalidDevicePunch.status === 401, 'Invalid device key is rejected');
+  assert(invalidDevicePunch.status === 401, `Invalid device key is rejected: ${JSON.stringify(invalidDevicePunch.data)}`);
   console.log('  ✓ Invalid device key is rejected');
 
   const clockIn = await api('/api/v1/devices/punch', {
@@ -173,7 +188,7 @@ async function runTests() {
     }
   });
   assert(leaveReq.status === 201, `Leave request is created (status ${leaveReq.status}): ${JSON.stringify(leaveReq.data)}`);
-  assert(leaveReq.data.leaveRequest?.status === 'Pending', 'New leave request starts Pending');
+  assert(leaveReq.data.leaveRequest?.status === 'Pending', `New leave request starts Pending: ${JSON.stringify(leaveReq.data)}`);
 
   const approveRes = await api(`/api/v1/leave/${leaveReq.data.leaveRequest.id}/status`, {
     method: 'PATCH',
@@ -181,23 +196,24 @@ async function runTests() {
     body: { status: 'Approved' }
   });
   assert(approveRes.status === 200, `Pending leave can be approved: ${JSON.stringify(approveRes.data)}`);
+  console.log('  ✓ Pending leave can be approved');
 
   const attendanceOnLeave = await api('/api/v1/attendance/daily?date=2026-09-15', {
     headers: { Authorization: `Bearer ${acmeToken}` }
   });
+  assert(attendanceOnLeave.status === 200, `Attendance lookup after leave approval returned 200: ${JSON.stringify(attendanceOnLeave.data)}`);
   const tejasAttendance = attendanceOnLeave.data.attendance.find(a => a.employee_id === tejas.id);
-  assert(tejasAttendance?.status === 'On Leave', 'Approved leave creates On Leave attendance');
+  assert(tejasAttendance?.status === 'On Leave', `Approved leave creates On Leave attendance: ${JSON.stringify(tejasAttendance)}`);
+  console.log('  ✓ Approved leave creates On Leave attendance');
 
   console.log('\n========================================================');
   console.log(' SAFE SAAS BACKEND VERIFICATION SUITE PASSED');
   console.log('========================================================');
-
-  socketClient.disconnect();
-  socketServer.close();
-  await new Promise(resolve => server.close(resolve));
+  await closeServers(socketClient);
 }
 
-runTests().catch(err => {
+runTests().catch(async err => {
   console.error(`\nTest Suite Failed: ${err.stack || err}`);
+  await closeServers();
   process.exitCode = 1;
 });
