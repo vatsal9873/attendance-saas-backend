@@ -37,7 +37,9 @@ async function api(endpoint, options = {}) {
     body: options.body ? JSON.stringify(options.body) : undefined
   });
   const data = await res.json().catch(() => null);
-  return { status: res.status, data, setCookie: res.headers.get('set-cookie'), csp: res.headers.get('content-security-policy') };
+  const setCookies = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [];
+  const setCookie = setCookies[0] || res.headers.get('set-cookie');
+  return { status: res.status, data, setCookie, csp: res.headers.get('content-security-policy') };
 }
 
 function assert(condition, message) {
