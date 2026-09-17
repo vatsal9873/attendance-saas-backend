@@ -67,6 +67,9 @@ CREATE INDEX IF NOT EXISTS idx_punch_logs_tenant_time ON punch_logs(tenant_id, p
 CREATE INDEX IF NOT EXISTS idx_attendance_tenant_date ON daily_attendance(tenant_id, work_date DESC); CREATE INDEX IF NOT EXISTS idx_attendance_emp_date ON daily_attendance(employee_id, work_date);
 CREATE INDEX IF NOT EXISTS idx_leaves_tenant ON leave_requests(tenant_id, status);
 ALTER TABLE daily_attendance ADD COLUMN IF NOT EXISTS proposed_out TIMESTAMPTZ; ALTER TABLE daily_attendance ADD COLUMN IF NOT EXISTS correction_reason TEXT;
+ALTER TABLE daily_attendance ADD COLUMN IF NOT EXISTS correction_requested_by UUID REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE daily_attendance ADD COLUMN IF NOT EXISTS correction_reviewed_by UUID REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE daily_attendance ADD COLUMN IF NOT EXISTS correction_reviewed_at TIMESTAMPTZ;
 CREATE TABLE IF NOT EXISTS payroll_approvals (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE, employee_id UUID NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
     period_month VARCHAR(7) NOT NULL, status VARCHAR(20) NOT NULL DEFAULT 'Pending', updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE(tenant_id, employee_id, period_month)
