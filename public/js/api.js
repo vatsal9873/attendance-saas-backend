@@ -1,27 +1,44 @@
-// Shared fetch helper. Every page includes this before its own script.
+// Shared fetch helper. Browser authentication is kept in a strict httpOnly cookie;
+// only non-sensitive user display data is kept in sessionStorage.
 const Api = (() => {
-  function token() { return localStorage.getItem('wc_token'); }
-  function user() { try { return JSON.parse(localStorage.getItem('wc_user')); } catch { return null; } }
-  function setSession(token, user) {
-    localStorage.setItem('wc_token', token);
-    localStorage.setItem('wc_user', JSON.stringify(user));
+  let currentUser = null;
+
+  function token() {
+    // Kept only for backward-compatible integrations that still supply a bearer token.
+    // The Workforce Clarity browser never stores a JWT in localStorage/sessionStorage.
+    return null;
   }
+
+  function user() {
+    if (currentUser) return currentUser;
+    try { return JSON.parse(sessionStorage.getItem('wc_user')) || null; } catch { return null; }
+  }
+
+  function setSession(_token, userData) {
+    currentUser = userData || null;
+    try {
+      if (currentUser) sessionStorage.setItem('wc_user', JSON.stringify(currentUser));
+      else sessionStorage.removeItem('wc_user');
+    } catch {}
+  }
+
   function clearSession() {
-    localStorage.removeItem('wc_token');
-    localStorage.removeItem('wc_user');
+    currentUser = null;
+    try { sessionStorage.removeItem('wc_user'); } catch {}
   }
+
   function requireAuth() {
-    if (!token()) {
-      window.location.href = 'login.html';
-      return false;
-    }
+    // Protected pages call their APIs immediately. Api.req() handles a 401 by
+    // clearing the local display state and redirecting to the login page.
     return true;
   }
 
   async function req(path, opts = {}) {
     const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
-    if (token()) headers['Authorization'] = 'Bearer ' + token();
-    const res = await fetch(path, Object.assign({}, opts, { headers }));
+    const res = await fetch(path, Object.assign({}, opts, {
+      headers,
+      credentials: 'same-origin'
+    }));
     if (res.status === 401) {
       clearSession();
       window.location.href = 'login.html';
@@ -43,10 +60,18 @@ const Api = (() => {
   const put = (path, body) => req(path, { method: 'PUT', body: JSON.stringify(body || {}) });
   const del = (path) => req(path, { method: 'DELETE' });
 
+  async function loadCurrentUser() {
+    const data = await get('/api/v1/auth/me');
+    setSession(null, data.user);
+    return data.user;
+  }
+
+  async function logout() {
+    try { await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'same-origin' }); } finally { clearSession(); }
+  }
+
   async function downloadFile(path, filename) {
-    const headers = {};
-    if (token()) headers['Authorization'] = 'Bearer ' + token();
-    const res = await fetch(path, { headers });
+    const res = await fetch(path, { credentials: 'same-origin' });
     if (res.status === 401) { clearSession(); window.location.href = 'login.html'; throw new Error('Not authenticated'); }
     if (!res.ok) {
       let msg = 'Download failed';
@@ -58,8 +83,8 @@ const Api = (() => {
     const a = document.createElement('a');
     a.href = url; a.download = filename;
     document.body.appendChild(a); a.click(); a.remove();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 0);
   }
 
-  return { token, user, setSession, clearSession, requireAuth, get, post, put, del, downloadFile };
+  return { token, user, setSession, clearSession, requireAuth, get, post, put, del, loadCurrentUser, logout, downloadFile };
 })();
