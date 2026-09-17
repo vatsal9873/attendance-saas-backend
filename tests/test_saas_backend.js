@@ -60,9 +60,17 @@ async function runTests() {
   console.log(' Database mode: pg-mem only (destructive seed is isolated)');
   console.log('========================================================\n');
 
+  const cspHeaders = {};
+  let cspNextCalled = false;
+  securityHeaders({}, {
+    setHeader(name, value) { cspHeaders[name.toLowerCase()] = value; }
+  }, () => { cspNextCalled = true; });
+  assert(cspNextCalled, 'Security header middleware calls next()');
+  assert(String(cspHeaders['content-security-policy'] || '').includes("default-src 'self'"), 'CSP baseline is emitted by security middleware');
+  assert(String(cspHeaders['content-security-policy'] || '').includes("frame-ancestors 'none'"), 'CSP blocks framing');
+
   const app = express();
   app.use(securityHeaders);
-  app.get('/security-header-probe', (req, res) => res.json({ ok: true }));
   app.use(express.json());
   server = http.createServer(app);
   realtime.init(server);
@@ -78,12 +86,6 @@ async function runTests() {
 
   await new Promise(resolve => server.listen(PORT, resolve));
   baseUrl = `http://localhost:${PORT}`;
-
-  const cspProbe = await fetch(`${baseUrl}/security-header-probe`);
-  assert(cspProbe.status === 200, 'Security header probe route is reachable');
-  const cspHeader = cspProbe.headers.get('content-security-policy') || '';
-  assert(cspHeader.includes("default-src 'self'"), 'CSP baseline is emitted');
-  assert(cspHeader.includes("frame-ancestors 'none'"), 'CSP blocks framing');
 
   console.log('\n[Test Step 1] Database migration & seed');
   await migrate();
