@@ -34,6 +34,12 @@ Neon (production)
 
 All tenant-facing queries are scoped to the authenticated organization.
 
+## Project context for AI/developers
+
+See **[MIND.md](./MIND.md)** for the deep system model, file structure, module relationships, business invariants, security rules, employee/privacy architecture, attendance/leave/payroll behavior, testing workflow, known limitations, and rules for safely modifying the system.
+
+`README.md` is the human-facing setup/production overview. `MIND.md` is the detailed AI/developer context and should be updated whenever major architecture or business rules change.
+
 ## Local setup
 
 ```bash
@@ -86,6 +92,8 @@ npm run test:phase3
 npm run test:phase4
 npm run test:phase5
 npm run test:phase6
+npm run test:phase7
+npm run test:phase8
 npm run test:saas
 ```
 
