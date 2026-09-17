@@ -44,8 +44,9 @@
 
   <script src="js/api.js"></script>
   <script>
-    // If already logged in, skip straight to the dashboard.
-    if (Api.token()) window.location.href = 'dashboard.html';
+    // Cookie sessions are not readable from JavaScript. Probe the current user
+    // endpoint instead of checking localStorage for an authentication token.
+    Api.loadCurrentUser().then(() => { window.location.href = 'dashboard.html'; }).catch(() => {});
 
     document.getElementById('login-form').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -59,11 +60,12 @@
         const res = await fetch('/api/v1/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
           body: JSON.stringify({ email, password }),
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Login failed');
-        Api.setSession(data.token, data.user);
+        Api.setSession(null, data.user);
         window.location.href = 'dashboard.html';
       } catch (err) {
         errorEl.textContent = err.message;
