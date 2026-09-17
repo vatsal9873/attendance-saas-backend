@@ -1,9 +1,9 @@
 const express = require('express');
 const { query } = require('../config/database');
-const { verifyToken, requireRoles, tenantContext } = require('../middleware/auth');
+const { verifyToken, requireRoles } = require('../middleware/auth');
+const { tenantContext } = require('../middleware/tenant_context');
 const { ingestPunch } = require('../services/device_service');
 const { getISTDateStr, formatISTTime, getISTMinutesOfDay } = require('../utils/istTime');
-const { tenantContext: applyTenantContext } = require('../middleware/tenant_context');
 const { audit } = require('../services/audit_service');
 
 function monthRange(month) {
@@ -25,7 +25,7 @@ function proposedOutDate(workDate, firstIn, proposedOut) {
 }
 
 const router = express.Router();
-router.use(verifyToken, applyTenantContext);
+router.use(verifyToken, tenantContext);
 
 router.get('/', async (req, res) => {
   const { date, employeeId, month, filter } = req.query;
@@ -107,7 +107,7 @@ router.get('/punches', async (req, res) => {
 });
 
 router.post('/manual-punch', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
-  const { employeeId, biometricPin, punchTime, punchType = 'auto', deviceId } = req.body || {};
+  const { employeeId, biometricPin, punchTime, punchType = 'auto', deviceId } = req.body;
   try {
     let pin = biometricPin;
     if (!pin && employeeId) {
