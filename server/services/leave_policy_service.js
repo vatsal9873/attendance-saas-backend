@@ -21,7 +21,19 @@ async function ensureDefaultLeavePolicies(tenantId) {
 }
 async function initializeBalances(tenantId,leaveYear) {
   const year=Number(leaveYear)||yearOf();
-  await query(`INSERT INTO leave_balances(tenant_id,employee_id,policy_id,leave_year,allocated_days,used_days,adjustment_days) SELECT e.tenant_id,e.id,p.id,$2,p.annual_allowance,0,0 FROM employees e CROSS JOIN leave_policies p WHERE e.tenant_id=$1 AND e.status='Active' AND p.tenant_id=$1 AND p.is_active=TRUE AND p.deducts_balance=TRUE AND (p.applicability='all' OR EXISTS(SELECT 1 FROM leave_policy_assignments a WHERE a.policy_id=p.id AND a.employee_id=e.id)) ON CONFLICT(tenant_id,employee_id,policy_id,leave_year) DO NOTHING`,[tenantId,year]);
+  const previousYear = year - 1;
+  await query(`INSERT INTO leave_balances(tenant_id,employee_id,policy_id,leave_year,allocated_days,used_days,adjustment_days)
+    SELECT e.tenant_id,e.id,p.id,$2,
+      p.annual_allowance + CASE
+        WHEN p.carry_forward=TRUE THEN LEAST(GREATEST(COALESCE(prev.allocated_days,0)+COALESCE(prev.adjustment_days,0)-COALESCE(prev.used_days,0),0),p.carry_forward_max)
+        ELSE 0
+      END,
+      0,0
+    FROM employees e CROSS JOIN leave_policies p
+    LEFT JOIN leave_balances prev ON prev.tenant_id=e.tenant_id AND prev.employee_id=e.id AND prev.policy_id=p.id AND prev.leave_year=$3
+    WHERE e.tenant_id=$1 AND e.status='Active' AND p.tenant_id=$1 AND p.is_active=TRUE AND p.deducts_balance=TRUE
+      AND (p.applicability='all' OR EXISTS(SELECT 1 FROM leave_policy_assignments a WHERE a.policy_id=p.id AND a.employee_id=e.id))
+    ON CONFLICT(tenant_id,employee_id,policy_id,leave_year) DO NOTHING`,[tenantId,year,previousYear]);
 }
 async function getPolicyForLeave(tenantId,{policyId,leaveType}) {
   if(policyId){const result=await query('SELECT * FROM leave_policies WHERE id=$1 AND tenant_id=$2',[policyId,tenantId]);return result.rows[0]?mapPolicy(result.rows[0]):null;}
