@@ -19,7 +19,7 @@ const leaveSettings = fs.readFileSync(path.join(__dirname, '..', 'public', 'leav
   assert(schema.includes('CREATE TABLE IF NOT EXISTS leave_balances'));
   assert(schema.includes('ALTER TABLE leave_requests ADD COLUMN IF NOT EXISTS leave_policy_id'));
   assert(schema.includes('ALTER TABLE leave_requests ADD COLUMN IF NOT EXISTS balance_before'));
-  assert(leaveRoutes.includes("router.get('/settings'"));
+  assert(leaveRoutes.includes("router.get('/settings', requireRoles('owner', 'admin', 'manager', 'viewer')"));
   assert(leaveRoutes.includes("router.post('/settings/policies', requireRoles('owner')"));
   assert(leaveRoutes.includes("router.put('/settings/policies/:id', requireRoles('owner')"));
   assert(leaveRoutes.includes("router.delete('/settings/policies/:id', requireRoles('owner')"));
