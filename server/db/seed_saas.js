@@ -1,3 +1,48 @@
+require('dotenv').config();
+const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
+const { query, migrate } = require('../config/database');
+
+function hashApiKey(key) { return crypto.createHash('sha256').update(key).digest('hex'); }
+
+function assertDevelopmentSeedAllowed() {
+  const env = String(process.env.NODE_ENV || '').toLowerCase();
+  if (env === 'production') throw new Error('Refusing to run destructive SaaS seed in NODE_ENV=production.');
+  if (process.env.ALLOW_DESTRUCTIVE_SEED !== 'true') {
+    throw new Error('Destructive SaaS seed is disabled by default. Set ALLOW_DESTRUCTIVE_SEED=true only in an isolated development/test environment.');
+  }
+  if (process.env.DATABASE_URL || process.env.DATABASE_URL_UNPOOLED) {
+    throw new Error('Refusing to run destructive SaaS seed against configured PostgreSQL/Neon. Use an isolated local database or the guarded test fixture path.');
+  }
+}
+
+async function seed() {
+  assertDevelopmentSeedAllowed();
+  console.log('[Seed] Cleaning old records...');
+  await query('DELETE FROM daily_attendance');
+  await query('DELETE FROM punch_logs');
+  await query('DELETE FROM leave_requests');
+  await query('DELETE FROM payroll_runs');
+  await query('DELETE FROM employees');
+  await query('DELETE FROM shifts');
+  await query('DELETE FROM devices');
+  await query('DELETE FROM users');
+  await query('DELETE FROM subscriptions');
+  await query('DELETE FROM tenants');
+
+  console.log('[Seed] Seeding SuperAdmin...');
+  const superAdminPasswordHash = await bcrypt.hash('SuperAdmin123!', 10);
+  const superAdminRes = await query(`INSERT INTO users (tenant_id,email,password_hash,name,role,title,is_active)
+    VALUES (NULL,$1,$2,$3,'superadmin','SaaS Platform Owner',TRUE) RETURNING id,email,role`,
+    ['superadmin@saasattendance.com', superAdminPasswordHash, 'SaaS Super Admin']);
+  const superAdmin = superAdminRes.rows[0];
+
+  const acmeRes = await query(`INSERT INTO tenants (slug,name,plan_tier,status,max_employees,max_devices,billing_email)
+    VALUES ('acme','Acme Technologies India Pvt. Ltd.','pro','active',100,5,'billing@acmetechnologies.demo') RETURNING id,slug,name`, []);
+  const acme = acmeRes.rows[0];
+  await query(`INSERT INTO subscriptions (tenant_id,plan_tier,status,billing_cycle,amount,currency,current_period_start,current_period_end,provider)
+    VALUES ($1,'pro','active','monthly',4999.00,'INR',NOW(),NOW()+INTERVAL '30 days','manual')`, [acme.id]);
+
   const demoUserPassword = await bcrypt.hash('demo1234', 10);
   await query(`INSERT INTO users (tenant_id,email,password_hash,name,role,title) VALUES ($1,'elena@workforceclarity.demo',$2,'Elena Vasquez','owner','Operations Director')`, [acme.id, demoUserPassword]);
   await query(`INSERT INTO users (tenant_id,email,password_hash,name,role,title) VALUES ($1,'arjun@workforceclarity.demo',$2,'Arjun Mehta','manager','HR Manager')`, [acme.id, demoUserPassword]);
