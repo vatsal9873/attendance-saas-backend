@@ -62,6 +62,7 @@ async function runTests() {
 
   const app = express();
   app.use(securityHeaders);
+  app.get('/security-header-probe', (req, res) => res.json({ ok: true }));
   app.use(express.json());
   server = http.createServer(app);
   realtime.init(server);
@@ -79,8 +80,9 @@ async function runTests() {
   baseUrl = `http://localhost:${PORT}`;
 
   const cspProbe = await fetch(`${baseUrl}/security-header-probe`);
+  assert(cspProbe.status === 200, 'Security header probe route is reachable');
   const cspHeader = cspProbe.headers.get('content-security-policy') || '';
-  assert(cspHeader.includes("default-src 'self'"), 'Production CSP baseline is emitted');
+  assert(cspHeader.includes("default-src 'self'"), 'CSP baseline is emitted');
   assert(cspHeader.includes("frame-ancestors 'none'"), 'CSP blocks framing');
 
   console.log('\n[Test Step 1] Database migration & seed');
