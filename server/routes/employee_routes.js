@@ -85,6 +85,10 @@ function privatePayloadFromBody(body) {
 
 router.get('/', async (req, res) => {
   try {
+    const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+    const params = [req.tenantId];
+    const searchClause = search ? `AND (e.name ILIKE $2 OR e.emp_code ILIKE $2 OR COALESCE(e.department,'') ILIKE $2)` : '';
+    if (search) params.push(`%${search}%`);
     const employeesRes = await query(
       `SELECT e.*, s.name AS shift_name, d.name AS assigned_device_name, b.name AS branch_name, b.code AS branch_code,
               m.name AS reporting_manager_name
@@ -93,9 +97,9 @@ router.get('/', async (req, res) => {
        LEFT JOIN devices d ON e.assigned_device_id = d.id
        LEFT JOIN branches b ON e.branch_id = b.id
        LEFT JOIN employees m ON e.reporting_manager_id = m.id
-       WHERE e.tenant_id = $1
+       WHERE e.tenant_id = $1 ${searchClause}
        ORDER BY e.created_at DESC`,
-      [req.tenantId]
+      params
     );
     const lastPunchRes = await query(
       `SELECT employee_id, work_date, first_in FROM daily_attendance
@@ -126,6 +130,7 @@ router.post('/', requireRoles('owner', 'admin', 'manager'), checkEmployeeQuota, 
   const empCodeInput = typeof body.empCode === 'string' ? body.empCode.trim() : '';
   const biometricPinInput = body.biometricPin === undefined || body.biometricPin === null ? '' : String(body.biometricPin).trim();
   const baseSalary = body.baseSalary;
+  const dateJoined = validateDate(body.dateJoined, 'Joining date');
   const { shiftId, assignedDeviceId, branchId } = body;
 
   if (!name || !department || !role || baseSalary === undefined || baseSalary === null || baseSalary === '' || !Number.isFinite(Number(baseSalary)) || Number(baseSalary) < 0) {
@@ -173,11 +178,11 @@ router.post('/', requireRoles('owner', 'admin', 'manager'), checkEmployeeQuota, 
     for (let attempt = 0; attempt < 5; attempt += 1) {
       try {
         const insertRes = await query(
-          `INSERT INTO employees (tenant_id, emp_code, name, email, phone, department, role, base_salary, shift_id, assigned_device_id, biometric_pin, branch_id, status)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'Active')
+          `INSERT INTO employees (tenant_id, emp_code, name, email, phone, department, role, base_salary, shift_id, assigned_device_id, biometric_pin, branch_id, date_joined, status)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, COALESCE($13::date, CURRENT_DATE), 'Active')
            RETURNING *`,
           [req.tenantId, finalEmpCode, name, email || null, phone || null, department, role,
-           Number(baseSalary), shiftId || null, assignedDeviceId || null, finalPin, branchId || null]
+           Number(baseSalary), shiftId || null, assignedDeviceId || null, finalPin, branchId || null, dateJoined]
         );
         const createdId = insertRes.rows[0].id;
         await query('INSERT INTO employee_profiles(employee_id) VALUES($1) ON CONFLICT(employee_id) DO NOTHING', [createdId]);
@@ -279,7 +284,7 @@ async function saveBasicProfile(req, res, allowSensitive) {
         pf_applicable,esic_applicable,pt_applicable,tds_applicable,
         emergency_contact_name,emergency_contact_relationship,emergency_contact_phone,emergency_contact_alternate_phone,emergency_contact_address,
         nominee_name,nominee_relationship,nominee_date_of_birth,nominee_phone,nominee_address,nominee_percentage,documents_received,updated_at
-      ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,NOW())
+      ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,NOW())
       ON CONFLICT(employee_id) DO UPDATE SET
         date_of_birth=EXCLUDED.date_of_birth,current_address=EXCLUDED.current_address,permanent_address=EXCLUDED.permanent_address,
         city=EXCLUDED.city,state=EXCLUDED.state,pincode=EXCLUDED.pincode,country=EXCLUDED.country,
@@ -302,6 +307,7 @@ async function saveBasicProfile(req, res, allowSensitive) {
       personalEmail: cleanString(body.personalEmail, 255),
       gender: cleanString(body.gender, 30),
       employmentType: cleanString(body.employmentType, 50) || 'full_time',
+      dateJoined: validateDate(body.dateJoined, 'Joining date'),
       reportingManagerId: body.reportingManagerId || null,
       rfidCard: cleanString(body.rfidCard, 100),
       fingerprintEnrollmentStatus: cleanString(body.fingerprintEnrollmentStatus, 30) || 'not_enrolled',
@@ -311,14 +317,14 @@ async function saveBasicProfile(req, res, allowSensitive) {
       latePolicy: cleanString(body.latePolicy, 100),
       photoUrl: cleanString(body.photoUrl, 2000),
     };
+    const columns = {
+      personalEmail: 'personal_email', gender: 'gender', employmentType: 'employment_type', dateJoined: 'date_joined', reportingManagerId: 'reporting_manager_id',
+      rfidCard: 'rfid_card', fingerprintEnrollmentStatus: 'fingerprint_enrollment_status', faceEnrollmentStatus: 'face_enrollment_status',
+      weeklyOffDay: 'weekly_off_day', attendancePolicy: 'attendance_policy', latePolicy: 'late_policy', photoUrl: 'photo_url',
+    };
     const sets = [];
     const params = [];
     for (const [key, value] of Object.entries(employeeFields)) {
-      const columns = {
-        personalEmail: 'personal_email', gender: 'gender', employmentType: 'employment_type', reportingManagerId: 'reporting_manager_id',
-        rfidCard: 'rfid_card', fingerprintEnrollmentStatus: 'fingerprint_enrollment_status', faceEnrollmentStatus: 'face_enrollment_status',
-        weeklyOffDay: 'weekly_off_day', attendancePolicy: 'attendance_policy', latePolicy: 'late_policy', photoUrl: 'photo_url',
-      };
       params.push(value);
       sets.push(`${columns[key]}=$${params.length}`);
     }
@@ -348,7 +354,7 @@ router.put('/:id/profile/basic', requireRoles('owner', 'admin', 'manager'), (req
 router.put('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
   const fieldMap = {
     name: 'name', email: 'email', phone: 'phone', department: 'department', role: 'role',
-    baseSalary: 'base_salary', shiftId: 'shift_id', assignedDeviceId: 'assigned_device_id',
+    baseSalary: 'base_salary', dateJoined: 'date_joined', shiftId: 'shift_id', assignedDeviceId: 'assigned_device_id',
     biometricPin: 'biometric_pin', branchId: 'branch_id', status: 'status',
   };
   const sets = [];
@@ -364,6 +370,8 @@ router.put('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) =
           return res.status(400).json({ error: 'Base salary must be a non-negative number.' });
         }
         params.push(Number(req.body[bodyKey]));
+      } else if (bodyKey === 'dateJoined') {
+        params.push(validateDate(req.body[bodyKey], 'Joining date'));
       } else if (bodyKey === 'biometricPin') {
         const pin = req.body[bodyKey] === null || req.body[bodyKey] === '' ? null : String(req.body[bodyKey]).trim();
         if (pin !== null && !/^\d{1,20}$/.test(pin)) return res.status(400).json({ error: 'Biometric PIN must contain digits only and be at most 20 digits.' });
