@@ -32,6 +32,7 @@ const leaveSettings = fs.readFileSync(path.join(__dirname, '..', 'public', 'leav
   assert(leaveSettings.includes('Create Leave Type'));
   assert(leaveSettings.includes('Adjust Balance'));
   assert(leaveSettings.includes('Reset / Initialize Year'));
+  assert(leaveSettings.includes('disablePolicy'));
 
   const tenant = await db.query("INSERT INTO tenants(slug,name) VALUES($1,$2) RETURNING id", [`leave-test-${Date.now()}`, 'Leave Test']);
   const tenantId = tenant.rows[0].id;
@@ -48,12 +49,24 @@ const leaveSettings = fs.readFileSync(path.join(__dirname, '..', 'public', 'leav
   assert.strictEqual(paid.annualAllowance, 15);
   assert.strictEqual(unpaid.paid, false);
   assert.strictEqual(unpaid.deductsBalance, false);
-  await leavePolicyService.initializeBalances(tenantId, new Date().getUTCFullYear());
+
+  const leaveYear = new Date().getUTCFullYear();
+  await leavePolicyService.initializeBalances(tenantId, leaveYear);
   const balances = await db.query('SELECT p.name,b.allocated_days FROM leave_balances b JOIN leave_policies p ON p.id=b.policy_id WHERE b.tenant_id=$1 AND b.employee_id=$2 ORDER BY p.name', [tenantId, employeeId]);
   const byName = Object.fromEntries(balances.rows.map(r => [r.name, Number(r.allocated_days)]));
   assert.strictEqual(byName['Sick Leave'], 12);
   assert.strictEqual(byName['Casual Leave'], 10);
   assert.strictEqual(byName['Paid Leave'], 15);
+
+  const custom = await db.query(`INSERT INTO leave_policies(tenant_id,name,paid,annual_allowance,requires_approval,deducts_balance,carry_forward,carry_forward_max,applicability,effective_from,is_active)
+    VALUES($1,'Festival Leave',TRUE,2,TRUE,TRUE,TRUE,3,'all',CURRENT_DATE,TRUE) RETURNING id`, [tenantId]);
+  const customId = custom.rows[0].id;
+  await db.query(`INSERT INTO leave_balances(tenant_id,employee_id,policy_id,leave_year,allocated_days,used_days,adjustment_days)
+    VALUES($1,$2,$3,$4,2,0,0)`, [tenantId, employeeId, customId, leaveYear - 1]);
+  await leavePolicyService.initializeBalances(tenantId, leaveYear);
+  const carried = await db.query('SELECT allocated_days FROM leave_balances WHERE tenant_id=$1 AND employee_id=$2 AND policy_id=$3 AND leave_year=$4', [tenantId, employeeId, customId, leaveYear]);
+  assert.strictEqual(Number(carried.rows[0].allocated_days), 5);
+
   console.log('Phase 7 leave policy and owner control regression checks passed.');
 })().catch(err => {
   console.error(err);
