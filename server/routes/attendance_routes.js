@@ -1,11 +1,13 @@
 const express = require('express');
 const { query } = require('../config/database');
-const { verifyToken, requireRoles } = require('../middleware/auth');
-const { tenantContext } = require('../middleware/tenant_context');
+const { verifyToken, requireRoles, tenantContext } = require('../middleware/auth');
 const { ingestPunch } = require('../services/device_service');
 const { getISTDateStr, formatISTTime, getISTMinutesOfDay } = require('../utils/istTime');
+const { tenantContext: applyTenantContext } = require('../middleware/tenant_context');
+const { audit } = require('../services/audit_service');
 
 function monthRange(month) {
+  if (!/^\d{4}-\d{2}$/.test(String(month || ''))) throw new Error('Invalid month.');
   const [y, m] = month.split('-').map(Number);
   const start = `${month}-01`;
   const end = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`;
@@ -18,13 +20,12 @@ function proposedOutDate(workDate, firstIn, proposedOut) {
   if (!firstIn) return base;
   const proposedMinutes = Number(proposedOut.slice(0, 2)) * 60 + Number(proposedOut.slice(3, 5));
   const firstMinutes = getISTMinutesOfDay(new Date(firstIn));
-  // A checkout clock time earlier than the check-in clock time is an overnight checkout.
   if (proposedMinutes < firstMinutes) base.setUTCDate(base.getUTCDate() + 1);
   return base;
 }
 
 const router = express.Router();
-router.use(verifyToken, tenantContext);
+router.use(verifyToken, applyTenantContext);
 
 router.get('/', async (req, res) => {
   const { date, employeeId, month, filter } = req.query;
@@ -38,7 +39,7 @@ router.get('/', async (req, res) => {
 
   try {
     const result = await query(`SELECT a.*, e.name AS employee_name, e.emp_code, e.department FROM daily_attendance a JOIN employees e ON e.id = a.employee_id WHERE ${conditions.join(' AND ')} ORDER BY a.work_date DESC LIMIT 500`, params);
-    const attendance = result.rows.map(r => ({ ...r, first_in: formatISTTime(r.first_in), last_out: formatISTTime(r.last_out), date: r.work_date.toISOString().slice(0, 10), employee: { name: r.employee_name, empCode: r.emp_code, department: r.department } }));
+    const attendance = result.rows.map(r => ({ ...r, first_in: formatISTTime(r.first_in), last_out: formatISTTime(r.last_out), date: r.work_date instanceof Date ? r.work_date.toISOString().slice(0, 10) : String(r.work_date).slice(0, 10), employee: { name: r.employee_name, empCode: r.emp_code, department: r.department } }));
     res.json({ attendance, total: attendance.length });
   } catch (err) { console.error('[List Attendance Error]', err); res.status(500).json({ error: 'Failed to fetch attendance.' }); }
 });
@@ -47,12 +48,14 @@ router.post('/:id/correction', requireRoles('owner', 'admin', 'manager'), async 
   const { reason, proposedOut } = req.body || {};
   if (!/^\d{2}:\d{2}$/.test(String(proposedOut || '')) || Number(proposedOut.slice(0,2)) > 23 || Number(proposedOut.slice(3,5)) > 59) return res.status(400).json({ error: 'proposedOut must be a valid HH:MM time.' });
   try {
-    const existing = await query('SELECT work_date, first_in FROM daily_attendance WHERE id = $1 AND tenant_id = $2', [req.params.id, req.tenantId]);
-    if (!existing.rows.length) return res.status(404).json({ error: 'Record not found' });
-    const workDate = existing.rows[0].work_date.toISOString().slice(0, 10);
+    const existing = await query('SELECT id, work_date, first_in, correction_requested FROM daily_attendance WHERE id = $1 AND tenant_id = $2', [req.params.id, req.tenantId]);
+    if (!existing.rows.length) return res.status(404).json({ error: 'Record not found.' });
+    if (existing.rows[0].correction_requested) return res.status(409).json({ error: 'This attendance record already has a pending correction.' });
+    const workDate = existing.rows[0].work_date instanceof Date ? existing.rows[0].work_date.toISOString().slice(0, 10) : String(existing.rows[0].work_date).slice(0, 10);
     const proposedDateTime = proposedOutDate(workDate, existing.rows[0].first_in, proposedOut);
-    const result = await query(`UPDATE daily_attendance SET correction_requested = TRUE, correction_reason = $1, proposed_out = $2 WHERE id = $3 AND tenant_id = $4 RETURNING *`, [String(reason || '').trim() || null, proposedDateTime, req.params.id, req.tenantId]);
-    if (!result.rows.length) return res.status(404).json({ error: 'Record not found' });
+    const result = await query(`UPDATE daily_attendance SET correction_requested = TRUE, correction_reason = $1, proposed_out = $2, correction_requested_by = $3, correction_reviewed_by = NULL, correction_reviewed_at = NULL, updated_at = NOW() WHERE id = $4 AND tenant_id = $5 AND correction_requested = FALSE RETURNING *`, [String(reason || '').trim() || null, proposedDateTime, req.user.id, req.params.id, req.tenantId]);
+    if (!result.rows.length) return res.status(409).json({ error: 'Correction was already requested. Refresh and try again.' });
+    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'attendance.correction_requested', entityType: 'attendance', entityId: req.params.id, metadata: { proposedOut: proposedDateTime.toISOString(), reason: String(reason || '').trim() || null }, ipAddress: req.ip });
     res.json({ attendance: result.rows[0] });
   } catch (err) { console.error('[Request Correction Error]', err); res.status(400).json({ error: err.message || 'Failed to request correction.' }); }
 });
@@ -60,14 +63,18 @@ router.post('/:id/correction', requireRoles('owner', 'admin', 'manager'), async 
 router.post('/:id/approve-correction', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
   try {
     const existing = await query('SELECT * FROM daily_attendance WHERE id = $1 AND tenant_id = $2', [req.params.id, req.tenantId]);
-    if (existing.rows.length === 0) return res.status(404).json({ error: 'Record not found' });
+    if (existing.rows.length === 0) return res.status(404).json({ error: 'Record not found.' });
     const record = existing.rows[0];
     if (!record.correction_requested || !record.proposed_out) return res.status(400).json({ error: 'No pending proposed out time is available.' });
+    if (record.correction_requested_by && String(record.correction_requested_by) === String(req.user.id)) return res.status(403).json({ error: 'The person who requested a correction cannot approve the same correction.' });
     const proposedOut = new Date(record.proposed_out);
+    if (Number.isNaN(proposedOut.getTime())) return res.status(400).json({ error: 'Stored proposed checkout is invalid.' });
     if (record.first_in && proposedOut <= new Date(record.first_in)) return res.status(400).json({ error: 'Proposed checkout must be after check-in.' });
     const effectiveMinutes = record.first_in ? Math.max(0, Math.round((proposedOut - new Date(record.first_in)) / 60000)) : 0;
     const overtimeMinutes = Math.max(0, effectiveMinutes - Number(record.expected_minutes || 0));
-    const result = await query(`UPDATE daily_attendance SET last_out = $1, effective_minutes = $2, overtime_minutes = $3, correction_requested = FALSE, status = CASE WHEN is_half_day THEN 'Half Day' ELSE status END WHERE id = $4 AND tenant_id = $5 RETURNING *`, [proposedOut, effectiveMinutes, overtimeMinutes, req.params.id, req.tenantId]);
+    const result = await query(`UPDATE daily_attendance SET last_out = $1, effective_minutes = $2, overtime_minutes = $3, correction_requested = FALSE, correction_reviewed_by = $4, correction_reviewed_at = NOW(), updated_at = NOW() WHERE id = $5 AND tenant_id = $6 AND correction_requested = TRUE RETURNING *`, [proposedOut, effectiveMinutes, overtimeMinutes, req.user.id, req.params.id, req.tenantId]);
+    if (!result.rows.length) return res.status(409).json({ error: 'Correction was already processed. Refresh and try again.' });
+    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'attendance.correction_approved', entityType: 'attendance', entityId: req.params.id, metadata: { requestedBy: record.correction_requested_by || null, effectiveMinutes, overtimeMinutes }, ipAddress: req.ip });
     res.json({ attendance: result.rows[0] });
   } catch (err) { console.error('[Approve Correction Error]', err); res.status(500).json({ error: 'Failed to approve correction.' }); }
 });
@@ -92,7 +99,7 @@ router.get('/stats', async (req, res) => {
 });
 
 router.get('/punches', async (req, res) => {
-  const limit = Math.min(Number(req.query.limit) || 50, 200);
+  const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
   try {
     const punchesRes = await query(`SELECT p.*, e.name AS employee_name, e.emp_code, e.department, d.name AS device_name, d.serial_number AS device_serial FROM punch_logs p JOIN employees e ON p.employee_id = e.id LEFT JOIN devices d ON p.device_id = d.id WHERE p.tenant_id = $1 ORDER BY p.punch_time DESC LIMIT $2`, [req.tenantId, limit]);
     res.json(punchesRes.rows);
@@ -100,7 +107,7 @@ router.get('/punches', async (req, res) => {
 });
 
 router.post('/manual-punch', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
-  const { employeeId, biometricPin, punchTime, punchType = 'auto', deviceId } = req.body;
+  const { employeeId, biometricPin, punchTime, punchType = 'auto', deviceId } = req.body || {};
   try {
     let pin = biometricPin;
     if (!pin && employeeId) {
