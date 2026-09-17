@@ -17,8 +17,8 @@ const deviceServiceSource = fs.readFileSync(path.join(__dirname, '..', 'server',
 
   const shift = { schedule: { sun:{working:true,start:'22:00',end:'06:00'},mon:{working:true,start:'22:00',end:'06:00'},tue:{working:true,start:'22:00',end:'06:00'},wed:{working:true,start:'22:00',end:'06:00'},thu:{working:true,start:'22:00',end:'06:00'},fri:{working:true,start:'22:00',end:'06:00'},sat:{working:true,start:'22:00',end:'06:00'} }, grace_period_minutes: 10 };
   const overnight = attendanceService.evaluateDayAttendance(shift, [
-    { punch_time:'2026-09-17T22:30:00+05:30', punch_type:'in' },
-    { punch_time:'2026-09-18T05:45:00+05:30', punch_type:'out' },
+    { punch_time:'2026-09-16T22:30:00+05:30', punch_type:'in' },
+    { punch_time:'2026-09-17T05:45:00+05:30', punch_type:'out' },
   ], '2026-09-17');
   assert.strictEqual(overnight.status, 'Late');
   assert.strictEqual(overnight.effectiveMinutes, 435);
@@ -43,19 +43,19 @@ const deviceServiceSource = fs.readFileSync(path.join(__dirname, '..', 'server',
   const employeeOne = await db.query("INSERT INTO employees(tenant_id,emp_code,name,department,role,base_salary,biometric_pin,shift_id,status) VALUES($1,'P11-1','Night Worker','IT','Engineer',50000,'9001',$2,'Active') RETURNING id", [tenantId, shiftRow.rows[0].id]);
   await db.query("INSERT INTO employees(tenant_id,emp_code,name,department,role,base_salary,biometric_pin,shift_id,status) VALUES($1,'P11-2','Absent Worker','IT','Engineer',50000,'9002',$2,'Active')", [tenantId, shiftRow.rows[0].id]);
 
-  await deviceService.ingestPunch({ tenantId, deviceId:deviceRow.rows[0].id, biometricPin:'9001', punchTime:'2026-09-17T22:30:00+05:30', punchType:'in', verifyMode:'fingerprint', externalEventId:'p11-in' });
-  const second = await deviceService.ingestPunch({ tenantId, deviceId:deviceRow.rows[0].id, biometricPin:'9001', punchTime:'2026-09-18T05:45:00+05:30', punchType:'out', verifyMode:'fingerprint', externalEventId:'p11-out' });
-  assert.strictEqual(second.attendance.work_date instanceof Date ? second.attendance.work_date.toISOString().slice(0,10) : String(second.attendance.work_date).slice(0,10), '2026-09-17');
+  await deviceService.ingestPunch({ tenantId, deviceId:deviceRow.rows[0].id, biometricPin:'9001', punchTime:'2026-09-16T22:30:00+05:30', punchType:'in', verifyMode:'fingerprint', externalEventId:'p11-in' });
+  const second = await deviceService.ingestPunch({ tenantId, deviceId:deviceRow.rows[0].id, biometricPin:'9001', punchTime:'2026-09-17T05:45:00+05:30', punchType:'out', verifyMode:'fingerprint', externalEventId:'p11-out' });
+  assert.strictEqual(second.attendance.work_date instanceof Date ? second.attendance.work_date.toISOString().slice(0,10) : String(second.attendance.work_date).slice(0,10), '2026-09-16');
   assert.strictEqual(Number(second.attendance.effective_minutes), 435);
 
-  const materialized = await attendanceService.ensureDailyAttendanceForDate(tenantId, '2026-09-17');
+  const materialized = await attendanceService.ensureDailyAttendanceForDate(tenantId, '2026-09-16');
   assert(materialized.created >= 1);
-  const absent = await db.query("SELECT status FROM daily_attendance WHERE tenant_id=$1 AND work_date='2026-09-17' AND employee_id=(SELECT id FROM employees WHERE tenant_id=$1 AND emp_code='P11-2')", [tenantId]);
+  const absent = await db.query("SELECT status FROM daily_attendance WHERE tenant_id=$1 AND work_date='2026-09-16' AND employee_id=(SELECT id FROM employees WHERE tenant_id=$1 AND emp_code='P11-2')", [tenantId]);
   assert.strictEqual(absent.rows[0].status, 'Absent');
 
   let tooLargeRejected = false;
   try {
-    await deviceService.ingestPunch({ tenantId, deviceId:deviceRow.rows[0].id, biometricPin:'9001', punchTime:'2026-09-17T22:31:00+05:30', rawPayload:{data:'x'.repeat(40000)}, externalEventId:'p11-large' });
+    await deviceService.ingestPunch({ tenantId, deviceId:deviceRow.rows[0].id, biometricPin:'9001', punchTime:'2026-09-16T22:31:00+05:30', rawPayload:{data:'x'.repeat(40000)}, externalEventId:'p11-large' });
   } catch (err) { tooLargeRejected = /32 KB/.test(err.message); }
   assert.strictEqual(tooLargeRejected, true);
 
