@@ -1,6 +1,4 @@
 // Team & Access: a tenant's Owner/Admin can add or revoke logins for their own company.
-// Roles are stored lowercase in the DB (matching requireRoles() checks elsewhere), but
-// accepted/returned capitalized here so the existing frontend needs zero changes.
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const { query } = require('../config/database');
@@ -30,29 +28,31 @@ router.get('/', async (req, res) => {
 
 router.post('/', requireRoles('owner', 'admin'), async (req, res) => {
   const { name, email, password, role, title } = req.body || {};
-  if (!name || !email || !password || !role) {
-    return res.status(400).json({ error: 'name, email, password, and role are required' });
-  }
-  if (!ASSIGNABLE_ROLES.includes(role)) {
-    return res.status(400).json({ error: `role must be one of: ${ASSIGNABLE_ROLES.join(', ')}` });
-  }
+  const cleanName = typeof name === 'string' ? name.trim() : '';
+  const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  const cleanRole = typeof role === 'string' ? role.trim() : '';
+  if (!cleanName || !cleanEmail || !password || !cleanRole) return res.status(400).json({ error: 'name, email, password, and role are required' });
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) return res.status(400).json({ error: 'Please provide a valid email address.' });
+  if (!ASSIGNABLE_ROLES.includes(cleanRole)) return res.status(400).json({ error: `role must be one of: ${ASSIGNABLE_ROLES.join(', ')}` });
   if (password.length < 8) return res.status(400).json({ error: 'password must be at least 8 characters' });
-  if (role === 'Owner' && req.user.role !== 'owner') return res.status(403).json({ error: 'Only an Owner can create another Owner account.' });
+  if (cleanName.length > 255) return res.status(400).json({ error: 'name must be 255 characters or fewer' });
+  if (cleanRole === 'Owner' && req.user.role !== 'owner') return res.status(403).json({ error: 'Only an Owner can create another Owner account.' });
 
   try {
-    const existing = await query('SELECT id FROM users WHERE email = $1', [email.toLowerCase()]);
+    const existing = await query('SELECT id FROM users WHERE email = $1', [cleanEmail]);
     if (existing.rows.length > 0) return res.status(409).json({ error: 'A login with this email already exists' });
 
     const passwordHash = await bcrypt.hash(password, 10);
     const created = await query(
       `INSERT INTO users (tenant_id, name, email, password_hash, role, title)
        VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, name, email, role, title`,
-      [req.tenantId, name, email.toLowerCase(), passwordHash, role.toLowerCase(), title || '']
+      [req.tenantId, cleanName, cleanEmail, passwordHash, cleanRole.toLowerCase(), typeof title === 'string' ? title.trim() : '']
     );
     const u = created.rows[0];
-    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'user.created', entityType: 'user', entityId: u.id, metadata: { role: u.role } });
+    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'user.created', entityType: 'user', entityId: u.id, metadata: { role: u.role }, ipAddress: req.ip });
     res.status(201).json({ user: { ...u, role: capitalize(u.role) } });
   } catch (err) {
+    if (err.code === '23505') return res.status(409).json({ error: 'A login with this email already exists' });
     console.error('[Create User Error]', err);
     res.status(500).json({ error: 'Failed to create login.' });
   }
@@ -60,22 +60,25 @@ router.post('/', requireRoles('owner', 'admin'), async (req, res) => {
 
 router.put('/:id', requireRoles('owner', 'admin'), async (req, res) => {
   const { role, title } = req.body || {};
-  if (role && !ASSIGNABLE_ROLES.includes(role)) {
-    return res.status(400).json({ error: `role must be one of: ${ASSIGNABLE_ROLES.join(', ')}` });
-  }
+  const cleanRole = typeof role === 'string' ? role.trim() : role;
+  const cleanTitle = typeof title === 'string' ? title.trim() : title;
+  if (cleanRole && !ASSIGNABLE_ROLES.includes(cleanRole)) return res.status(400).json({ error: `role must be one of: ${ASSIGNABLE_ROLES.join(', ')}` });
   try {
     if (req.params.id === req.user.id) return res.status(400).json({ error: 'You cannot change your own role here.' });
     const existing = await query('SELECT id, role FROM users WHERE id = $1 AND tenant_id = $2', [req.params.id, req.tenantId]);
     if (existing.rows.length === 0) return res.status(404).json({ error: 'User not found' });
     if (existing.rows[0].role === 'owner' && req.user.role !== 'owner') return res.status(403).json({ error: 'Only an Owner can modify an Owner account.' });
-    if (role === 'Owner' && req.user.role !== 'owner') return res.status(403).json({ error: 'Only an Owner can assign the Owner role.' });
+    if (cleanRole === 'Owner' && req.user.role !== 'owner') return res.status(403).json({ error: 'Only an Owner can assign the Owner role.' });
 
     const updated = await query(
-      `UPDATE users SET role = COALESCE($1, role), title = COALESCE($2, title) WHERE id = $3 RETURNING id, name, email, role, title`,
-      [role ? role.toLowerCase() : null, title, req.params.id]
+      `UPDATE users SET role = COALESCE($1, role), title = COALESCE($2, title)
+       WHERE id = $3 AND tenant_id = $4
+       RETURNING id, name, email, role, title`,
+      [cleanRole ? cleanRole.toLowerCase() : null, cleanTitle, req.params.id, req.tenantId]
     );
+    if (!updated.rows.length) return res.status(404).json({ error: 'User not found' });
     const u = updated.rows[0];
-    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'user.updated', entityType: 'user', entityId: u.id, metadata: { role: u.role } });
+    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'user.updated', entityType: 'user', entityId: u.id, metadata: { role: u.role }, ipAddress: req.ip });
     res.json({ user: { ...u, role: capitalize(u.role) } });
   } catch (err) {
     console.error('[Update User Error]', err);
@@ -95,7 +98,7 @@ router.delete('/:id', requireRoles('owner', 'admin'), async (req, res) => {
       if (ownerCount.rows[0].count <= 1) return res.status(400).json({ error: 'Cannot remove the last Owner account' });
     }
     await query('UPDATE users SET is_active = FALSE, auth_version = auth_version + 1, updated_at = NOW() WHERE id = $1 AND tenant_id = $2', [req.params.id, req.tenantId]);
-    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'user.revoked', entityType: 'user', entityId: req.params.id });
+    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'user.revoked', entityType: 'user', entityId: req.params.id, ipAddress: req.ip });
     res.status(204).end();
   } catch (err) {
     console.error('[Delete User Error]', err);
