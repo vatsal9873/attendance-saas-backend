@@ -284,6 +284,26 @@ async function saveBasicProfile(req, res, allowSensitive) {
 
   try {
     const dateOfBirth = validateDate(body.dateOfBirth, 'Date of birth');
+    let protectedExisting = {};
+    if (!allowSensitive) {
+      const existingProfile = await query(
+        'SELECT monthly_ctc,basic_salary,hra,special_allowance,variable_pay,overtime_rate,pf_applicable,esic_applicable,pt_applicable,tds_applicable FROM employee_profiles WHERE employee_id=$1',
+        [employeeId]
+      );
+      const row = existingProfile.rows[0] || {};
+      protectedExisting = {
+        monthlyCtc: row.monthly_ctc == null ? null : Number(row.monthly_ctc),
+        basicSalary: row.basic_salary == null ? null : Number(row.basic_salary),
+        hra: row.hra == null ? null : Number(row.hra),
+        specialAllowance: row.special_allowance == null ? null : Number(row.special_allowance),
+        variablePay: row.variable_pay == null ? null : Number(row.variable_pay),
+        overtimeRate: row.overtime_rate == null ? null : Number(row.overtime_rate),
+        pfApplicable: Boolean(row.pf_applicable),
+        esicApplicable: Boolean(row.esic_applicable),
+        ptApplicable: Boolean(row.pt_applicable),
+        tdsApplicable: Boolean(row.tds_applicable),
+      };
+    }
     const nomineeDob = validateDate(body.nomineeDateOfBirth, 'Nominee date of birth');
     const profile = {
       dateOfBirth,
@@ -293,16 +313,16 @@ async function saveBasicProfile(req, res, allowSensitive) {
       state: cleanString(body.state, 100),
       pincode: cleanString(body.pincode, 20),
       country: cleanString(body.country, 100) || 'India',
-      monthlyCtc: nullableNumber(body.monthlyCtc, 'Monthly CTC'),
-      basicSalary: nullableNumber(body.basicSalary, 'Basic salary'),
-      hra: nullableNumber(body.hra, 'HRA'),
-      specialAllowance: nullableNumber(body.specialAllowance, 'Special allowance'),
-      variablePay: nullableNumber(body.variablePay, 'Variable pay'),
-      overtimeRate: nullableNumber(body.overtimeRate, 'Overtime rate'),
-      pfApplicable: Boolean(body.pfApplicable),
-      esicApplicable: Boolean(body.esicApplicable),
-      ptApplicable: Boolean(body.ptApplicable),
-      tdsApplicable: Boolean(body.tdsApplicable),
+      monthlyCtc: allowSensitive ? nullableNumber(body.monthlyCtc, 'Monthly CTC') : protectedExisting.monthlyCtc,
+      basicSalary: allowSensitive ? nullableNumber(body.basicSalary, 'Basic salary') : protectedExisting.basicSalary,
+      hra: allowSensitive ? nullableNumber(body.hra, 'HRA') : protectedExisting.hra,
+      specialAllowance: allowSensitive ? nullableNumber(body.specialAllowance, 'Special allowance') : protectedExisting.specialAllowance,
+      variablePay: allowSensitive ? nullableNumber(body.variablePay, 'Variable pay') : protectedExisting.variablePay,
+      overtimeRate: allowSensitive ? nullableNumber(body.overtimeRate, 'Overtime rate') : protectedExisting.overtimeRate,
+      pfApplicable: allowSensitive ? Boolean(body.pfApplicable) : protectedExisting.pfApplicable,
+      esicApplicable: allowSensitive ? Boolean(body.esicApplicable) : protectedExisting.esicApplicable,
+      ptApplicable: allowSensitive ? Boolean(body.ptApplicable) : protectedExisting.ptApplicable,
+      tdsApplicable: allowSensitive ? Boolean(body.tdsApplicable) : protectedExisting.tdsApplicable,
       emergencyContactName: cleanString(body.emergencyContactName),
       emergencyContactRelationship: cleanString(body.emergencyContactRelationship, 100),
       emergencyContactPhone: cleanString(body.emergencyContactPhone, 50),
@@ -398,6 +418,15 @@ router.put('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) =
     baseSalary: 'base_salary', dateJoined: 'date_joined', shiftId: 'shift_id', assignedDeviceId: 'assigned_device_id',
     biometricPin: 'biometric_pin', branchId: 'branch_id', status: 'status',
   };
+  const managerEditableFields = new Set(['name', 'email', 'phone', 'department', 'role', 'shiftId', 'branchId', 'assignedDeviceId']);
+  const requestedFields = Object.keys(req.body || {}).filter(key => Object.prototype.hasOwnProperty.call(fieldMap, key));
+  if (req.user.role === 'manager') {
+    const forbidden = requestedFields.filter(key => !managerEditableFields.has(key));
+    if (forbidden.length) return res.status(403).json({ error: 'Managers may not change salary, joining date, biometric PIN, or employee status.' });
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'status') && !ALLOWED_EMPLOYEE_STATUSES.includes(String(req.body.status))) {
+    return res.status(400).json({ error: 'Invalid employee status.' });
+  }
   const sets = [];
   const params = [];
   for (const [bodyKey, column] of Object.entries(fieldMap)) {
@@ -441,11 +470,24 @@ router.put('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) =
   params.push(req.params.id, req.tenantId);
 
   try {
+    let previousStatus = null;
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, 'status')) {
+      const currentStatus = await query('SELECT status FROM employees WHERE id=$1 AND tenant_id=$2', [req.params.id, req.tenantId]);
+      if (currentStatus.rows.length === 0) return res.status(404).json({ error: 'Employee not found.' });
+      previousStatus = currentStatus.rows[0].status;
+    }
     const updateRes = await query(
-      `UPDATE employees SET ${sets.join(', ')} WHERE id = $${params.length - 1} AND tenant_id = $${params.length} RETURNING *`,
+      `UPDATE employees SET ${sets.join(', ')} WHERE id = ${params.length - 1} AND tenant_id = ${params.length} RETURNING *`,
       params
     );
     if (updateRes.rows.length === 0) return res.status(404).json({ error: 'Employee not found.' });
+    if (previousStatus !== null && previousStatus !== updateRes.rows[0].status) {
+      await query(
+        'INSERT INTO employee_status_history(tenant_id,employee_id,previous_status,new_status,reason,changed_by) VALUES($1,$2,$3,$4,$5,$6)',
+        [req.tenantId, req.params.id, previousStatus, updateRes.rows[0].status, 'Status changed from employee management', req.user.id]
+      );
+      await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'employee.status_changed', entityType: 'employee', entityId: req.params.id, metadata: { from: previousStatus, to: updateRes.rows[0].status }, ipAddress: req.ip });
+    }
     res.json({ employee: updateRes.rows[0] });
   } catch (err) {
     if (err.code === '23505') return res.status(409).json({ error: 'Employee code or biometric PIN already exists in this organization.' });
