@@ -11,129 +11,25 @@
 </head>
 <body data-page="leave" class="bg-slate-50">
 <div id="app-shell"></div>
-
 <script src="js/api.js"></script>
 <script src="js/ui.js"></script>
 <script src="js/shell.js"></script>
 <script>
 let employeesCache = [];
-
 async function load() {
   const el = document.getElementById('page-content');
-  const [pendingData, allData, empData] = await Promise.all([
-    Api.get('/api/v1/leave?status=Pending'),
-    Api.get('/api/v1/leave'),
-    Api.get('/api/v1/employees'),
-  ]);
+  const [pendingData, allData, empData] = await Promise.all([Api.get('/api/v1/leave?status=Pending'),Api.get('/api/v1/leave'),Api.get('/api/v1/employees')]);
   employeesCache = empData.employees;
-
-  const pendingCards = pendingData.leaveRequests.map(l => `
-    <div class="bg-white border border-slate-200 rounded-xl p-4">
-      <div class="flex items-center justify-between mb-2">
-        <span class="font-semibold text-slate-900">${esc(l.employee ? l.employee.name : 'Unknown')}</span>
-        <span class="text-xs px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">${esc(l.type)}</span>
-      </div>
-      <p class="text-xs text-slate-500 mb-2">${esc(l.startDate)} → ${esc(l.endDate)} · ${esc(l.days)} day(s)</p>
-      <p class="text-sm text-slate-600 italic mb-3">"${esc(l.reason)}"</p>
-      <div class="flex gap-2">
-        <button onclick="reject('${l.id}')" class="flex-1 h-9 border border-slate-300 text-slate-600 text-xs font-medium rounded-lg">Reject</button>
-        <button onclick="approve('${l.id}')" class="flex-1 h-9 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg">Approve</button>
-      </div>
-    </div>`).join('') || '<p class="text-sm text-slate-400 col-span-3">No pending requests. 🎉</p>';
-
-  const balanceRows = empData.employees.map(e => `
-    <tr class="border-b border-slate-100">
-      <td class="py-3 px-4 font-medium text-slate-900">${esc(e.name)}</td>
-      <td class="py-3 px-4 text-sm text-slate-600">${e.leaveBalances.sick.total - e.leaveBalances.sick.used} left / ${e.leaveBalances.sick.total}</td>
-      <td class="py-3 px-4 text-sm text-slate-600">${e.leaveBalances.casual.total - e.leaveBalances.casual.used} left / ${e.leaveBalances.casual.total}</td>
-      <td class="py-3 px-4 text-sm text-slate-600">${e.leaveBalances.paid.total - e.leaveBalances.paid.used} left / ${e.leaveBalances.paid.total}</td>
-    </tr>`).join('');
-
-  const historyRows = allData.leaveRequests.slice(0, 20).map(l => `
-    <tr class="border-b border-slate-100">
-      <td class="py-2 px-4 text-sm text-slate-700">${esc(l.employee ? l.employee.name : '')}</td>
-      <td class="py-2 px-4 text-sm text-slate-500">${esc(l.type)}</td>
-      <td class="py-2 px-4 text-sm text-slate-500">${esc(l.startDate)} – ${esc(l.endDate)}</td>
-      <td class="py-2 px-4"><span class="text-xs px-2 py-0.5 rounded-full ${l.status==='Approved'?'bg-emerald-50 text-emerald-700':l.status==='Rejected'?'bg-red-50 text-red-700':'bg-amber-50 text-amber-700'}">${esc(l.status)}</span></td>
-    </tr>`).join('');
-
-  el.innerHTML = `
-    <div class="flex items-center justify-between mb-6">
-      <div>
-        <h1 class="text-2xl font-bold text-slate-900">Leave Management</h1>
-        <p class="text-sm text-slate-500">${pendingData.total} pending request(s)</p>
-      </div>
-      <button onclick="openApplyModal()" class="h-10 px-4 inline-flex items-center bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg">+ Apply Leave for Employee</button>
-    </div>
-
-    <h2 class="font-semibold text-slate-900 mb-3">Pending Requests</h2>
-    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 mb-8">${pendingCards}</div>
-
-    <h2 class="font-semibold text-slate-900 mb-3">Team Leave Balances</h2>
-    <div class="bg-white border border-slate-200 rounded-xl overflow-hidden overflow-x-auto mb-8">
-      <table class="w-full text-left">
-        <thead class="bg-slate-50 text-xs uppercase text-slate-500">
-          <tr><th class="py-3 px-4">Employee</th><th class="py-3 px-4">Sick Leave</th><th class="py-3 px-4">Casual Leave</th><th class="py-3 px-4">Paid Leave</th></tr>
-        </thead>
-        <tbody>${balanceRows}</tbody>
-      </table>
-    </div>
-
-    <h2 class="font-semibold text-slate-900 mb-3">Recent History</h2>
-    <div class="bg-white border border-slate-200 rounded-xl overflow-hidden overflow-x-auto">
-      <table class="w-full text-left">
-        <thead class="bg-slate-50 text-xs uppercase text-slate-500">
-          <tr><th class="py-2 px-4">Employee</th><th class="py-2 px-4">Type</th><th class="py-2 px-4">Dates</th><th class="py-2 px-4">Status</th></tr>
-        </thead>
-        <tbody>${historyRows}</tbody>
-      </table>
-    </div>
-
-    <div id="apply-modal" class="hidden fixed inset-0 bg-slate-900/40 flex items-center justify-center z-50">
-      <div class="bg-white rounded-xl p-6 w-full max-w-md">
-        <h2 class="text-lg font-semibold text-slate-900 mb-4">Apply Leave for Employee</h2>
-        <form id="apply-form" class="space-y-3">
-          <select required name="employeeId" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm">
-            ${employeesCache.map(e => `<option value="${e.id}">${esc(e.name)}</option>`).join('')}
-          </select>
-          <select required name="type" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm">
-            <option>Sick Leave</option><option>Casual Leave</option><option>Paid Leave</option><option>Unpaid Leave</option>
-          </select>
-          <div class="flex gap-2">
-            <input required name="startDate" type="date" class="w-1/2 h-10 px-3 border border-slate-300 rounded-lg text-sm" />
-            <input required name="endDate" type="date" class="w-1/2 h-10 px-3 border border-slate-300 rounded-lg text-sm" />
-          </div>
-          <input required name="days" type="number" min="1" step="0.5" placeholder="Number of days" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
-          <textarea name="reason" placeholder="Reason" class="w-full h-20 px-3 py-2 border border-slate-300 rounded-lg text-sm"></textarea>
-          <div class="flex justify-end gap-2 pt-2">
-            <button type="button" onclick="closeApplyModal()" class="h-10 px-4 border border-slate-300 rounded-lg text-sm">Cancel</button>
-            <button type="submit" class="h-10 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium">Submit</button>
-          </div>
-        </form>
-      </div>
-    </div>
-  `;
+  const pendingCards = pendingData.leaveRequests.map(l => `<div class="bg-white border border-slate-200 rounded-xl p-4"><div class="flex items-center justify-between mb-2"><span class="font-semibold text-slate-900">${esc(l.employee ? l.employee.name : 'Unknown')}</span><span class="text-xs px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">${esc(l.type)}</span></div><p class="text-xs text-slate-500 mb-2">${esc(l.startDate)} → ${esc(l.endDate)} · ${esc(l.days)} day(s)</p><p class="text-sm text-slate-600 italic mb-3">"${esc(l.reason)}"</p><div class="flex gap-2"><button onclick="reject('${l.id}')" class="flex-1 h-9 border border-slate-300 text-slate-600 text-xs font-medium rounded-lg">Reject</button><button onclick="approve('${l.id}')" class="flex-1 h-9 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg">Approve</button></div></div>`).join('') || '<p class="text-sm text-slate-400 col-span-3">No pending requests. 🎉</p>';
+  const balanceRows = empData.employees.map(e => `<tr class="border-b border-slate-100"><td class="py-3 px-4 font-medium text-slate-900">${esc(e.name)}</td><td class="py-3 px-4 text-sm text-slate-600">${e.leaveBalances.sick.total - e.leaveBalances.sick.used} left / ${e.leaveBalances.sick.total}</td><td class="py-3 px-4 text-sm text-slate-600">${e.leaveBalances.casual.total - e.leaveBalances.casual.used} left / ${e.leaveBalances.casual.total}</td><td class="py-3 px-4 text-sm text-slate-600">${e.leaveBalances.paid.total - e.leaveBalances.paid.used} left / ${e.leaveBalances.paid.total}</td></tr>`).join('');
+  const historyRows = allData.leaveRequests.slice(0, 20).map(l => `<tr class="border-b border-slate-100"><td class="py-2 px-4 text-sm text-slate-700">${esc(l.employee ? l.employee.name : '')}</td><td class="py-2 px-4 text-sm text-slate-500">${esc(l.type)}</td><td class="py-2 px-4 text-sm text-slate-500">${esc(l.startDate)} – ${esc(l.endDate)}</td><td class="py-2 px-4"><span class="text-xs px-2 py-0.5 rounded-full ${l.status==='Approved'?'bg-emerald-50 text-emerald-700':l.status==='Rejected'?'bg-red-50 text-red-700':'bg-amber-50 text-amber-700'}">${esc(l.status)}</span></td></tr>`).join('');
+  el.innerHTML = `<div class="flex items-center justify-between mb-6"><div><h1 class="text-2xl font-bold text-slate-900">Leave Management</h1><p class="text-sm text-slate-500">${pendingData.total} pending request(s)</p></div><button onclick="openApplyModal()" class="h-10 px-4 inline-flex items-center bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg">+ Apply Leave for Employee</button></div><h2 class="font-semibold text-slate-900 mb-3">Pending Requests</h2><div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 mb-8">${pendingCards}</div><h2 class="font-semibold text-slate-900 mb-3">Team Leave Balances</h2><div class="bg-white border border-slate-200 rounded-xl overflow-hidden overflow-x-auto mb-8"><table class="w-full text-left"><thead class="bg-slate-50 text-xs uppercase text-slate-500"><tr><th class="py-3 px-4">Employee</th><th class="py-3 px-4">Sick Leave</th><th class="py-3 px-4">Casual Leave</th><th class="py-3 px-4">Paid Leave</th></tr></thead><tbody>${balanceRows}</tbody></table></div><h2 class="font-semibold text-slate-900 mb-3">Recent History</h2><div class="bg-white border border-slate-200 rounded-xl overflow-hidden overflow-x-auto"><table class="w-full text-left"><thead class="bg-slate-50 text-xs uppercase text-slate-500"><tr><th class="py-2 px-4">Employee</th><th class="py-2 px-4">Type</th><th class="py-2 px-4">Dates</th><th class="py-2 px-4">Status</th></tr></thead><tbody>${historyRows}</tbody></table></div><div id="apply-modal" class="hidden fixed inset-0 bg-slate-900/40 flex items-center justify-center z-50"><div class="bg-white rounded-xl p-6 w-full max-w-md"><h2 class="text-lg font-semibold text-slate-900 mb-4">Apply Leave for Employee</h2><form id="apply-form" class="space-y-3"><select required name="employeeId" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm">${employeesCache.map(e => `<option value="${e.id}">${esc(e.name)}</option>`).join('')}</select><select required name="type" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm"><option>Sick Leave</option><option>Casual Leave</option><option>Paid Leave</option><option>Unpaid Leave</option></select><div class="flex gap-2"><input required name="startDate" type="date" class="w-1/2 h-10 px-3 border border-slate-300 rounded-lg text-sm" /><input required name="endDate" type="date" class="w-1/2 h-10 px-3 border border-slate-300 rounded-lg text-sm" /></div><input required name="days" type="number" min="1" step="1" placeholder="Number of full days" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" /><textarea name="reason" placeholder="Reason" class="w-full h-20 px-3 py-2 border border-slate-300 rounded-lg text-sm"></textarea><div class="flex justify-end gap-2 pt-2"><button type="button" onclick="closeApplyModal()" class="h-10 px-4 border border-slate-300 rounded-lg text-sm">Cancel</button><button type="submit" class="h-10 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium">Submit</button></div></form></div></div>`;
   document.getElementById('apply-form').addEventListener('submit', submitApply);
 }
-
-function openApplyModal() { document.getElementById('apply-modal').classList.remove('hidden'); }
-function closeApplyModal() { document.getElementById('apply-modal').classList.add('hidden'); }
-
-async function submitApply(e) {
-  e.preventDefault();
-  const body = Object.fromEntries(new FormData(e.target).entries());
-  if (body.endDate < body.startDate) { UI.toast('End date cannot be before start date.', 'error'); return; }
-  const start = new Date(`${body.startDate}T12:00:00`), end = new Date(`${body.endDate}T12:00:00`);
-  const expectedDays = Math.floor((end-start)/86400000) + 1;
-  if (Number(body.days) !== expectedDays) { UI.toast(`Days should match the selected date range (${expectedDays}).`, 'error'); return; }
-  const button = e.submitter; UI.setBusy(button, true, 'Submitting…');
-  try { await Api.post('/api/v1/leave', body); closeApplyModal(); UI.toast('Leave request submitted.'); load(); } catch (err) { UI.toast(err.message, 'error'); } finally { UI.setBusy(button, false); }
-}
-
-async function approve(id) { try { await Api.post(`/api/v1/leave/${id}/approve`, {}); UI.toast('Leave approved.'); load(); } catch (err) { UI.toast(err.message, 'error'); } }
-async function reject(id) { if (!confirm('Reject this leave request?')) return; try { await Api.post(`/api/v1/leave/${id}/reject`, {}); UI.toast('Leave rejected.'); load(); } catch (err) { UI.toast(err.message, 'error'); } }
-
-UI.run(() => load());
+function openApplyModal(){document.getElementById('apply-modal').classList.remove('hidden');} function closeApplyModal(){document.getElementById('apply-modal').classList.add('hidden');}
+async function submitApply(e){e.preventDefault();const body=Object.fromEntries(new FormData(e.target).entries());if(body.endDate<body.startDate){UI.toast('End date cannot be before start date.','error');return;}const start=new Date(`${body.startDate}T12:00:00`),end=new Date(`${body.endDate}T12:00:00`);const expectedDays=Math.floor((end-start)/86400000)+1;if(Number(body.days)!==expectedDays){UI.toast(`Days should match the selected date range (${expectedDays}).`,'error');return;}const button=e.submitter;UI.setBusy(button,true,'Submitting…');try{await Api.post('/api/v1/leave',body);closeApplyModal();UI.toast('Leave request submitted.');load();}catch(err){UI.toast(err.message,'error');}finally{UI.setBusy(button,false);}}
+async function approve(id){try{await Api.post(`/api/v1/leave/${id}/approve`,{});UI.toast('Leave approved.');load();}catch(err){UI.toast(err.message,'error');}} async function reject(id){if(!confirm('Reject this leave request?'))return;try{await Api.post(`/api/v1/leave/${id}/reject`,{});UI.toast('Leave rejected.');load();}catch(err){UI.toast(err.message,'error');}}
+UI.run(()=>load());
 </script>
 </body>
 </html>
