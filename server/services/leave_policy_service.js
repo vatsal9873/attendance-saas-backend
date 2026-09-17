@@ -49,7 +49,13 @@ async function initializeBalances(tenantId,leaveYear) {
 }
 async function getPolicyForLeave(tenantId,{policyId,leaveType}) {
   if(policyId){const result=await query('SELECT * FROM leave_policies WHERE id=$1 AND tenant_id=$2',[policyId,tenantId]);return result.rows[0]?mapPolicy(result.rows[0]):null;}
-  if(!leaveType)return null; const result=await query('SELECT * FROM leave_policies WHERE tenant_id=$1 AND name=$2',[tenantId,String(leaveType).trim()]);return result.rows[0]?mapPolicy(result.rows[0]):null;
+  if(!leaveType)return null;
+  let result=await query('SELECT * FROM leave_policies WHERE tenant_id=$1 AND name=$2',[tenantId,String(leaveType).trim()]);
+  if(!result.rows.length){
+    await ensureDefaultLeavePolicies(tenantId);
+    result=await query('SELECT * FROM leave_policies WHERE tenant_id=$1 AND name=$2',[tenantId,String(leaveType).trim()]);
+  }
+  return result.rows[0]?mapPolicy(result.rows[0]):null;
 }
 async function employeeEligible(tenantId,employeeId,policy,effectiveDate){
   if(!policy||!policy.isActive)return false; const effective=new Date(`${effectiveDate}T12:00:00Z`);
