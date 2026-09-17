@@ -112,7 +112,15 @@ router.get('/', async (req, res) => {
         lastCheckInByEmployee[row.employee_id] = `${row.work_date.toISOString().slice(0, 10)} ${formatISTTime(row.first_in)}`;
       }
     }
-    const employees = employeesRes.rows.map(e => ({ ...e, last_check_in: lastCheckInByEmployee[e.id] || null }));
+    const employees = employeesRes.rows.map(e => {
+      const safe = { ...e, last_check_in: lastCheckInByEmployee[e.id] || null };
+      if (!['owner', 'admin'].includes(req.user.role)) {
+        delete safe.base_salary;
+        delete safe.biometric_pin;
+        delete safe.leave_balances;
+      }
+      return safe;
+    });
     res.json({ employees, total: employees.length });
   } catch (err) {
     console.error('[Get Employees Error]', err);
@@ -220,8 +228,14 @@ router.get('/:id/profile', requireRoles('owner', 'admin', 'manager', 'viewer'), 
     const privateRes = await query('SELECT encrypted_payload FROM employee_private_data WHERE employee_id=$1', [req.params.id]);
     const decrypted = privateRes.rows.length ? decryptObject(privateRes.rows[0].encrypted_payload) : {};
     const isSensitiveAllowed = ['owner', 'admin'].includes(req.user.role) && String(req.query.includeSensitive) === 'true';
+    const safeEmployee = { ...employeeRes.rows[0] };
+    if (!['owner', 'admin'].includes(req.user.role)) {
+      delete safeEmployee.base_salary;
+      delete safeEmployee.biometric_pin;
+      delete safeEmployee.leave_balances;
+    }
     res.json({
-      employee: employeeRes.rows[0],
+      employee: safeEmployee,
       profile: profileRes.rows[0] || null,
       private: isSensitiveAllowed ? decrypted : maskPrivateData(decrypted),
       sensitiveIncluded: isSensitiveAllowed,
