@@ -1,0 +1,2567 @@
+# Workforce Clarity — MIND
+
+> **Purpose:** This file is the deep system context for humans and AI coding agents working on the Workforce Clarity attendance SaaS.
+>
+> **Important:** `MIND.md` is not a substitute for the source code. Code, database schema, tests, and deployed configuration are the final source of truth. When this document and the implementation disagree, inspect the implementation and update this file.
+
+**Document role:** AI/developer system memory  
+**Project:** Workforce Clarity — Attendance SaaS  
+**Repository:** `vatsal9873/attendance-saas-backend`  
+**Primary branch:** `main`  
+**Architecture:** Node.js + Express + PostgreSQL/Neon + server-served HTML/JavaScript + Socket.IO
+
+---
+
+## 1. What this product is
+
+Workforce Clarity is a multi-tenant SaaS platform for businesses that need to manage:
+
+- Employees
+- Attendance
+- Shifts
+- Biometric devices
+- Leave
+- Payroll based on attendance
+- Branches
+- Reports
+- Company settings
+- Team access and roles
+- Subscription plans and tenant quotas
+- SaaS-level administration
+
+The intended commercial model is:
+
+```text
+Workforce Clarity SaaS Platform
+            |
+            +--------------------+
+            |                    |
+      Customer Company      SaaS SuperAdmin
+            |
+      +-----+-----+-------------------+
+      |           |                   |
+  Employees   Attendance         Payroll/Leave
+      |
+  +---+--------------------+
+  |                        |
+Biometric Device      Employee Self-Service
+                       (future/expanding)
+```
+
+A customer is a **tenant organization**. Tenant data must remain isolated from every other tenant.
+
+The application is intentionally a relatively simple server-served web application instead of a large SPA:
+
+```text
+Browser
+  |
+  | HTML + JavaScript
+  v
+public/*.html
+public/js/*
+  |
+  | REST /api/v1/*
+  v
+Express server
+  |
+  +--> authentication/authorization
+  +--> tenant context
+  +--> business routes
+  +--> business services
+  +--> Socket.IO
+  |
+  v
+PostgreSQL
+  |
+  v
+Neon in production
+```
+
+The backend is designed to work with real PostgreSQL/Neon and with an isolated `pg-mem` database for regression testing.
+
+---
+
+## 2. The most important mental model
+
+The system is not "just an attendance app."
+
+It is a chain of related business systems:
+
+```text
+Tenant
+  |
+  +--> Users / Roles
+  |
+  +--> Employees
+  |      |
+  |      +--> Employee Profile
+  |      +--> Sensitive Private Data
+  |      +--> Branch
+  |      +--> Shift
+  |      +--> Biometric identity
+  |
+  +--> Devices
+  |      |
+  |      +--> Punches
+  |              |
+  |              v
+  |        Attendance Engine
+  |              |
+  |              +--> Daily Attendance
+  |              +--> Late / Half-day / Overtime
+  |              +--> Corrections
+  |
+  +--> Leave Policies
+  |      |
+  |      +--> Assignments
+  |      +--> Balances
+  |      +--> Leave Requests
+  |              |
+  |              v
+  |        On Leave Attendance
+  |
+  +--> Payroll
+  |      |
+  |      +--> Attendance
+  |      +--> Approved Leave
+  |      +--> Salary
+  |      +--> Overtime
+  |      +--> Approval
+  |      +--> Finalization
+  |
+  +--> Subscription / Plan
+  |
+  +--> Audit Log
+```
+
+When changing one area, always consider the systems downstream from it.
+
+Examples:
+
+- Changing an employee's shift can change attendance calculations and payroll.
+- Changing a leave policy can change balances and payroll.
+- Changing a biometric PIN can break future device punches.
+- Changing tenant subscription limits can affect employee/device creation.
+- Changing employee identity fields can affect reports and integrations.
+- Changing authentication can affect every protected page and API.
+
+---
+
+## 3. Source-of-truth hierarchy
+
+When documentation, assumptions, and implementation disagree, use this order:
+
+1. Database schema and constraints
+2. Backend route/service implementation
+3. Automated regression tests
+4. Frontend implementation
+5. README and other documentation
+6. This `MIND.md`
+
+`MIND.md` is intentionally descriptive. It should help an AI understand the system before editing code, but it must not become a fictional specification.
+
+If a feature changes, update code/tests first, then update `MIND.md`.
+
+---
+
+## 4. AI operating instructions
+
+This section is intended to be read before making code changes.
+
+### 4.1 Understand before editing
+
+Before modifying a feature:
+
+1. Find the frontend page involved.
+2. Find the API route involved.
+3. Find the service/business logic involved.
+4. Inspect the related database tables.
+5. Inspect role checks and tenant scoping.
+6. Inspect relevant tests.
+7. Check whether another module consumes the output.
+
+Do not modify a single file in isolation when the feature crosses database, API, and frontend boundaries.
+
+### 4.2 Never casually rewrite working architecture
+
+Do not replace the current architecture simply because another stack is more fashionable.
+
+The project currently uses:
+
+- Express
+- PostgreSQL
+- plain server-served HTML
+- vanilla browser JavaScript
+- Tailwind via CDN
+- Socket.IO
+- direct PostgreSQL queries through `pg`
+- small focused backend services
+
+A refactor to React, Next.js, ORM, Prisma, microservices, or another stack is a separate architectural project. Do not silently introduce one while fixing a normal feature.
+
+### 4.3 Preserve tenant isolation
+
+Every tenant-facing database query must have a tenant boundary.
+
+Typical pattern:
+
+```sql
+WHERE tenant_id = $1
+```
+
+or an equivalent join/relationship that cannot cross tenants.
+
+Never trust a tenant ID supplied by a normal customer browser. For ordinary users, `req.tenantId` comes from the authenticated user context.
+
+SuperAdmin is the special case: SuperAdmin tenant-scoped operations intentionally require a target tenant ID.
+
+### 4.4 Preserve authorization
+
+Do not remove `verifyToken`, `tenantContext`, or `requireRoles` from protected routes simply to make development easier.
+
+A feature that "works" for the wrong role is a security bug.
+
+### 4.5 Protect sensitive employee data
+
+Sensitive fields include:
+
+- Aadhaar
+- PAN
+- UAN
+- ESIC/IP number
+- Bank account number
+- IFSC
+- Banking identity fields
+
+Sensitive private employee data is stored separately from normal employee profile fields and is encrypted before storage.
+
+Do not:
+
+- put raw Aadhaar/PAN/bank numbers into normal employee list responses
+- log sensitive values
+- expose sensitive fields to Manager/Viewer by default
+- place sensitive data in browser localStorage/sessionStorage
+- add sensitive data to analytics or debug logs
+
+Raw fingerprint/face biometric templates are also not meant to be stored in the normal employee table.
+
+### 4.6 Preserve auditability
+
+Security-sensitive or high-impact changes should remain auditable.
+
+Examples:
+
+- Employee creation/archive
+- Leave policy changes
+- Leave balance adjustments
+- Device key rotation
+- Payroll approval/finalization
+- Attendance correction approval
+- Subscription plan changes
+
+### 4.7 Update tests with behavior changes
+
+A backend change without a regression test is incomplete when the behavior is important enough to break production.
+
+At minimum, check the relevant phase test and the SaaS regression suite.
+
+### 4.8 Prefer backward-compatible migrations
+
+Existing production databases matter.
+
+Use additive migrations such as:
+
+```sql
+ALTER TABLE ... ADD COLUMN IF NOT EXISTS ...
+CREATE TABLE IF NOT EXISTS ...
+CREATE INDEX IF NOT EXISTS ...
+```
+
+Do not destroy existing attendance, payroll, leave, or employee history merely because a new data model is cleaner.
+
+### 4.9 Do not use production data for destructive testing
+
+The destructive SaaS seed is intentionally guarded.
+
+Never run destructive seed logic against a configured Neon/PostgreSQL database.
+
+### 4.10 Finish the change, do not leave half-connected UI
+
+A feature is not finished if:
+
+- the database exists but the UI cannot use it
+- the UI has fields but the API ignores them
+- the API works but permissions are wrong
+- a field saves but cannot be read back
+- a migration works only in pg-mem and fails in PostgreSQL
+- tests are updated but production code is not
+- a route is added but not registered in `server/index.js`
+
+---
+
+## 5. Repository structure
+
+Current high-level structure:
+
+```text
+/
+├── .agents/
+├── .github/
+│   └── workflows/
+│       └── ci.yml
+│
+├── docs/
+├── public/
+│   ├── *.html
+│   └── js/
+│
+├── server/
+│   ├── agent/
+│   ├── config/
+│   │   └── database.js
+│   ├── db/
+│   │   ├── schema.sql
+│   │   ├── employee_profile_schema.sql
+│   │   ├── migrate.js
+│   │   └── seed_saas.js
+│   ├── middleware/
+│   │   ├── auth.js
+│   │   ├── device_auth.js
+│   │   ├── quota_guard.js
+│   │   ├── security.js
+│   │   └── tenant_context.js
+│   ├── routes/
+│   │   ├── attendance_routes.js
+│   │   ├── auth_routes.js
+│   │   ├── branch_routes.js
+│   │   ├── company_routes.js
+│   │   ├── dashboard_routes.js
+│   │   ├── device_routes.js
+│   │   ├── employee_routes.js
+│   │   ├── leave_routes.js
+│   │   ├── payroll_routes.js
+│   │   ├── reports_routes.js
+│   │   ├── saas_routes.js
+│   │   ├── shift_routes.js
+│   │   ├── subscription_routes.js
+│   │   └── users_routes.js
+│   ├── services/
+│   │   ├── attendance_service.js
+│   │   ├── audit_service.js
+│   │   ├── device_service.js
+│   │   ├── employee_privacy_service.js
+│   │   ├── leave_policy_service.js
+│   │   ├── plan_service.js
+│   │   └── realtime_service.js
+│   ├── utils/
+│   └── index.js
+│
+├── tests/
+│   ├── alpha_phase1.test.js
+│   ├── alpha_phase2.test.js
+│   ├── alpha_phase3.test.js
+│   ├── alpha_phase4.test.js
+│   ├── alpha_phase5.test.js
+│   ├── alpha_phase6.test.js
+│   ├── alpha_phase7.test.js
+│   ├── alpha_phase8_employee_profile.test.js
+│   └── test_saas_backend.js
+│
+├── BIOMETRIC_INTEGRATION.md
+├── MIND.md
+├── README.md
+├── .env.example
+├── render.yaml
+├── package.json
+├── package-lock.json
+├── neon.ts
+└── test_integration.sh
+```
+
+Some repository directories contain additional files not exhaustively listed above. When editing, inspect the live directory rather than assuming this list is complete.
+
+---
+
+## 6. Backend startup and request pipeline
+
+`server/index.js` is the application entry point.
+
+Startup roughly follows:
+
+```text
+Load environment
+      |
+Initialize Socket.IO
+      |
+Security headers
+      |
+JSON parser
+      |
+API rate limiter
+      |
+Static public files
+      |
+Response camelization
+      |
+Register API routes
+      |
+Run database migration
+      |
+(Optional guarded seed when using pg-mem)
+      |
+Listen on PORT
+```
+
+API routes live under:
+
+```text
+/api/v1/*
+```
+
+The response layer camelizes database-style snake_case fields before returning JSON.
+
+Example:
+
+```text
+employee_id
+    ->
+employeeId
+```
+
+Do not assume all internal code uses camelCase. Database columns intentionally use snake_case while JavaScript models/responses often use camelCase.
+
+---
+
+## 7. Database architecture
+
+The database is PostgreSQL-compatible. Production is designed for Neon.
+
+For local/test operation without a configured database URL, `server/config/database.js` creates a `pg-mem` PostgreSQL emulator.
+
+### Core tables
+
+```text
+tenants
+subscriptions
+users
+devices
+shifts
+employees
+punch_logs
+daily_attendance
+leave_requests
+payroll_runs
+payroll_approvals
+audit_logs
+branches
+leave_policies
+leave_policy_assignments
+leave_balances
+employee_profiles
+employee_private_data
+```
+
+### High-value relationships
+
+```text
+tenants
+  |
+  +-- users
+  +-- subscriptions
+  +-- employees
+  +-- devices
+  +-- shifts
+  +-- branches
+  +-- punch_logs
+  +-- daily_attendance
+  +-- leave_requests
+  +-- payroll_runs
+  +-- payroll_approvals
+  +-- audit_logs
+  +-- leave_policies
+       |
+       +-- leave_policy_assignments
+       +-- leave_balances
+```
+
+An employee also connects to:
+
+```text
+employees
+  |
+  +-- shift_id -> shifts
+  +-- assigned_device_id -> devices
+  +-- branch_id -> branches
+  +-- reporting_manager_id -> employees
+  +-- employee_profiles -> detailed non-secret profile
+  +-- employee_private_data -> encrypted sensitive data
+```
+
+### Important uniqueness/integrity rules
+
+- Tenant employee code is unique.
+- Tenant biometric PIN is unique when present.
+- Daily attendance has one row per tenant + employee + work date.
+- Device serial is unique per tenant.
+- Device external event IDs provide idempotency for punch ingestion.
+- Leave policy name is unique per tenant.
+- Leave balances are unique per tenant + employee + policy + leave year.
+- Payroll run is unique per tenant + payroll period.
+- Payroll approval is unique per tenant + employee + payroll period.
+
+Do not weaken these constraints without understanding the business impact.
+
+---
+
+## 8. Tenant and subscription model
+
+A tenant is the customer's organization.
+
+The `tenants` table owns:
+
+- organization name
+- slug
+- plan tier
+- tenant status
+- employee quota
+- device quota
+- billing email
+
+A tenant also has a `subscriptions` record containing:
+
+- plan tier
+- subscription status
+- billing cycle
+- amount
+- currency
+- current period start/end
+- provider information
+
+`tenant_context.js` checks:
+
+1. authenticated user
+2. valid tenant assignment
+3. tenant exists
+4. tenant is not suspended/canceled
+5. latest subscription is active
+6. subscription period has not expired
+
+Subscription states such as:
+
+```text
+canceled
+cancelled
+unpaid
+past_due
+expired
+```
+
+block tenant access.
+
+### Current billing limitation
+
+The application contains subscription state and plan management, but it does not yet contain a complete production payment provider/webhook system.
+
+Do not claim real payment collection is complete.
+
+---
+
+## 9. Plans and quotas
+
+Current plan catalog is defined in `server/services/plan_service.js`.
+
+Current catalog:
+
+| Plan | Monthly Price (INR) | Employees | Devices |
+|---|---:|---:|---:|
+| Free | 0 | 25 | 2 |
+| Starter | 1499 | 50 | 3 |
+| Pro | 4999 | 100 | 5 |
+| Enterprise | 9999 | 500 | 25 |
+
+Feature catalogs are also defined there.
+
+Plan changes are owner-controlled and transaction-protected. The system checks current employee/device usage before allowing a downgrade that would violate the target plan's limits.
+
+Important rule:
+
+> A plan change must not leave the tenant with more active employees/devices than the new plan permits.
+
+Creation paths use quota guards where applicable.
+
+---
+
+## 10. Authentication and authorization
+
+### Browser authentication
+
+The browser uses:
+
+```text
+wc_session
+```
+
+as an HttpOnly, SameSite=Strict cookie.
+
+Browser JavaScript must not store the JWT in localStorage/sessionStorage.
+
+SessionStorage contains only non-sensitive user display data.
+
+### Backend authentication
+
+`server/middleware/auth.js`:
+
+- reads Bearer JWT or browser cookie
+- verifies JWT signature
+- loads current user from database
+- checks `is_active`
+- checks `auth_version`
+- checks current role
+- checks current tenant assignment
+
+This means changing a user's role, tenant assignment, activation state, or authentication version can invalidate an existing token.
+
+### Roles
+
+Customer-facing roles:
+
+```text
+owner
+admin
+manager
+viewer
+```
+
+Platform role:
+
+```text
+superadmin
+```
+
+SuperAdmin bypasses normal role checks only where the route explicitly permits the SuperAdmin behavior.
+
+### Role intent
+
+- **Owner**: highest customer organization authority; billing/plan and owner-only settings are appropriate here.
+- **Admin**: operational administration.
+- **Manager**: operational attendance/employee management where granted.
+- **Viewer**: read-only access where routes permit it.
+- **SuperAdmin**: platform-wide SaaS operations, not ordinary tenant user management.
+
+Do not infer permissions from UI visibility alone. Backend role checks are authoritative.
+
+---
+
+## 11. Login page and frontend auth behavior
+
+`public/login.html` is the unauthenticated entry page.
+
+Important behavior:
+
+```text
+login page
+   |
+   +--> GET /api/v1/auth/me
+   |       |
+   |       +--> 401 = remain on login page
+   |       +--> authenticated = dashboard
+   |
+   +--> POST /api/v1/auth/login
+           |
+           +--> set cookie
+           +--> save non-sensitive display user state
+           +--> redirect dashboard
+```
+
+`public/js/api.js` intentionally has two different behaviors:
+
+- `req()` is for protected APIs and redirects to login on 401.
+- `loadCurrentUser()` is a session probe and must **not** redirect on a normal 401.
+
+This distinction exists to prevent the historical login-page redirect loop.
+
+Do not merge these behaviors casually.
+
+---
+
+## 12. Frontend architecture
+
+The frontend is server-served static HTML.
+
+Each page normally loads:
+
+```html
+<script src="js/api.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/shell.js"></script>
+```
+
+### Shared browser modules
+
+#### `public/js/api.js`
+
+Responsibilities:
+
+- HTTP helper
+- same-origin credentials
+- 401 handling
+- current user state
+- login session probing
+- logout
+- file downloads
+
+Authentication cookies are intentionally browser-inaccessible.
+
+#### `public/js/ui.js`
+
+Responsibilities:
+
+- HTML escaping
+- loading/error states
+- action wrapper
+- toast notifications
+- busy buttons
+- unhandled rejection display
+
+#### `public/js/shell.js`
+
+Responsibilities:
+
+- sidebar
+- top header
+- navigation
+- active page
+- user display
+- logout button
+- mobile navigation
+
+### Important frontend security rule
+
+User-controlled values must be HTML escaped before interpolation.
+
+Use the existing UI escaping helper instead of writing unsafe string interpolation.
+
+---
+
+## 13. Frontend pages and purpose
+
+Current primary navigation:
+
+```text
+Dashboard
+Employees
+Attendance Records
+Shifts
+Devices
+Branches
+Leave Management
+Leave Settings
+Reports
+Payroll
+Settings
+```
+
+### Dashboard
+
+Purpose:
+
+- workforce overview
+- attendance summary
+- operational state
+
+### Employees
+
+Purpose:
+
+- employee directory
+- onboarding
+- employee profile
+- attendance setup
+- payroll/compliance profile
+- sensitive employee information
+- device/shift/branch assignment
+
+This is currently one of the largest pages and should be treated as a central business object.
+
+### Attendance
+
+Purpose:
+
+- daily attendance records
+- statistics
+- punch history
+- attendance corrections
+- manual punches
+- operational issues
+
+### Shifts
+
+Purpose:
+
+- define working schedules
+- grace periods
+- working/off days
+- half-day schedule rules
+- overnight schedules
+
+### Devices
+
+Purpose:
+
+- register biometric terminals
+- view online/offline state
+- rotate device keys
+- simulate/manual device punches
+- monitor heartbeat/check-in data
+
+### Branches
+
+Purpose:
+
+- create/manage company branches
+- associate employees/devices with branches
+
+### Leave
+
+Purpose:
+
+- submit and review leave
+- approval workflow
+- leave balance state
+- leave calendar/list
+
+### Leave Settings
+
+Owner-focused policy configuration:
+
+- create policy
+- edit policy
+- disable policy
+- annual allowance
+- paid/unpaid
+- approval requirement
+- balance deduction
+- carry-forward
+- applicability
+- employee selection
+- effective dates
+- balance adjustments
+- annual reset/initialization
+
+### Reports
+
+Operational reporting.
+
+### Payroll
+
+Attendance-based salary calculation and approval/finalization workflow.
+
+### Settings
+
+Company and team/access settings.
+
+---
+
+## 14. Employee system — current design
+
+Employee onboarding is a multi-step profile rather than one overloaded small popup.
+
+### Step 1 — Basic information
+
+Includes concepts such as:
+
+- full name
+- employee ID/code
+- work email
+- personal email
+- phone
+- department
+- designation/role
+- date of birth
+- gender
+- employment type
+- joining date
+- branch
+- reporting manager
+- status
+- profile photo URL
+
+### Step 2 — Attendance and biometric setup
+
+Includes:
+
+- biometric PIN / machine ID
+- RFID/card
+- device assignment
+- shift
+- weekly off
+- fingerprint enrollment state
+- face enrollment state
+- attendance policy
+- late/early policy
+
+### Step 3 — Government, payroll, and bank
+
+Sensitive fields include:
+
+- Aadhaar
+- PAN
+- UAN
+- ESIC/IP
+- bank name
+- bank account holder
+- account number
+- IFSC
+- bank branch
+- payment mode
+
+Payroll-related fields include:
+
+- monthly CTC
+- basic
+- HRA
+- special allowance
+- variable pay
+- overtime rate
+- PF applicability
+- ESIC applicability
+- professional tax applicability
+- TDS applicability
+
+### Additional profile areas
+
+- current address
+- permanent address
+- city/state/pincode/country
+- emergency contact
+- nominee
+- document checklist
+
+### Employee private-data architecture
+
+Normal employee data lives in `employees` and `employee_profiles`.
+
+Highly sensitive values live in:
+
+```text
+employee_private_data
+```
+
+and are encrypted using AES-256-GCM in `employee_privacy_service.js`.
+
+The API can return:
+
+- full private data only to explicitly authorized owner/admin flows
+- masked data to less privileged readers
+
+Examples of masking:
+
+```text
+Aadhaar  -> XXXX-XXXX-1234
+PAN      -> XXXXX1234F
+Bank     -> ••••7890
+```
+
+Never expose raw sensitive data in employee list endpoints.
+
+---
+
+## 15. Biometric philosophy
+
+The application is vendor-neutral.
+
+The normal application stores:
+
+- biometric PIN / employee identifier
+- device assignment
+- RFID/card identifier
+- fingerprint enrollment status
+- face enrollment status
+
+It should not be treated as a biometric-template database.
+
+Actual biometric templates should remain within the supported terminal/vendor workflow unless a future architecture explicitly establishes a secure biometric service with appropriate controls.
+
+See:
+
+```text
+BIOMETRIC_INTEGRATION.md
+```
+
+for the device protocol.
+
+---
+
+## 16. Device integration
+
+Device authentication uses:
+
+```text
+X-Device-Serial
+X-Device-Key
+```
+
+The raw device API key is not stored in plaintext in the database. The stored value is a hash.
+
+### Single punch
+
+```http
+POST /api/v1/devices/punch
+```
+
+Typical event:
+
+```json
+{
+  "biometricPin": "1001",
+  "punchTime": "2026-09-16T09:12:00+05:30",
+  "punchType": "auto",
+  "verifyMode": "fingerprint",
+  "externalEventId": "DEVICE123-00004567"
+}
+```
+
+### Batch punch
+
+The device API accepts up to 500 punches per request for offline synchronization.
+
+### Heartbeat
+
+```http
+POST /api/v1/devices/heartbeat
+```
+
+The server records the latest heartbeat.
+
+The device list considers a device without a heartbeat for more than five minutes offline.
+
+### Device key rotation
+
+Owner/Admin can rotate a device key.
+
+When rotated:
+
+- new key is returned once
+- old key becomes invalid
+- action is audited
+
+### Hardware compatibility
+
+Do not claim ZKTeco/eSSL/Hikvision/Suprema/etc. compatibility simply because the generic protocol exists.
+
+A hardware model needs a vendor-specific adapter/agent/protocol bridge.
+
+---
+
+## 17. Attendance engine
+
+The attendance engine is split between:
+
+```text
+server/services/attendance_service.js
+server/services/device_service.js
+server/routes/attendance_routes.js
+```
+
+### Basic flow
+
+```text
+Punch arrives
+   |
+Resolve employee by tenant + biometric PIN/employee code
+   |
+Validate timestamp
+   |
+Handle overnight-day assignment
+   |
+Deduplicate punch
+   |
+Insert punch_logs
+   |
+Load day's punches
+   |
+Evaluate shift
+   |
+Upsert daily_attendance
+   |
+Emit realtime events
+```
+
+### Timestamp behavior
+
+- Past timestamps are accepted for offline sync.
+- Timestamps more than five minutes in the future are rejected.
+- Attendance day is determined in IST rather than blindly using UTC date.
+
+### Day evaluation
+
+The engine can determine:
+
+```text
+Off
+Present
+Late
+Half Day
+Absent
+```
+
+It calculates:
+
+- first-in
+- last-out
+- effective minutes
+- expected minutes
+- overtime minutes
+- late minutes
+- half-day state
+
+### Shift behavior
+
+Shift schedules are stored as JSON in `shifts.schedule`.
+
+A schedule can describe each day:
+
+```json
+{
+  "mon": {"working": true, "start": "09:00", "end": "18:00"},
+  "sun": {"working": false}
+}
+```
+
+### Grace period
+
+Late detection uses the configured shift grace period.
+
+### Overnight shifts
+
+The engine has explicit logic for assigning after-midnight punches to the preceding work date when an overnight shift is configured.
+
+Do not rewrite the date logic without testing overnight scenarios.
+
+### Duplicate punches
+
+Preferred device behavior:
+
+```text
+stable externalEventId
+```
+
+This gives idempotency across device retries.
+
+Safety fallback:
+
+- same tenant
+- same device
+- same employee
+- same punch type
+- same verification mode
+- within five seconds
+
+can be recognized as a duplicate when no external event ID exists.
+
+---
+
+## 18. Attendance corrections
+
+Correction flow:
+
+```text
+Existing attendance
+   |
+Employee/manager/admin requests proposed checkout
+   |
+correction_requested = TRUE
+   |
+Reviewer approves
+   |
+last_out updated
+   |
+effective/overtime recomputed
+   |
+correction_request cleared
+```
+
+Important separation-of-duties rule:
+
+> The person who requested an attendance correction cannot approve the same correction.
+
+Requester and reviewer are stored.
+
+Do not remove this rule.
+
+---
+
+## 19. Leave management
+
+Leave is policy-driven.
+
+Current default policies:
+
+| Policy | Paid | Annual allowance | Deduct balance |
+|---|---|---:|---|
+| Sick Leave | Yes | 12 | Yes |
+| Casual Leave | Yes | 10 | Yes |
+| Paid Leave | Yes | 15 | Yes |
+| Unpaid Leave | No | 0 | No |
+
+These are code defaults, not a statement of statutory employment law.
+
+### Leave policy configuration
+
+Policies support:
+
+- name
+- paid/unpaid
+- annual allowance
+- maximum consecutive days
+- approval requirement
+- balance deduction
+- carry-forward
+- carry-forward maximum
+- applicability: all or selected employees
+- effective-from date
+- effective-to date
+- active/disabled state
+
+Owner controls policy creation/update/disable and balance adjustments.
+
+### Leave applicability
+
+Two modes:
+
+```text
+all
+selected
+```
+
+For selected policies, employee assignments are stored in:
+
+```text
+leave_policy_assignments
+```
+
+The selected employee list must not silently disappear when reading settings.
+
+### Leave balances
+
+Current balance structure:
+
+```text
+employee
+  +
+policy
+  +
+leave year
+      |
+allocated
+used
+adjustment
+remaining
+overdue/overdrawn
+```
+
+### Carry forward
+
+For a carry-forward policy:
+
+```text
+previous allocation
++ previous adjustment
+- previous used
+= available previous balance
+
+carry-forward amount
+= min(available previous balance, carry_forward_max)
+```
+
+Then:
+
+```text
+new allocation
+= annual allowance + carry-forward amount
+```
+
+### Legacy leave balance compatibility
+
+The older `employees.leave_balances` JSON field still exists for compatibility.
+
+The leave policy system uses normalized `leave_balances` records as the newer model while preserving synchronization/compatibility logic for legacy data.
+
+Do not delete legacy support without checking the regression suite and migration strategy.
+
+### Leave approval effects
+
+Approved leave affects:
+
+- leave request status
+- leave balance usage where applicable
+- attendance status (`On Leave`)
+- payroll interpretation
+
+These transitions need to remain consistent.
+
+### Leave date rules
+
+Leave dates are strict calendar dates.
+
+The day count must match the inclusive range.
+
+Example:
+
+```text
+01/09 through 03/09 = 3 days
+```
+
+### Half-day leave
+
+Current leave-calendar logic does not support half-day leave as a leave request type. Half-day remains an attendance state.
+
+Do not describe half-day leave as complete unless this has actually been implemented.
+
+---
+
+## 20. Payroll
+
+Payroll is currently an **attendance-based salary calculation system**, not a complete statutory Indian payroll engine.
+
+Primary file:
+
+```text
+server/routes/payroll_routes.js
+```
+
+### Calculation inputs
+
+Payroll looks at:
+
+- active employees
+- base salary
+- employee shift schedule
+- scheduled working days
+- attendance
+- approved leave
+- unpaid leave
+- incomplete attendance
+- overtime minutes
+
+### Current calculation model
+
+Conceptually:
+
+```text
+base salary
+- attendance-based deductions
+- unpaid absence impact
+- incomplete attendance impact
++ overtime pay
+= final salary
+```
+
+The current implementation uses the employee base salary, working-day count, attendance state, and overtime calculation. Overtime currently uses a simplified multiplier model.
+
+### Payroll flags
+
+Rows can be flagged for issues such as:
+
+- more than two absences
+- incomplete attendance
+- excessive overtime
+
+### Payroll approval
+
+Approval is owner/admin controlled.
+
+The approval flow uses transaction/row locking to protect concurrency.
+
+### Payroll finalization
+
+Finalization locks the payroll period and prevents casual modification afterward.
+
+### Important limitation
+
+Do not market the current payroll as a complete Indian statutory payroll engine.
+
+Missing/unfinished statutory domains include, depending on product requirements:
+
+- PF rules
+- ESI rules
+- professional tax by state
+- TDS
+- statutory ceilings/rates
+- returns/challans
+- compliance reporting
+
+Those must be implemented and validated separately.
+
+---
+
+## 21. Branch management
+
+Branches are tenant-scoped.
+
+A branch contains:
+
+- name
+- code
+- address
+- active status
+
+Employees and devices can reference a branch.
+
+Branch code is unique inside a tenant.
+
+Inactive branches should not be assignable to new employee/device relationships where validation requires an active branch.
+
+---
+
+## 22. Team and access management
+
+Users are different from employees.
+
+```text
+users
+=
+people who log into the management application
+```
+
+```text
+employees
+=
+workers whose attendance/payroll is managed
+```
+
+An employee does not automatically become an application user.
+
+Customer user roles are:
+
+```text
+Owner
+Admin
+Manager
+Viewer
+```
+
+Platform user:
+
+```text
+SuperAdmin
+```
+
+Owner-only functions include sensitive configuration such as:
+
+- plan changes
+- leave policy administration
+- leave balance adjustments
+- certain team/role operations
+
+Do not assume "Admin" means "Owner."
+
+---
+
+## 23. SaaS SuperAdmin
+
+`/api/v1/saas/*` is protected by:
+
+```text
+verifyToken
++
+requireSuperAdmin
+```
+
+SaaS capabilities include:
+
+- platform-wide stats
+- tenant listing
+- manual tenant creation
+- tenant plan/configuration updates
+
+SuperAdmin is a platform role and does not represent a normal customer organization role.
+
+Tenant-scoped SuperAdmin operations use explicit target tenant selection rather than guessing a tenant from the SuperAdmin account.
+
+---
+
+## 24. Realtime behavior
+
+The application starts Socket.IO through:
+
+```text
+server/services/realtime_service.js
+```
+
+Important realtime event categories include:
+
+- punch received
+- attendance updated
+- device status updated
+
+The purpose is to keep operational UI responsive when biometric/device events arrive.
+
+Do not make the business system depend on Socket.IO delivery for correctness.
+
+Database state must remain authoritative.
+
+A reconnecting browser must be able to reconstruct state from normal REST APIs.
+
+---
+
+## 25. Audit logs
+
+Audit records are stored in:
+
+```text
+audit_logs
+```
+
+Typical fields:
+
+- tenant
+- user
+- action
+- entity type
+- entity ID
+- metadata
+- IP
+- timestamp
+
+Audit logs should record important state transitions, not every harmless page view.
+
+When adding a sensitive feature, ask:
+
+> "Would a company administrator need to know who changed this and when?"
+
+If yes, an audit event is probably appropriate.
+
+---
+
+## 26. Security model
+
+Current security layers include:
+
+### HTTP/API
+
+- security headers
+- CSP
+- frame denial
+- `nosniff`
+- Referrer-Policy
+- Permissions-Policy
+- COOP
+- DNS prefetch controls
+- HSTS in production
+
+### Authentication
+
+- signed JWT
+- HttpOnly browser session cookie
+- SameSite=Strict
+- auth version revocation
+- account state checks
+- role checks
+- tenant checks
+
+### Data
+
+- tenant-scoped queries
+- unique constraints
+- encrypted sensitive employee data
+- hashed device API keys
+- audit logging
+
+### Abuse prevention
+
+- API rate limiting
+- stricter protection for security-sensitive routes where implemented
+- employee/device quota guards
+
+### Current scaling limitation
+
+The rate limiter is intentionally process-local.
+
+This is acceptable for the current single-instance architecture but is not sufficient as the only rate-limiter state when horizontally scaling multiple application instances.
+
+A shared rate-limit store should be introduced before serious horizontal scaling.
+
+---
+
+## 27. Employee privacy and encryption rules
+
+`employee_privacy_service.js` uses AES-256-GCM.
+
+Encryption key source is:
+
+```text
+EMPLOYEE_DATA_ENCRYPTION_KEY
+```
+
+with existing fallback compatibility to configured authentication/session secrets.
+
+Production design should provide a dedicated encryption secret rather than relying on a broader authentication secret when possible.
+
+Encryption output contains:
+
+```text
+IV . authentication tag . ciphertext
+```
+
+as base64url parts.
+
+Important AI rule:
+
+> Never replace authenticated encryption with plain Base64, hashing, reversible home-made encoding, or unencrypted JSON just because it makes development easier.
+
+Hashing and encryption are different operations.
+
+---
+
+## 28. Seed and development database behavior
+
+Without `DATABASE_URL` / `DATABASE_URL_UNPOOLED`:
+
+```text
+pg-mem
+```
+
+is available for local testing.
+
+With a configured Postgres/Neon URL:
+
+```text
+real PostgreSQL
+```
+
+is used.
+
+The destructive SaaS seed is deliberately blocked when:
+
+- `NODE_ENV=production`
+- destructive seed flag is missing
+- PostgreSQL/Neon is configured
+
+This protects real databases from accidental demo reset.
+
+Never remove these guards.
+
+---
+
+## 29. Migrations
+
+`npm run migrate` calls:
+
+```text
+server/db/migrate.js
+```
+
+which invokes the migration function from:
+
+```text
+server/config/database.js
+```
+
+Migration sources:
+
+```text
+server/db/schema.sql
+server/db/employee_profile_schema.sql
+```
+
+Production PostgreSQL receives the full SQL.
+
+The in-memory path applies compatibility transformations because `pg-mem` does not implement every PostgreSQL feature exactly like real PostgreSQL.
+
+### AI rule
+
+When changing SQL:
+
+- verify PostgreSQL compatibility
+- verify pg-mem compatibility if tests depend on it
+- avoid PostgreSQL-only constructs in test paths unless the test harness intentionally accounts for them
+
+Do not "fix" a pg-mem issue by weakening real PostgreSQL behavior.
+
+---
+
+## 30. API route map
+
+The Express server registers:
+
+```text
+/api/v1/auth
+/api/v1/saas
+/api/v1/devices
+/api/v1/employees
+/api/v1/shifts
+/api/v1/attendance
+/api/v1/leave
+/api/v1/payroll
+/api/v1/reports
+/api/v1/dashboard
+/api/v1/company
+/api/v1/subscription
+/api/v1/branches
+/api/v1/users
+```
+
+Typical relationships:
+
+```text
+auth
+  -> establishes authenticated identity
+
+tenant_context
+  -> establishes tenant
+
+employees
+  -> employee/profile lifecycle
+
+devices
+  -> hardware registration + punch intake
+
+attendance
+  -> attendance operations/corrections/manual punches
+
+leave
+  -> policies + requests + balances
+
+payroll
+  -> attendance-to-pay calculation + approval/finalization
+
+subscription
+  -> plan and tenant subscription view/change
+
+branches
+  -> branch administration
+
+company
+  -> company settings
+
+users
+  -> team/access
+
+reports
+  -> reporting
+
+dashboard
+  -> summaries
+
+saas
+  -> platform SuperAdmin
+```
+
+---
+
+## 31. Important business invariants
+
+These must survive future development.
+
+### Tenant isolation
+
+A user must never retrieve another tenant's employee, attendance, leave, payroll, device, shift, branch, subscription, or audit data.
+
+### Employee identity
+
+Within one tenant:
+
+```text
+emp_code unique
+biometric_pin unique when set
+RFID unique when set
+```
+
+### Attendance identity
+
+Within one tenant:
+
+```text
+employee + work_date = one daily record
+```
+
+Multiple punches are stored separately in `punch_logs`.
+
+### Punch idempotency
+
+A device retry should not create duplicate attendance/punch events when the event ID is stable.
+
+### Date correctness
+
+Attendance day is based on the organization's intended IST behavior.
+
+Do not replace IST calculations with:
+
+```js
+new Date().toISOString().slice(0, 10)
+```
+
+without checking the business meaning.
+
+### Leave correctness
+
+Approved leave and balance usage must remain consistent.
+
+### Correction separation of duties
+
+Requester cannot approve own correction.
+
+### Payroll finalization
+
+A finalized period must not be silently recalculated or edited by normal CRUD endpoints.
+
+### Subscription enforcement
+
+An expired/canceled/unpaid/past-due tenant must not continue using protected tenant operations.
+
+### Sensitive data
+
+Raw sensitive information must not leak through list endpoints or unauthorized role responses.
+
+---
+
+## 32. Current test architecture
+
+The project uses several regression phases.
+
+### Phase 1
+
+Attendance baseline/regression.
+
+### Phase 2
+
+Integrity/security and cross-feature consistency checks.
+
+### Phase 3
+
+Payroll/leave/attendance regression.
+
+### Phase 4
+
+Security regression, including authentication/session behavior.
+
+### Phase 5
+
+Biometric/device integration regression.
+
+### Phase 6
+
+SaaS foundation regression.
+
+### Phase 7
+
+Leave-policy management and owner controls, including:
+
+- default policies
+- balance initialization
+- carry-forward
+- policy controls
+
+### Phase 8
+
+Employee profile/onboarding regression, including:
+
+- profile schema
+- sensitive private data encryption
+- masking
+- manager relationship
+- onboarding UI expectations
+
+### SaaS regression
+
+`tests/test_saas_backend.js` exercises the integrated tenant/fixture workflow and is intentionally isolated from configured production PostgreSQL.
+
+Do not skip the SaaS regression when changing cross-cutting business rules.
+
+---
+
+## 33. CI
+
+GitHub Actions workflow:
+
+```text
+.github/workflows/ci.yml
+```
+
+The workflow runs regression phases and the isolated SaaS regression on pushes and pull requests to `main`.
+
+Current CI philosophy:
+
+```text
+install
+  |
+phase 1
+phase 2
+phase 3
+phase 4
+phase 5
+phase 6
+phase 7
+phase 8
+  |
+SaaS isolated regression
+```
+
+A SaaS regression log is uploaded as an artifact when that stage fails.
+
+The test suite is intentionally fast enough for frequent development feedback.
+
+---
+
+## 34. Deployment
+
+Current deployment definition:
+
+```text
+render.yaml
+```
+
+Runtime:
+
+```text
+Node.js
+```
+
+Production expects:
+
+```text
+NODE_ENV=production
+DATABASE_URL=<production PostgreSQL/Neon URL>
+JWT_SECRET=<strong production secret>
+```
+
+Do not place real secrets in:
+
+- source code
+- README
+- MIND.md
+- tests
+- screenshots
+- Git history
+
+Render/hosting environment variables are the correct place for production secrets.
+
+---
+
+## 35. Environment variables
+
+Known configuration includes:
+
+```text
+DATABASE_URL
+JWT_SECRET
+JWT_EXPIRES_IN
+PORT
+DEBUG_SQL
+```
+
+Employee private data may use:
+
+```text
+EMPLOYEE_DATA_ENCRYPTION_KEY
+```
+
+Additional integration/service-specific variables may exist in future.
+
+Always inspect `.env.example` and source code before adding new configuration.
+
+---
+
+## 36. Important files and what to inspect first
+
+### `server/index.js`
+
+Start here to understand how the application is wired.
+
+### `server/config/database.js`
+
+Understand database connection, pg-mem fallback, and migrations.
+
+### `server/middleware/auth.js`
+
+Understand login token verification and role enforcement.
+
+### `server/middleware/tenant_context.js`
+
+Understand tenant resolution and subscription blocking.
+
+### `server/middleware/security.js`
+
+Understand security headers and rate limiting.
+
+### `server/middleware/quota_guard.js`
+
+Understand employee/device quota enforcement.
+
+### `server/middleware/device_auth.js`
+
+Understand biometric terminal authentication.
+
+### `server/routes/employee_routes.js`
+
+Understand employee CRUD, onboarding/profile, sensitive data, and biometric setup.
+
+### `server/routes/attendance_routes.js`
+
+Understand attendance listing, statistics, manual punches, and correction flow.
+
+### `server/services/attendance_service.js`
+
+Understand the pure shift/attendance evaluation logic.
+
+### `server/services/device_service.js`
+
+Understand the end-to-end punch ingestion pipeline.
+
+### `server/routes/leave_routes.js`
+
+Understand leave request and owner policy behavior.
+
+### `server/services/leave_policy_service.js`
+
+Understand policy defaults, applicability, balances, and carry-forward.
+
+### `server/routes/payroll_routes.js`
+
+Understand salary calculation, approval, and finalization.
+
+### `server/services/employee_privacy_service.js`
+
+Understand employee sensitive-data encryption/masking.
+
+### `server/services/plan_service.js`
+
+Understand product plans and quota limits.
+
+### `server/services/audit_service.js`
+
+Understand audit event persistence.
+
+### `server/services/realtime_service.js`
+
+Understand Socket.IO events.
+
+### `public/js/api.js`
+
+Understand browser authentication and API behavior.
+
+### `public/js/shell.js`
+
+Understand navigation and authenticated page shell.
+
+### `public/js/ui.js`
+
+Understand shared frontend error/loading/escaping behavior.
+
+### `server/db/schema.sql`
+
+Understand the data model.
+
+### `server/db/employee_profile_schema.sql`
+
+Understand the extended employee profile/private-data schema.
+
+### `BIOMETRIC_INTEGRATION.md`
+
+Understand the generic hardware protocol.
+
+### `README.md`
+
+Human-facing setup and production readiness summary.
+
+---
+
+## 37. Feature change workflow
+
+When implementing a meaningful feature, use this sequence.
+
+```text
+1. Define the behavior
+       |
+2. Identify affected tables
+       |
+3. Identify API route/service
+       |
+4. Identify frontend page
+       |
+5. Check permissions
+       |
+6. Implement database migration
+       |
+7. Implement backend logic
+       |
+8. Implement frontend
+       |
+9. Add regression tests
+       |
+10. Run targeted tests
+       |
+11. Run broader SaaS regression
+       |
+12. Review security/tenant isolation
+       |
+13. Update README/MIND if architecture changed
+       |
+14. Commit
+```
+
+For complex cross-module features, do not jump directly to frontend work.
+
+---
+
+## 38. How to add a new field safely
+
+For a new employee field, ask:
+
+1. Is it normal profile data or sensitive data?
+2. Should it live on `employees` or `employee_profiles`?
+3. Does it need encryption?
+4. Who can read it?
+5. Who can modify it?
+6. Does it affect payroll?
+7. Does it affect attendance?
+8. Does it need a unique constraint?
+9. Does it belong in reports?
+10. Should it be audit logged?
+11. Does the API need list + profile variants?
+12. Does the field require a migration?
+13. Does CI need a new regression test?
+
+Do not simply add an HTML input and stop.
+
+---
+
+## 39. How to add a new API endpoint
+
+Use the normal pattern:
+
+```text
+router.use(verifyToken, tenantContext);
+```
+
+Then apply a narrower role rule where appropriate:
+
+```text
+requireRoles(...)
+```
+
+Then:
+
+1. validate request
+2. resolve/validate tenant-owned foreign keys
+3. execute tenant-scoped query
+4. audit where appropriate
+5. return a clear error
+6. test both authorized and unauthorized cases
+
+Do not trust client-supplied tenant IDs.
+
+---
+
+## 40. How to add a new database relationship
+
+For relationships such as:
+
+```text
+employee -> branch
+employee -> manager
+employee -> device
+```
+
+validate the foreign object belongs to the same tenant.
+
+A valid UUID is not enough.
+
+The correct check is conceptually:
+
+```sql
+WHERE id = $1
+AND tenant_id = $tenant
+```
+
+For branch/device/manager objects, also apply the relevant active/status rule.
+
+---
+
+## 41. Error-handling rules
+
+Errors should be:
+
+- specific enough for UI feedback
+- safe enough not to reveal secrets/internal SQL
+- consistent with HTTP status semantics
+
+Typical status use:
+
+```text
+400 = invalid request
+401 = unauthenticated/invalid session
+403 = authenticated but forbidden/inactive subscription
+404 = tenant-owned object not found
+409 = business conflict/duplicate
+413 = oversized batch
+500 = unexpected server error
+```
+
+Do not return raw stack traces or database credentials to browsers.
+
+Server logs may include technical details, but never log sensitive employee credentials/identity values.
+
+---
+
+## 42. Current known limitations / unfinished production areas
+
+These are intentionally documented so an AI does not mistake them for completed work.
+
+### Billing
+
+Real payment provider + webhook lifecycle is still required.
+
+### Statutory payroll
+
+Complete Indian PF/ESI/PT/TDS and statutory payroll behavior is not yet implemented.
+
+### Shared rate limiting
+
+Current rate limiting is process-local. A distributed/shared store is needed before multi-instance horizontal scaling.
+
+### Real biometric hardware
+
+A vendor/model-specific adapter still needs to be implemented and validated for each hardware family.
+
+### Full live browser E2E
+
+Automated live interactive Render browser testing is not the same as the local regression suite. Perform real browser/device workflows before broad customer onboarding.
+
+### Half-day leave
+
+Not a complete leave-request feature. Half-day exists as an attendance state.
+
+### Employee document storage
+
+The employee profile currently has a document checklist/state model; full secure document upload/object-storage lifecycle is a separate capability.
+
+---
+
+## 43. Things an AI must never assume
+
+Do not assume:
+
+- every employee is an application login user
+- every employee has a biometric device
+- every employee has a shift
+- every branch is active
+- every leave policy applies to everyone
+- leave balance is always stored only in the legacy JSON field
+- payroll is statutory payroll
+- a device is compatible with a vendor because it can send HTTP
+- the current UTC date is the organization's attendance date
+- a 401 on every page should redirect to login
+- SuperAdmin is equivalent to Owner
+- frontend visibility is security
+- a UUID proves tenant ownership
+- Socket.IO delivery is required for data integrity
+- a single-instance in-memory rate limiter is safe for arbitrary horizontal scaling
+
+---
+
+## 44. High-risk change list
+
+Treat these files/areas as high-risk:
+
+```text
+server/middleware/auth.js
+server/middleware/tenant_context.js
+server/middleware/security.js
+server/config/database.js
+server/db/schema.sql
+server/db/employee_profile_schema.sql
+server/routes/attendance_routes.js
+server/routes/employee_routes.js
+server/routes/leave_routes.js
+server/routes/payroll_routes.js
+server/services/attendance_service.js
+server/services/device_service.js
+server/services/leave_policy_service.js
+server/services/employee_privacy_service.js
+public/js/api.js
+```
+
+Changes here should normally be accompanied by tests.
+
+---
+
+## 45. Recommended debugging order
+
+When something fails:
+
+### Login failure
+
+Check:
+
+```text
+auth_routes.js
+auth.js
+public/login.html
+public/js/api.js
+JWT_SECRET
+cookie behavior
+auth_version
+```
+
+### Page redirects to login
+
+Check whether the API really returned 401.
+
+Then inspect:
+
+```text
+Api.req()
+loadCurrentUser()
+verifyToken()
+tenantContext()
+```
+
+### Employee cannot be created
+
+Check:
+
+```text
+quota_guard
+employee_routes
+foreign-key validation
+unique employee code
+unique biometric PIN
+employee profile initialization
+```
+
+### Punch does not appear
+
+Check:
+
+```text
+device authentication
+device serial/key
+biometric PIN
+timestamp
+duplicate event ID
+employee status
+device_service
+attendance_service
+daily_attendance
+```
+
+### Attendance date is wrong
+
+Check:
+
+```text
+IST conversion
+overnight shift detection
+work_date
+punch timestamp
+```
+
+### Leave balance is wrong
+
+Check:
+
+```text
+leave policy
+selected employee assignment
+leave year
+carry-forward
+legacy leave_balances compatibility
+approved usage
+balance adjustment
+```
+
+### Payroll is wrong
+
+Check:
+
+```text
+employee base salary
+shift schedule
+scheduled days
+daily attendance
+approved leave
+unpaid leave
+overtime
+payroll approvals
+finalization state
+```
+
+---
+
+## 46. Documentation strategy
+
+Use documentation for different jobs:
+
+```text
+README.md
+    |
+    +--> setup
+    +--> quick architecture overview
+    +--> production checklist
+
+MIND.md
+    |
+    +--> deep system model
+    +--> AI coding rules
+    +--> invariants
+    +--> module relationships
+    +--> current limitations
+
+BIOMETRIC_INTEGRATION.md
+    |
+    +--> hardware protocol
+    +--> device authentication
+    +--> punch/heartbeat contracts
+```
+
+Do not turn README into a thousand-line implementation manual.
+
+Do not turn MIND into a changelog of every tiny bug fix.
+
+---
+
+## 47. Change log policy for this file
+
+Update `MIND.md` when one of these happens:
+
+- new major module
+- new database domain/table
+- authentication architecture changes
+- role/permission changes
+- tenant architecture changes
+- payroll model changes
+- leave balance/policy model changes
+- biometric integration architecture changes
+- employee privacy architecture changes
+- deployment architecture changes
+- important production limitation is resolved
+- important invariant changes
+
+Do not update it for:
+
+- typo fixes
+- button text changes
+- CSS polish
+- ordinary bug fixes that do not change architecture or business rules
+
+---
+
+## 48. Final AI checklist before committing
+
+Before declaring a significant change complete:
+
+### Architecture
+
+- [ ] Does the implementation fit the existing architecture?
+- [ ] Did I accidentally create duplicate business logic?
+- [ ] Is the source of truth clear?
+
+### Security
+
+- [ ] Is every tenant query scoped?
+- [ ] Are role checks correct?
+- [ ] Are sensitive fields protected?
+- [ ] Did I avoid logging secrets?
+- [ ] Did I preserve authentication behavior?
+
+### Data
+
+- [ ] Is the migration backward-compatible?
+- [ ] Are unique/foreign-key constraints correct?
+- [ ] Are old records preserved?
+- [ ] Does pg-mem still work where required?
+
+### Business logic
+
+- [ ] Did I check attendance effects?
+- [ ] Did I check leave effects?
+- [ ] Did I check payroll effects?
+- [ ] Did I check subscription/quota effects?
+- [ ] Did I check audit requirements?
+
+### Frontend
+
+- [ ] Is the UI connected to the real API?
+- [ ] Is user data escaped?
+- [ ] Are loading/error states handled?
+- [ ] Does the correct role see/use the feature?
+
+### Testing
+
+- [ ] Targeted regression passes
+- [ ] Relevant phase test passes
+- [ ] SaaS regression passes
+- [ ] No new failing CI checks
+
+### Documentation
+
+- [ ] README changed when user-facing setup changed
+- [ ] MIND changed when architecture/business rules changed
+- [ ] No secrets added to documentation
+
+---
+
+## 49. Product direction
+
+The long-term product is intended to become a commercial workforce platform, not a demo.
+
+A mature version should eventually support:
+
+```text
+Customer onboarding
+      |
+Company setup
+      |
+Branches
+      |
+Employees
+      |
+Shift configuration
+      |
+Biometric device connection
+      |
+Daily attendance
+      |
+Leave policies
+      |
+Payroll
+      |
+Reports
+      |
+Employee self-service
+      |
+Subscription lifecycle
+      |
+Billing
+      |
+Compliance
+```
+
+Future development should favor:
+
+- correctness
+- tenant isolation
+- auditability
+- secure handling of employee data
+- operational reliability
+- simple customer workflows
+- backward-compatible evolution
+- tested business rules
+
+over adding large amounts of superficial UI.
+
+---
+
+## 50. One-sentence system definition
+
+When an AI needs a compact mental model, use this:
+
+> **Workforce Clarity is a multi-tenant workforce SaaS where organizations manage employees, shifts and branches; biometric/device events become tenant-scoped attendance; leave policies affect balances and attendance; attendance and approved leave feed an approval-controlled payroll workflow; subscriptions enforce tenant access and quotas; and sensitive employee identity/bank information is protected separately from ordinary employee profile data.**
+
+---
+
+## 51. Final rule
+
+**Do not optimize for "make the change work." Optimize for "make the change work without breaking tenant isolation, security, attendance integrity, leave balances, payroll correctness, biometric idempotency, or existing customer data."**
