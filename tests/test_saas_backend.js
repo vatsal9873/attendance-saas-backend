@@ -22,6 +22,7 @@ const employeeRoutes = require('../server/routes/employee_routes');
 const shiftRoutes = require('../server/routes/shift_routes');
 const attendanceRoutes = require('../server/routes/attendance_routes');
 const leaveRoutes = require('../server/routes/leave_routes');
+const payrollRoutes = require('../server/routes/payroll_routes');
 
 let server;
 let baseUrl;
@@ -35,7 +36,7 @@ async function api(endpoint, options = {}) {
     body: options.body ? JSON.stringify(options.body) : undefined
   });
   const data = await res.json().catch(() => null);
-  return { status: res.status, data };
+  return { status: res.status, data, setCookie: res.headers.get('set-cookie'), csp: res.headers.get('content-security-policy') };
 }
 
 function assert(condition, message) {
@@ -46,6 +47,7 @@ function assert(condition, message) {
 async function login(email, password) {
   const result = await api('/api/v1/auth/login', { method: 'POST', body: { email, password } });
   assert(result.status === 200, `Login succeeded for ${email}`);
+  assert(typeof result.setCookie === 'string' && result.setCookie.includes('wc_session='), `HttpOnly session cookie issued for ${email}`);
   return result.data;
 }
 
@@ -67,9 +69,15 @@ async function runTests() {
   app.use('/api/v1/shifts', shiftRoutes);
   app.use('/api/v1/attendance', attendanceRoutes);
   app.use('/api/v1/leave', leaveRoutes);
+  app.use('/api/v1/payroll', payrollRoutes);
 
   await new Promise(resolve => server.listen(PORT, resolve));
   baseUrl = `http://localhost:${PORT}`;
+
+  const cspProbe = await fetch(`${baseUrl}/login.html`);
+  const cspHeader = cspProbe.headers.get('content-security-policy') || '';
+  assert(cspHeader.includes("default-src 'self'"), 'Production CSP baseline is emitted');
+  assert(cspHeader.includes("frame-ancestors 'none'"), 'CSP blocks framing');
 
   console.log('\n[Test Step 1] Database migration & seed');
   await migrate();
@@ -184,18 +192,66 @@ async function runTests() {
   assert(leaveReq.status === 201, `Leave request is created (status ${leaveReq.status}): ${JSON.stringify(leaveReq.data)}`);
   assert(leaveReq.data.leaveRequest?.status === 'Pending', 'New leave request starts Pending');
 
+  const fractionalLeave = await api('/api/v1/leave', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${acme.token}` },
+    body: {
+      employeeId: tejas.id,
+      leaveType: 'Sick Leave',
+      startDate: '2026-09-20',
+      endDate: '2026-09-20',
+      daysCount: 0.5,
+      reason: 'Half-day must be represented through attendance, not leave calendar'
+    }
+  });
+  assert(fractionalLeave.status === 400, 'Leave API rejects fractional calendar-day requests');
+
   const approveRes = await api(`/api/v1/leave/${leaveReq.data.leaveRequest.id}/status`, {
     method: 'PATCH',
     headers: { Authorization: `Bearer ${acme.token}` },
     body: { status: 'Approved' }
   });
   assert(approveRes.status === 200, 'Pending leave can be approved');
+  const balanceRes = await query('SELECT leave_balances FROM employees WHERE id = $1', [tejas.id]);
+  const balanceRaw = balanceRes.rows[0].leave_balances;
+  const balance = typeof balanceRaw === 'string' ? JSON.parse(balanceRaw) : balanceRaw;
+  assert(Number(balance.sick.used) === 2, 'Approved paid sick leave consumes exactly two balance days');
 
   const attendanceOnLeave = await api('/api/v1/attendance/daily?date=2026-09-15', {
     headers: { Authorization: `Bearer ${acme.token}` }
   });
   const tejasAttendance = attendanceOnLeave.data.attendance.find(a => a.employee_id === tejas.id);
   assert(tejasAttendance?.status === 'On Leave', 'Approved leave creates On Leave attendance');
+
+  console.log('\n[Test Step 6] Payroll workflow');
+  const payrollPreview = await api('/api/v1/payroll?month=2026-09', {
+    headers: { Authorization: `Bearer ${acme.token}` }
+  });
+  assert(payrollPreview.status === 200, `Payroll preview returns 200: ${JSON.stringify(payrollPreview.data)}`);
+  assert(payrollPreview.data.rows.length === 2, 'Payroll preview contains both active Acme employees');
+  const tejasPayroll = payrollPreview.data.rows.find(r => r.employeeId === tejas.id);
+  assert(tejasPayroll && tejasPayroll.daysLeave >= 2, 'Payroll recognizes approved paid leave');
+  assert(Number(tejasPayroll.deductions) >= 0 && Number(tejasPayroll.finalSalary) >= 0, 'Payroll produces non-negative salary values');
+
+  const payrollApprove = await api('/api/v1/payroll/approve', {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${acme.token}` },
+    body: { month: '2026-09', employeeIds: [tejas.id], status: 'Ready' }
+  });
+  assert(payrollApprove.status === 200, `Payroll employee can be marked Ready: ${JSON.stringify(payrollApprove.data)}`);
+
+  const payrollRun = await api('/api/v1/payroll/run', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${acme.token}` },
+    body: { month: '2026-09' }
+  });
+  assert(payrollRun.status === 200, `Approved payroll can be finalized: ${JSON.stringify(payrollRun.data)}`);
+  assert(payrollRun.data.paidCount === 1, 'Only the Ready employee is finalized for payout');
+
+  const lockedPreview = await api('/api/v1/payroll?month=2026-09', {
+    headers: { Authorization: `Bearer ${acme.token}` }
+  });
+  assert(lockedPreview.status === 200 && lockedPreview.data.locked === true, 'Finalized payroll month is locked');
 
   console.log('\n========================================================');
   console.log(' SAFE SAAS BACKEND VERIFICATION SUITE PASSED');
