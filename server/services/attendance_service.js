@@ -160,7 +160,7 @@ function evaluateDayAttendance(shift, punches, dateStr) {
 }
 
 async function ensureDailyAttendanceForDate(tenantId, dateStr) {
-  if (!tenantId || !/^\\d{4}-\\d{2}-\\d{2}$/.test(String(dateStr || ''))) {
+  if (!tenantId || !/^\d{4}-\d{2}-\d{2}$/.test(String(dateStr || ''))) {
     throw new Error('tenantId and a valid YYYY-MM-DD date are required.');
   }
 
