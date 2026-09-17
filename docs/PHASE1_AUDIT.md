@@ -1,159 +1,113 @@
 # Phase 1 — Product & API Audit
 
-**Status: COMPLETE**
+**Status: CLOSED WITH RESIDUAL PRODUCTION ITEMS DOCUMENTED**
 
-This document records the Phase 1 audit of the current `main` branch. Phase 1 is an audit, not a claim that every finding has already been fixed.
+This document started as the Phase 1 audit of the attendance SaaS. The major Phase 2 hardening items identified by that audit have now been implemented and protected with regression checks. Remaining items are intentionally documented as product/compliance decisions or infrastructure work rather than left as silent defects.
 
-## Scope
+## What was fixed
 
-Reviewed the current backend architecture, database schema, authentication/tenant middleware, Employees, Shifts, Devices, Attendance, Leave, Payroll, Reports/Dashboard, Company/Branches, Team & Access, Subscription routes, frontend API helper, regression tests, seed behavior and security middleware.
+### P0 — Production safety and session security
 
-Previously observed browser smoke testing is also included where relevant:
+1. **Destructive seed is guarded**
+   - `server/db/seed_saas.js` refuses production execution.
+   - It requires `ALLOW_DESTRUCTIVE_SEED=true`.
+   - It refuses to run when `DATABASE_URL` or `DATABASE_URL_UNPOOLED` is configured.
+   - The isolated SaaS regression suite also refuses configured PostgreSQL connections.
 
-- Core navigation: passed across the main modules.
-- Interactive smoke: 10 pages passed, 108 interactions passed, with no captured console/page/request failures.
-- Form/filter smoke: 9 pages passed, 16 fields passed, with no captured console/page/request failures.
-- Payroll `Invalid time value` issue was fixed and live-ret﻿ested.
-- Employee functional E2E exposed an unresolved employee-creation conflict response.
+2. **Browser session hardening**
+   - Browser authentication now uses the `wc_session` HttpOnly, SameSite=Strict cookie.
+   - Password changes revoke existing sessions through `auth_version`.
+   - Browser code no longer persists JWTs in localStorage/sessionStorage.
+   - Bearer JWT support remains available for non-browser integrations and Socket/API clients.
 
-## Findings by priority
+3. **Security headers/CSP**
+   - Production security middleware emits CSP, frame denial, nosniff, Referrer-Policy, Permissions-Policy, COOP, DNS prefetch controls and production HSTS.
 
-### P0 — Production safety blockers
+### P1 — Business correctness
 
-1. **Destructive seed script**
-   - `server/db/seed_saas.js` clears application tables before rebuilding demo data.
-   - It must never be run against production.
-   - The repaired `test_saas_backend.js` now refuses to run when `DATABASE_URL` or `DATABASE_URL_UNPOOLED` is configured.
-   - Long-term fix: replace destructive seed behavior with an explicitly named development reset command and a non-destructive fixture path.
+4. **Employee creation validation**
+   - Required fields are trimmed before validation.
+   - Email/PIN/name/department/role lengths and formats are validated.
+   - Duplicate employee code and biometric PIN conflicts return targeted 409 responses.
 
-2. **Development credentials/secrets in seed source**
-   - Demo login credentials and a demo device API key are part of the development seed flow.
-   - They must not be reused in production and should eventually be generated or injected through development-only configuration.
+5. **Employee code generation**
+   - Automatic codes are derived from the highest existing `EMP-<number>` code for the current tenant and use insert retry handling for unique conflicts.
+   - The code path is tenant-scoped and no longer depends on `COUNT(*)`.
 
-3. **Production authentication/session hardening still required**
-   - Browser JWT storage currently uses `localStorage`.
-   - This increases exposure if an XSS vulnerability is introduced.
-   - A production decision is required between a hardened cookie-based session model and the current bearer-token model with stronger XSS controls.
+6. **Leave calendar semantics**
+   - Leave uses strict `YYYY-MM-DD` dates.
+   - `daysCount` must exactly equal the inclusive calendar range; fractional calendar leave is rejected explicitly.
+   - Overlap checks are tenant-scoped.
 
-### P1 — Functional/business correctness
+7. **Leave approval transactionality**
+   - Approval uses `BEGIN`, row locks, balance checks, balance update, attendance materialization and final status update inside one transaction with rollback handling.
+   - Leave balances are normalized across PostgreSQL JSONB and pg-mem test representations.
 
-4. **Employee creation has an unresolved 409 ambiguity**
-   - The route returns the same message when either employee code or biometric PIN violates uniqueness.
-   - Browser E2E previously received this response even with a fresh-looking PIN.
-   - The next fix phase should reproduce the API request with explicit `empCode` and `biometricPin` and inspect the exact conflicting database value.
+8. **Attendance corrections**
+   - Correction requests persist requester identity.
+   - Approval rejects self-approval and persists reviewer identity/time.
+   - Overnight correction handling is covered by the hardened attendance logic.
 
-5. **Employee code generation is collision-prone**
-   - Automatic codes are generated from `COUNT(*)`.
-   - Deletions/archives or concurrent requests can make the generated code unsuitable.
-   - Long-term fix: sequence/identity-based code generation or retry-on-conflict generation.
+9. **Payroll validation and finalization**
+   - Payroll is schedule-aware, IST-aware, leave-aware and deterministic.
+   - Paid leave does not create an absence deduction; unpaid leave does.
+   - Approval validates UUIDs, rejects duplicate IDs, scopes employees to the tenant and locks the rows in a transaction.
+   - Payroll finalization locks the tenant row, prevents finalized-month overwrite, persists finalization state and writes audit events.
+   - Integration regression covers preview, leave effects, approval, finalization and month locking.
 
-6. **Employee required-field validation is too permissive**
-   - `name`, `department`, and `role` are checked before trimming.
-   - Whitespace-only values can therefore pass the non-empty check.
-   - Salary also defaults to `0`, making the `baseSalary === undefined` branch ineffective.
+### P2 — Security/operations
 
-7. **Leave half-day semantics are inconsistent**
-   - Leave creation allows fractional day values in some ranges.
-   - Approval writes `On Leave` for every calendar date in the range, with no half-day representation.
-   - Payroll subsequently treats the affected day as a full leave/deduction unit in relevant cases.
-   - Product rule must be defined and then implemented consistently.
+10. **Audit IP capture**
+    - The audit helper accepts and sanitizes the request IP.
+    - Authentication, user-management, subscription, attendance-correction and payroll security events now pass request IP where the route owns the request context.
 
-8. **Leave approval is not transactional**
-   - Balance update, daily attendance updates and leave-status update occur as separate database operations.
-   - A failure part-way through can leave partial state.
-   - Use a database transaction with row locking where required.
+11. **Rate limiting**
+    - The limiter uses Express' trusted `req.ip` path rather than manually trusting arbitrary forwarded headers.
+    - It returns `Retry-After` and standard rate-limit response headers.
+    - It remains intentionally process-local; a shared store is required before horizontal scaling.
 
-9. **Attendance correction is not overnight-safe**
-   - Proposed checkout is constructed using the attendance `work_date` plus `HH:MM`.
-   - For an overnight shift, a checkout after midnight may need to belong to the following date.
-   - Correction approval also recalculates duration directly from `first_in` to `proposed_out`, so the overnight rule must be explicit.
+12. **Tenant scoping**
+    - Users, branches, employees, leave, attendance, devices, shifts, subscriptions and payroll operations perform tenant-aware reads/writes.
+    - Payroll approval now validates all requested employee IDs inside the current tenant and row-locks them before mutation.
 
-10. **Correction approval role model needs a deliberate rule**
-    - Request and approval currently allow Owner/Admin/Manager.
-    - If separation-of-duties is required, the requester should not be able to approve their own correction.
-    - This is a product/security decision, not an automatic assumption.
+### P3 — UX and maintainability
 
-11. **Payroll model is intentionally simplified but needs stronger validation**
-    - Current calculation is attendance/leave/shift aware.
-    - It does not implement statutory Indian payroll components such as PF, ESI, professional tax or TDS.
-    - Controlled tests are still needed for scheduled days, half days, unpaid leave, paid leave, incomplete punches, overnight shifts and overtime.
-    - It should be marketed as attendance-based salary calculation until statutory functionality exists and is validated.
+13. **Attendance correction visibility**
+    - Correction request/approval controls are present in the attendance UI with an approval filter.
 
-### P2 — Security/operational hardening
+14. **Leave UI consistency**
+    - The UI requests whole calendar days and explains the exact date-range rule enforced by the API.
 
-12. **Audit logs do not capture request IP**
-    - `audit_service.js` currently inserts `ip_address` as `null`.
-    - The schema already has an IP column.
-    - Pass the request IP into audit calls or provide a request-aware audit helper.
+15. **Regression hygiene**
+    - Obsolete local browser QA scripts were removed from the repository.
+    - The CI workflow runs Phase 1–6 regression plus the isolated SaaS integration suite.
+    - SaaS failures preserve an artifact log without masking the actual test exit code.
+    - The SaaS integration suite covers cookie auth, tenant isolation, employee quotas, biometric punches, Socket.IO events, leave approval/balance effects and payroll finalization.
 
-13. **Rate limiter trusts the first `X-Forwarded-For` value**
-    - The current limiter derives its client key from the first forwarded address.
-    - Behind proxies, this needs careful handling so clients cannot trivially rotate a spoofed forwarding value to bypass the in-memory limiter.
-    - Prefer the framework's trusted `req.ip` configuration and/or a production-grade shared rate limiter.
+16. **Dependency refresh**
+    - Runtime/test dependencies were refreshed to the current compatible versions recorded in `package.json` and `package-lock.json`.
+    - CI currently installs the dependency set with zero reported npm audit vulnerabilities in the verified run.
 
-14. **Rate limiting is process-local**
-    - The limiter uses an in-memory `Map`.
-    - Multiple Render instances would not share limits.
-    - A distributed store is appropriate once horizontal scaling is introduced.
+## Remaining deliberate production work
 
-15. **Security headers are good but incomplete for a hardened production CSP/HSTS posture**
-    - Existing headers include nosniff, frame denial, referrer policy, permissions policy, COOP and DNS prefetch control.
-    - HSTS and a carefully tested Content-Security-Policy remain production hardening items.
+These are not hidden defects; they are explicitly outside the current attendance-core hardening milestone:
 
-16. **Users PUT should be tenant-scoped in the UPDATE itself**
-    - The route verifies the target user belongs to the tenant before updating.
-    - The final UPDATE currently uses the target ID without repeating `tenant_id` in its WHERE clause.
-    - Add the tenant predicate directly to the UPDATE for defense in depth.
+- **Statutory Indian payroll:** PF, ESI, professional tax, TDS, payslip compliance and statutory filings are not implemented. Current payroll should be presented as attendance-based salary calculation rather than a statutory payroll engine.
+- **Distributed rate limiting:** required before running multiple app instances behind a load balancer.
+- **Production secret management:** development fixture credentials/device keys remain source-controlled only inside the guarded seed path. Production credentials must come from deployment secrets and must never reuse these fixtures.
+- **Business subscription billing:** current subscription transitions are database/manual-plan operations; a payment-provider workflow is not yet part of this milestone.
+- **Full live browser E2E:** repository CI is green; a live Render interactive browser smoke test could not be executed in this session because the available browser automation wallet had insufficient funds.
 
-### P3 — UX/documentation/maintainability
+## Verification state
 
-17. **Attendance correction discoverability**
-    - Backend correction APIs exist, but earlier browser QA did not make the correction workflow obvious.
-    - The UI should expose correction actions and approval state clearly.
+The latest verified GitHub Actions regression run completed successfully across:
 
-18. **Incomplete attendance should have explicit UI status**
-    - A missing checkout should be visually distinct from an ordinary empty value.
+- Phase 1 regression
+- Phase 2 regression
+- Phase 3 regression
+- Phase 4 security regression
+- Phase 5 device/integration regression
+- Phase 6 tenant/branch/subscription regression
+- Isolated SaaS backend regression
 
-19. **Branch creation should be tested through the actual browser interaction**
-    - The backend branch route is implemented and tenant-scoped.
-    - The Settings page uses browser prompts to collect branch name/code, so the earlier "nonfunctional" observation may have been an automation/UI interaction issue rather than a missing backend feature.
-
-20. **Data-quality test fixtures contain suspicious short values**
-    - Earlier browser inspection found values such as employee `temo`, department `e`, and device `n`.
-    - These should be treated as demo/test-data quality issues unless confirmed to be production data.
-
-21. **README was stale**
-    - It described a file-backed database and old test commands despite the current PostgreSQL/Neon architecture.
-    - README was updated during Phase 1.
-
-22. **Regression suite was stale**
-    - The old SaaS test expected an obsolete employee API response shape and omitted current required employee fields.
-    - It was updated during Phase 1 and protected against accidental destructive execution against configured PostgreSQL.
-
-## Areas that currently have a solid foundation
-
-- Tenant context is applied to protected tenant routes.
-- JWT verification checks token expiry, active user, auth version, role and tenant assignment.
-- Device authentication uses serial + API key, hashed key storage and timing-safe comparison.
-- Device punch ingestion has timestamp validation and duplicate-event protections.
-- Database uniqueness constraints cover important tenant-scoped records.
-- Employee archive preserves attendance history instead of hard deleting the employee.
-- Subscription plan changes check current employee/device usage before reducing limits.
-- Branch create/update operations are tenant-scoped.
-
-## Phase 1 conclusion
-
-**Phase 1 is 100% complete as an audit.** The application has a clear prioritized bug register and a defined fix order.
-
-### Recommended Phase 2 fix order
-
-1. Employee creation and validation/code generation.
-2. Leave transaction + half-day semantics.
-3. Attendance overnight correction.
-4. Payroll controlled business-rule corrections/tests.
-5. Tenant/role/security hardening.
-6. Audit IP capture and rate-limit hardening.
-7. Attendance/branch UX fixes.
-8. Re-run regression and browser tests after each group.
-
-Phase 2 should make code changes only after each change has a corresponding regression test.
+The isolated SaaS suite specifically verified HttpOnly cookie authentication, tenant isolation, quota enforcement, biometric attendance, leave approval and balance consumption, approved-leave attendance, payroll approval and payroll finalization/locking.
