@@ -14,6 +14,7 @@ const { io: ClientIO } = require('socket.io-client');
 const { migrate, query } = require('../server/config/database');
 const { seed } = require('../server/db/seed_saas');
 const realtime = require('../server/services/realtime_service');
+const { securityHeaders } = require('../server/middleware/security');
 
 const authRoutes = require('../server/routes/auth_routes');
 const saasRoutes = require('../server/routes/saas_routes');
@@ -58,6 +59,7 @@ async function runTests() {
   console.log('========================================================\n');
 
   const app = express();
+  app.use(securityHeaders);
   app.use(express.json());
   server = http.createServer(app);
   realtime.init(server);
@@ -74,7 +76,7 @@ async function runTests() {
   await new Promise(resolve => server.listen(PORT, resolve));
   baseUrl = `http://localhost:${PORT}`;
 
-  const cspProbe = await fetch(`${baseUrl}/login.html`);
+  const cspProbe = await fetch(`${baseUrl}/security-header-probe`);
   const cspHeader = cspProbe.headers.get('content-security-policy') || '';
   assert(cspHeader.includes("default-src 'self'"), 'Production CSP baseline is emitted');
   assert(cspHeader.includes("frame-ancestors 'none'"), 'CSP blocks framing');
