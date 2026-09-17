@@ -34,11 +34,7 @@ async function tenantContext(req, res, next) {
 
   try {
     const tenantRes = await query(
-      `SELECT t.id, t.status, t.plan_tier, t.max_employees, t.max_devices,
-              (SELECT s.status FROM subscriptions s WHERE s.tenant_id=t.id ORDER BY s.created_at DESC LIMIT 1) AS subscription_status,
-              (SELECT s.current_period_end FROM subscriptions s WHERE s.tenant_id=t.id ORDER BY s.created_at DESC LIMIT 1) AS current_period_end
-       FROM tenants t
-       WHERE t.id = $1`,
+      'SELECT id, status, plan_tier, max_employees, max_devices FROM tenants WHERE id = $1',
       [req.tenantId]
     );
     if (!tenantRes.rows.length) return res.status(404).json({ error: 'Tenant organization not found.' });
@@ -46,6 +42,16 @@ async function tenantContext(req, res, next) {
     if (tenant.status === 'suspended') return res.status(403).json({ error: 'This organization account is currently suspended.' });
     if (tenant.status === 'canceled') return res.status(403).json({ error: 'This organization subscription has been canceled.' });
 
+    const subscriptionRes = await query(
+      `SELECT status AS subscription_status, current_period_end
+       FROM subscriptions
+       WHERE tenant_id = $1
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      [req.tenantId]
+    );
+    const subscription = subscriptionRes.rows[0] || null;
+    Object.assign(tenant, subscription || {});
     const subscriptionError = subscriptionBlocked(tenant);
     if (subscriptionError) return res.status(403).json({ error: subscriptionError, code: 'SUBSCRIPTION_INACTIVE' });
 
