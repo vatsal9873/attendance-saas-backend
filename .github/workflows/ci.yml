@@ -47,6 +47,9 @@ jobs:
       - name: Phase 7 leave-policy regression
         run: npm run test:phase7
 
+      - name: Phase 8 employee-profile regression
+        run: npm run test:phase8
+
       - name: SaaS isolated regression
         id: saas
         shell: bash
