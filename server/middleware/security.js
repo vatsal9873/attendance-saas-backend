@@ -12,10 +12,7 @@ function rateLimit({ windowMs = 60_000, max = 60, keyPrefix = 'api', keyFn } = {
     const key = `${keyPrefix}:${(keyFn || getClientKey)(req)}`;
     const now = Date.now();
     let bucket = buckets.get(key);
-    if (!bucket || now - bucket.start >= windowMs) {
-      bucket = { start: now, count: 0 };
-      buckets.set(key, bucket);
-    }
+    if (!bucket || now - bucket.start >= windowMs) { bucket = { start: now, count: 0 }; buckets.set(key, bucket); }
     bucket.count += 1;
     res.setHeader('X-RateLimit-Limit', String(max));
     res.setHeader('X-RateLimit-Remaining', String(Math.max(0, max - bucket.count)));
@@ -40,11 +37,13 @@ function securityHeaders(req, res, next) {
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
   res.setHeader('X-DNS-Prefetch-Control', 'off');
+  // Render terminates HTTPS before forwarding to Node. HSTS is therefore safe to
+  // advertise only in production, never in local HTTP development.
+  if (process.env.NODE_ENV === 'production') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
   next();
 }
 
-function isUuid(value) {
-  return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
-}
-
+function isUuid(value) { return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value); }
 module.exports = { rateLimit, securityHeaders, isUuid };
