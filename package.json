@@ -15,7 +15,8 @@
     "test:phase4": "node tests/alpha_phase4.test.js",
     "test:phase5": "node tests/alpha_phase5.test.js",
     "test:phase6": "node tests/alpha_phase6.test.js",
-    "test:phase7": "node tests/alpha_phase7.test.js"
+    "test:phase7": "node tests/alpha_phase7.test.js",
+    "test:phase8": "node tests/alpha_phase8_employee_profile.test.js"
   },
   "dependencies": {
     "@neon/config": "^1.7.0",
