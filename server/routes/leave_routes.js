@@ -18,6 +18,20 @@ function parseDateOnly(value) {
 }
 function inclusiveDays(start, end) { return Math.round((end - start) / 86400000) + 1; }
 
+function normalizeLeaveBalances(value) {
+  if (!value) return {};
+  if (typeof value === 'object') return value;
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
 router.get('/', async (req, res) => {
   const { status, employeeId } = req.query;
   const conditions = ['l.tenant_id = $1'];
@@ -55,7 +69,8 @@ router.post('/', requireRoles('owner', 'admin', 'manager'), async (req, res) => 
 
     const key = BALANCE_KEYS[finalType];
     if (key) {
-      const balance = empRes.rows[0].leave_balances?.[key];
+      const balances = normalizeLeaveBalances(empRes.rows[0].leave_balances);
+      const balance = balances[key];
       const available = Number(balance?.total || 0) - Number(balance?.used || 0);
       if (finalDays > available) return res.status(400).json({ error: `Insufficient ${finalType} balance. Available: ${available} day(s).` });
     }
@@ -102,7 +117,7 @@ async function setStatus(req, res, status) {
           await client.query('ROLLBACK');
           return res.status(404).json({ error: 'Employee not found.' });
         }
-        const balances = empRes.rows[0].leave_balances || {};
+        const balances = normalizeLeaveBalances(empRes.rows[0].leave_balances);
         const item = balances[key] || { total: 0, used: 0 };
         const available = Number(item.total || 0) - Number(item.used || 0);
         if (Number(existing.days_count) > available) {
