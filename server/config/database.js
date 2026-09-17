@@ -80,9 +80,16 @@ async function migrate() {
   const sql = fs.readFileSync(schemaPath, 'utf8');
 
   console.log('[Migration] Applying schema.sql...');
-  // Strip out CREATE EXTENSION for pg-mem compatibility if needed
-  const sanitizedSql = isInMemory 
-    ? sql.replace(/CREATE EXTENSION IF NOT EXISTS "uuid-ossp";/gi, '')
+  // pg-mem does not execute anonymous PL/pgSQL DO blocks. Replace this
+  // PostgreSQL-only idempotent block with the equivalent one-time ALTER for
+  // the fresh in-memory test database while leaving production SQL unchanged.
+  const sanitizedSql = isInMemory
+    ? sql
+        .replace(/CREATE EXTENSION IF NOT EXISTS "uuid-ossp";/gi, '')
+        .replace(
+          /DO \$\$ BEGIN IF NOT EXISTS \(SELECT 1 FROM pg_constraint WHERE conname = 'devices_status_check'\) THEN ALTER TABLE devices ADD CONSTRAINT devices_status_check CHECK \(status IN \('online', 'offline'\)\); END IF; END \$\$;/gis,
+          "ALTER TABLE devices ADD CONSTRAINT devices_status_check CHECK (status IN ('online', 'offline'));"
+        )
     : sql;
 
   await p.query(sanitizedSql);
