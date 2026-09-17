@@ -76,7 +76,9 @@ async function getClient() {
 async function migrate() {
   const p = getPool();
   const schemaPath = path.join(__dirname, '..', 'db', 'schema.sql');
+  const profileSchemaPath = path.join(__dirname, '..', 'db', 'employee_profile_schema.sql');
   const sql = fs.readFileSync(schemaPath, 'utf8');
+  const profileSql = fs.readFileSync(profileSchemaPath, 'utf8');
 
   console.log('[Migration] Applying schema.sql...');
   // pg-mem has limited support for correlated INSERT...SELECT expressions.
@@ -93,6 +95,8 @@ async function migrate() {
     : sql;
 
   await p.query(sanitizedSql);
+  console.log('[Migration] Applying employee profile schema...');
+  await p.query(profileSql);
   console.log('[Migration] Database schema applied successfully.');
 }
 
