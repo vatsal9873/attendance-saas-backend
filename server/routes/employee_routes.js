@@ -496,15 +496,126 @@ router.put('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) =
   }
 });
 
-router.delete('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
+router.delete('/:id', requireRoles('owner', 'admin'), async (req, res) => {
   try {
+    const current = await query('SELECT status FROM employees WHERE id=$1 AND tenant_id=$2', [req.params.id, req.tenantId]);
+    if (!current.rows.length) return res.status(404).json({ error: 'Employee not found.' });
     const archiveRes = await query(`UPDATE employees SET status = 'Inactive', updated_at = NOW() WHERE id = $1 AND tenant_id = $2 RETURNING id, status`, [req.params.id, req.tenantId]);
     if (archiveRes.rows.length === 0) return res.status(404).json({ error: 'Employee not found.' });
+    if (current.rows[0].status !== 'Inactive') {
+      await query(
+        'INSERT INTO employee_status_history(tenant_id,employee_id,previous_status,new_status,reason,changed_by) VALUES($1,$2,$3,$4,$5,$6)',
+        [req.tenantId, req.params.id, current.rows[0].status, 'Inactive', 'Employee archived', req.user.id]
+      );
+    }
     await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'employee.archived', entityType: 'employee', entityId: archiveRes.rows[0].id, ipAddress: req.ip });
     res.json({ message: 'Employee archived successfully. Attendance history was preserved.', employee: archiveRes.rows[0] });
   } catch (err) {
     console.error('[Archive Employee Error]', err);
     res.status(500).json({ error: 'Failed to archive employee.' });
+  }
+});
+
+
+router.get('/:id/status-history', requireRoles('owner', 'admin', 'manager', 'viewer'), async (req, res) => {
+  try {
+    const employee = await query('SELECT id,name FROM employees WHERE id=$1 AND tenant_id=$2', [req.params.id, req.tenantId]);
+    if (!employee.rows.length) return res.status(404).json({ error: 'Employee not found.' });
+    const history = await query(
+      `SELECT h.id,h.previous_status,h.new_status,h.effective_at,h.reason,h.changed_by,u.name AS changed_by_name
+       FROM employee_status_history h LEFT JOIN users u ON u.id=h.changed_by
+       WHERE h.employee_id=$1 AND h.tenant_id=$2 ORDER BY h.effective_at DESC,h.created_at DESC`,
+      [req.params.id, req.tenantId]
+    );
+    res.json({ history: history.rows });
+  } catch (err) {
+    console.error('[Employee Status History Error]', err);
+    res.status(500).json({ error: 'Failed to fetch employee status history.' });
+  }
+});
+
+router.get('/:id/documents', requireRoles('owner', 'admin', 'manager', 'viewer'), async (req, res) => {
+  try {
+    const employee = await query('SELECT id,name FROM employees WHERE id=$1 AND tenant_id=$2', [req.params.id, req.tenantId]);
+    if (!employee.rows.length) return res.status(404).json({ error: 'Employee not found.' });
+    const documents = await query(
+      `SELECT id,document_type,original_name,mime_type,size_bytes,uploaded_by,created_at,updated_at
+       FROM employee_documents WHERE employee_id=$1 AND tenant_id=$2 ORDER BY created_at DESC`,
+      [req.params.id, req.tenantId]
+    );
+    res.json({ documents: documents.rows });
+  } catch (err) {
+    console.error('[Employee Documents List Error]', err);
+    res.status(500).json({ error: 'Failed to list employee documents.' });
+  }
+});
+
+router.post('/:id/documents', requireRoles('owner', 'admin'), async (req, res) => {
+  const documentType = String(req.body?.documentType || '').trim();
+  const rule = DOCUMENT_RULES[documentType];
+  if (!rule) return res.status(400).json({ error: 'Invalid document type.' });
+  const originalName = safeDocumentName(req.body?.fileName);
+  const mimeType = String(req.body?.mimeType || '').trim().toLowerCase();
+  if (!rule[1].includes(mimeType)) return res.status(400).json({ error: 'Unsupported document file type.' });
+  const encoded = normalizeDocumentBase64(req.body?.contentBase64);
+  if (!encoded) return res.status(400).json({ error: 'contentBase64 is required.' });
+  if (!/^[A-Za-z0-9+/=_-]+$/.test(encoded)) return res.status(400).json({ error: 'Invalid base64 document data.' });
+  let buffer;
+  try { buffer = Buffer.from(encoded, 'base64'); } catch { return res.status(400).json({ error: 'Invalid document content.' }); }
+  if (!buffer.length) return res.status(400).json({ error: 'Document is empty.' });
+  if (buffer.length > MAX_EMPLOYEE_DOCUMENT_BYTES) return res.status(413).json({ error: 'Employee documents are limited to 1.5 MB each.' });
+
+  try {
+    const employee = await query('SELECT id FROM employees WHERE id=$1 AND tenant_id=$2', [req.params.id, req.tenantId]);
+    if (!employee.rows.length) return res.status(404).json({ error: 'Employee not found.' });
+    const encryptedContent = encryptBuffer(buffer);
+    const inserted = await query(
+      `INSERT INTO employee_documents(tenant_id,employee_id,document_type,original_name,mime_type,size_bytes,encrypted_content,uploaded_by)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,document_type,original_name,mime_type,size_bytes,uploaded_by,created_at`,
+      [req.tenantId, req.params.id, documentType, originalName, mimeType, buffer.length, encryptedContent, req.user.id]
+    );
+    const profileRes = await query('SELECT documents_received FROM employee_profiles WHERE employee_id=$1', [req.params.id]);
+    const currentDocs = profileRes.rows[0]?.documents_received && typeof profileRes.rows[0].documents_received === 'object'
+      ? profileRes.rows[0].documents_received
+      : {};
+    currentDocs[documentType] = true;
+    await query('UPDATE employee_profiles SET documents_received=$1,updated_at=NOW() WHERE employee_id=$2', [JSON.stringify(currentDocs), req.params.id]);
+    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'employee.document_uploaded', entityType: 'employee_document', entityId: inserted.rows[0].id, metadata: { employeeId: req.params.id, documentType, sizeBytes: buffer.length }, ipAddress: req.ip });
+    res.status(201).json({ document: inserted.rows[0] });
+  } catch (err) {
+    console.error('[Employee Document Upload Error]', err);
+    res.status(500).json({ error: 'Failed to store employee document.' });
+  }
+});
+
+router.get('/:id/documents/:documentId/download', requireRoles('owner', 'admin'), async (req, res) => {
+  try {
+    const document = await query(
+      'SELECT original_name,mime_type,size_bytes,encrypted_content FROM employee_documents WHERE id=$1 AND employee_id=$2 AND tenant_id=$3',
+      [req.params.documentId, req.params.id, req.tenantId]
+    );
+    if (!document.rows.length) return res.status(404).json({ error: 'Document not found.' });
+    const buffer = decryptBuffer(document.rows[0].encrypted_content);
+    res.setHeader('Content-Type', document.rows[0].mime_type);
+    res.setHeader('Content-Length', String(buffer.length));
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(document.rows[0].original_name)}`);
+    res.send(buffer);
+  } catch (err) {
+    console.error('[Employee Document Download Error]', err);
+    res.status(500).json({ error: 'Failed to download employee document.' });
+  }
+});
+
+router.delete('/:id/documents/:documentId', requireRoles('owner', 'admin'), async (req, res) => {
+  try {
+    const document = await query('SELECT id,document_type FROM employee_documents WHERE id=$1 AND employee_id=$2 AND tenant_id=$3', [req.params.documentId, req.params.id, req.tenantId]);
+    if (!document.rows.length) return res.status(404).json({ error: 'Document not found.' });
+    await query('DELETE FROM employee_documents WHERE id=$1 AND tenant_id=$2', [req.params.documentId, req.tenantId]);
+    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'employee.document_deleted', entityType: 'employee_document', entityId:req.params.documentId, metadata:{ employeeId:req.params.id, documentType:document.rows[0].document_type }, ipAddress:req.ip });
+    res.status(204).end();
+  } catch (err) {
+    console.error('[Employee Document Delete Error]', err);
+    res.status(500).json({ error: 'Failed to delete employee document.' });
   }
 });
 
