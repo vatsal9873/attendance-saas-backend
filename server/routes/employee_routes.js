@@ -5,11 +5,12 @@ const { tenantContext } = require('../middleware/tenant_context');
 const { checkEmployeeQuota } = require('../middleware/quota_guard');
 const { audit } = require('../services/audit_service');
 const { formatISTTime } = require('../utils/istTime');
+const { encryptObject, decryptObject, maskPrivateData } = require('../services/employee_privacy_service');
 
 const router = express.Router();
 router.use(verifyToken, tenantContext);
 
-async function validateForeignKeys({ tenantId, shiftId, assignedDeviceId, branchId }) {
+async function validateForeignKeys({ tenantId, shiftId, assignedDeviceId, branchId, reportingManagerId, employeeId }) {
   if (shiftId) {
     const r = await query('SELECT id FROM shifts WHERE id = $1 AND tenant_id = $2', [shiftId, tenantId]);
     if (!r.rows.length) return 'Selected shift does not belong to this organization.';
@@ -22,17 +23,76 @@ async function validateForeignKeys({ tenantId, shiftId, assignedDeviceId, branch
     const r = await query('SELECT id FROM branches WHERE id = $1 AND tenant_id = $2 AND is_active = TRUE', [branchId, tenantId]);
     if (!r.rows.length) return 'Selected branch does not belong to this organization or is inactive.';
   }
+  if (reportingManagerId) {
+    if (employeeId && reportingManagerId === employeeId) return 'An employee cannot report to themselves.';
+    const r = await query("SELECT id FROM employees WHERE id = $1 AND tenant_id = $2 AND status = 'Active'", [reportingManagerId, tenantId]);
+    if (!r.rows.length) return 'Selected reporting manager does not belong to this organization or is inactive.';
+  }
   return null;
+}
+
+function cleanString(value, max = 255) {
+  if (value === undefined || value === null) return null;
+  const text = String(value).trim();
+  if (!text) return null;
+  return text.length <= max ? text : text.slice(0, max);
+}
+
+function nullableNumber(value, label, max = 999999999) {
+  if (value === undefined || value === null || value === '') return null;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0 || n > max) throw new Error(`${label} must be a non-negative number.`);
+  return n;
+}
+
+function validateDate(value, label) {
+  if (value === undefined || value === null || value === '') return null;
+  const text = String(value).trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) throw new Error(`${label} must use YYYY-MM-DD format.`);
+  const date = new Date(`${text}T00:00:00Z`);
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== text) throw new Error(`${label} is not a valid date.`);
+  return text;
+}
+
+function sanitizeDocuments(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const allowed = ['aadhaar', 'pan', 'bankProof', 'addressProof', 'appointmentLetter', 'offerLetter', 'educationProof', 'experienceProof', 'other'];
+  const out = {};
+  for (const key of allowed) out[key] = Boolean(value[key]);
+  return out;
+}
+
+function privatePayloadFromBody(body) {
+  const raw = {
+    aadhaar: cleanString(body.aadhaar, 40),
+    pan: cleanString(body.pan, 20)?.toUpperCase(),
+    uan: cleanString(body.uan, 30),
+    esicIp: cleanString(body.esicIp, 30),
+    bankName: cleanString(body.bankName, 255),
+    bankAccountHolderName: cleanString(body.bankAccountHolderName, 255),
+    bankAccountNumber: cleanString(body.bankAccountNumber, 50),
+    ifsc: cleanString(body.ifsc, 20)?.toUpperCase(),
+    bankBranch: cleanString(body.bankBranch, 255),
+    paymentMode: cleanString(body.paymentMode, 50),
+  };
+  if (raw.aadhaar && !/^\d{12}$/.test(raw.aadhaar.replace(/\D/g, ''))) throw new Error('Aadhaar must contain exactly 12 digits.');
+  if (raw.pan && !/^[A-Z0-9]{10}$/.test(raw.pan)) throw new Error('PAN must contain 10 alphanumeric characters.');
+  if (raw.uan && !/^\d{4,20}$/.test(raw.uan)) throw new Error('UAN must contain digits only.');
+  if (raw.ifsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(raw.ifsc)) throw new Error('Please provide a valid IFSC code.');
+  if (raw.paymentMode && !['bank_transfer', 'cash', 'cheque', 'upi', 'other'].includes(raw.paymentMode)) throw new Error('Invalid payment mode.');
+  return raw;
 }
 
 router.get('/', async (req, res) => {
   try {
     const employeesRes = await query(
-      `SELECT e.*, s.name AS shift_name, d.name AS assigned_device_name, b.name AS branch_name, b.code AS branch_code
+      `SELECT e.*, s.name AS shift_name, d.name AS assigned_device_name, b.name AS branch_name, b.code AS branch_code,
+              m.name AS reporting_manager_name
        FROM employees e
        LEFT JOIN shifts s ON e.shift_id = s.id
        LEFT JOIN devices d ON e.assigned_device_id = d.id
        LEFT JOIN branches b ON e.branch_id = b.id
+       LEFT JOIN employees m ON e.reporting_manager_id = m.id
        WHERE e.tenant_id = $1
        ORDER BY e.created_at DESC`,
       [req.tenantId]
@@ -119,7 +179,9 @@ router.post('/', requireRoles('owner', 'admin', 'manager'), checkEmployeeQuota, 
           [req.tenantId, finalEmpCode, name, email || null, phone || null, department, role,
            Number(baseSalary), shiftId || null, assignedDeviceId || null, finalPin, branchId || null]
         );
-        await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'employee.created', entityType: 'employee', entityId: insertRes.rows[0].id, ipAddress: req.ip });
+        const createdId = insertRes.rows[0].id;
+        await query('INSERT INTO employee_profiles(employee_id) VALUES($1) ON CONFLICT(employee_id) DO NOTHING', [createdId]);
+        await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'employee.created', entityType: 'employee', entityId: createdId, ipAddress: req.ip });
         return res.status(201).json({ employee: insertRes.rows[0] });
       } catch (err) {
         if (err.code !== '23505' || empCodeInput || biometricPinInput) throw err;
@@ -134,6 +196,154 @@ router.post('/', requireRoles('owner', 'admin', 'manager'), checkEmployeeQuota, 
     res.status(500).json({ error: 'Failed to create employee.' });
   }
 });
+
+router.get('/:id/profile', requireRoles('owner', 'admin', 'manager', 'viewer'), async (req, res) => {
+  try {
+    const employeeRes = await query(
+      `SELECT e.*, b.name AS branch_name, b.code AS branch_code, s.name AS shift_name, d.name AS assigned_device_name,
+              m.name AS reporting_manager_name
+       FROM employees e
+       LEFT JOIN branches b ON b.id=e.branch_id
+       LEFT JOIN shifts s ON s.id=e.shift_id
+       LEFT JOIN devices d ON d.id=e.assigned_device_id
+       LEFT JOIN employees m ON m.id=e.reporting_manager_id
+       WHERE e.id=$1 AND e.tenant_id=$2`,
+      [req.params.id, req.tenantId]
+    );
+    if (!employeeRes.rows.length) return res.status(404).json({ error: 'Employee not found.' });
+    const profileRes = await query('SELECT * FROM employee_profiles WHERE employee_id=$1', [req.params.id]);
+    const privateRes = await query('SELECT encrypted_payload FROM employee_private_data WHERE employee_id=$1', [req.params.id]);
+    const decrypted = privateRes.rows.length ? decryptObject(privateRes.rows[0].encrypted_payload) : {};
+    const isSensitiveAllowed = ['owner', 'admin'].includes(req.user.role) && String(req.query.includeSensitive) === 'true';
+    res.json({
+      employee: employeeRes.rows[0],
+      profile: profileRes.rows[0] || null,
+      private: isSensitiveAllowed ? decrypted : maskPrivateData(decrypted),
+      sensitiveIncluded: isSensitiveAllowed,
+    });
+  } catch (err) {
+    console.error('[Get Employee Profile Error]', err);
+    res.status(500).json({ error: 'Failed to fetch employee profile.' });
+  }
+});
+
+async function saveBasicProfile(req, res, allowSensitive) {
+  const body = req.body || {};
+  const employeeId = req.params.id;
+  const employeeRes = await query('SELECT id FROM employees WHERE id=$1 AND tenant_id=$2', [employeeId, req.tenantId]);
+  if (!employeeRes.rows.length) return res.status(404).json({ error: 'Employee not found.' });
+
+  const foreignKeyError = await validateForeignKeys({ tenantId: req.tenantId, reportingManagerId: body.reportingManagerId, employeeId });
+  if (foreignKeyError) return res.status(400).json({ error: foreignKeyError });
+
+  try {
+    const dateOfBirth = validateDate(body.dateOfBirth, 'Date of birth');
+    const nomineeDob = validateDate(body.nomineeDateOfBirth, 'Nominee date of birth');
+    const profile = {
+      dateOfBirth,
+      currentAddress: cleanString(body.currentAddress, 2000),
+      permanentAddress: cleanString(body.permanentAddress, 2000),
+      city: cleanString(body.city, 100),
+      state: cleanString(body.state, 100),
+      pincode: cleanString(body.pincode, 20),
+      country: cleanString(body.country, 100) || 'India',
+      monthlyCtc: nullableNumber(body.monthlyCtc, 'Monthly CTC'),
+      basicSalary: nullableNumber(body.basicSalary, 'Basic salary'),
+      hra: nullableNumber(body.hra, 'HRA'),
+      specialAllowance: nullableNumber(body.specialAllowance, 'Special allowance'),
+      variablePay: nullableNumber(body.variablePay, 'Variable pay'),
+      overtimeRate: nullableNumber(body.overtimeRate, 'Overtime rate'),
+      pfApplicable: Boolean(body.pfApplicable),
+      esicApplicable: Boolean(body.esicApplicable),
+      ptApplicable: Boolean(body.ptApplicable),
+      tdsApplicable: Boolean(body.tdsApplicable),
+      emergencyContactName: cleanString(body.emergencyContactName),
+      emergencyContactRelationship: cleanString(body.emergencyContactRelationship, 100),
+      emergencyContactPhone: cleanString(body.emergencyContactPhone, 50),
+      emergencyContactAlternatePhone: cleanString(body.emergencyContactAlternatePhone, 50),
+      emergencyContactAddress: cleanString(body.emergencyContactAddress, 2000),
+      nomineeName: cleanString(body.nomineeName),
+      nomineeRelationship: cleanString(body.nomineeRelationship, 100),
+      nomineeDateOfBirth: nomineeDob,
+      nomineePhone: cleanString(body.nomineePhone, 50),
+      nomineeAddress: cleanString(body.nomineeAddress, 2000),
+      nomineePercentage: nullableNumber(body.nomineePercentage, 'Nominee percentage', 100),
+      documentsReceived: sanitizeDocuments(body.documentsReceived),
+    };
+    if (profile.nomineePercentage !== null && profile.nomineePercentage > 100) throw new Error('Nominee percentage cannot exceed 100.');
+
+    await query(`
+      INSERT INTO employee_profiles(
+        employee_id,date_of_birth,current_address,permanent_address,city,state,pincode,country,
+        monthly_ctc,basic_salary,hra,special_allowance,variable_pay,overtime_rate,
+        pf_applicable,esic_applicable,pt_applicable,tds_applicable,
+        emergency_contact_name,emergency_contact_relationship,emergency_contact_phone,emergency_contact_alternate_phone,emergency_contact_address,
+        nominee_name,nominee_relationship,nominee_date_of_birth,nominee_phone,nominee_address,nominee_percentage,documents_received,updated_at
+      ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,NOW())
+      ON CONFLICT(employee_id) DO UPDATE SET
+        date_of_birth=EXCLUDED.date_of_birth,current_address=EXCLUDED.current_address,permanent_address=EXCLUDED.permanent_address,
+        city=EXCLUDED.city,state=EXCLUDED.state,pincode=EXCLUDED.pincode,country=EXCLUDED.country,
+        monthly_ctc=EXCLUDED.monthly_ctc,basic_salary=EXCLUDED.basic_salary,hra=EXCLUDED.hra,special_allowance=EXCLUDED.special_allowance,
+        variable_pay=EXCLUDED.variable_pay,overtime_rate=EXCLUDED.overtime_rate,pf_applicable=EXCLUDED.pf_applicable,
+        esic_applicable=EXCLUDED.esic_applicable,pt_applicable=EXCLUDED.pt_applicable,tds_applicable=EXCLUDED.tds_applicable,
+        emergency_contact_name=EXCLUDED.emergency_contact_name,emergency_contact_relationship=EXCLUDED.emergency_contact_relationship,
+        emergency_contact_phone=EXCLUDED.emergency_contact_phone,emergency_contact_alternate_phone=EXCLUDED.emergency_contact_alternate_phone,
+        emergency_contact_address=EXCLUDED.emergency_contact_address,nominee_name=EXCLUDED.nominee_name,nominee_relationship=EXCLUDED.nominee_relationship,
+        nominee_date_of_birth=EXCLUDED.nominee_date_of_birth,nominee_phone=EXCLUDED.nominee_phone,nominee_address=EXCLUDED.nominee_address,
+        nominee_percentage=EXCLUDED.nominee_percentage,documents_received=EXCLUDED.documents_received,updated_at=NOW()`,
+      [employeeId, profile.dateOfBirth, profile.currentAddress, profile.permanentAddress, profile.city, profile.state, profile.pincode, profile.country,
+       profile.monthlyCtc, profile.basicSalary, profile.hra, profile.specialAllowance, profile.variablePay, profile.overtimeRate,
+       profile.pfApplicable, profile.esicApplicable, profile.ptApplicable, profile.tdsApplicable,
+       profile.emergencyContactName, profile.emergencyContactRelationship, profile.emergencyContactPhone, profile.emergencyContactAlternatePhone, profile.emergencyContactAddress,
+       profile.nomineeName, profile.nomineeRelationship, profile.nomineeDateOfBirth, profile.nomineePhone, profile.nomineeAddress, profile.nomineePercentage, JSON.stringify(profile.documentsReceived)]
+    );
+
+    const employeeFields = {
+      personalEmail: cleanString(body.personalEmail, 255),
+      gender: cleanString(body.gender, 30),
+      employmentType: cleanString(body.employmentType, 50) || 'full_time',
+      reportingManagerId: body.reportingManagerId || null,
+      rfidCard: cleanString(body.rfidCard, 100),
+      fingerprintEnrollmentStatus: cleanString(body.fingerprintEnrollmentStatus, 30) || 'not_enrolled',
+      faceEnrollmentStatus: cleanString(body.faceEnrollmentStatus, 30) || 'not_enrolled',
+      weeklyOffDay: cleanString(body.weeklyOffDay, 20) || 'Sunday',
+      attendancePolicy: cleanString(body.attendancePolicy, 100),
+      latePolicy: cleanString(body.latePolicy, 100),
+      photoUrl: cleanString(body.photoUrl, 2000),
+    };
+    const sets = [];
+    const params = [];
+    for (const [key, value] of Object.entries(employeeFields)) {
+      const columns = {
+        personalEmail: 'personal_email', gender: 'gender', employmentType: 'employment_type', reportingManagerId: 'reporting_manager_id',
+        rfidCard: 'rfid_card', fingerprintEnrollmentStatus: 'fingerprint_enrollment_status', faceEnrollmentStatus: 'face_enrollment_status',
+        weeklyOffDay: 'weekly_off_day', attendancePolicy: 'attendance_policy', latePolicy: 'late_policy', photoUrl: 'photo_url',
+      };
+      params.push(value);
+      sets.push(`${columns[key]}=$${params.length}`);
+    }
+    params.push(employeeId, req.tenantId);
+    await query(`UPDATE employees SET ${sets.join(', ')}, updated_at=NOW() WHERE id=$${params.length - 1} AND tenant_id=$${params.length}`, params);
+
+    if (allowSensitive) {
+      const privatePayload = privatePayloadFromBody(body);
+      const encrypted = encryptObject(privatePayload);
+      await query(`INSERT INTO employee_private_data(employee_id,encrypted_payload,updated_at) VALUES($1,$2,NOW())
+                   ON CONFLICT(employee_id) DO UPDATE SET encrypted_payload=EXCLUDED.encrypted_payload,updated_at=NOW()`, [employeeId, encrypted]);
+    }
+
+    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'employee.profile.updated', entityType: 'employee', entityId: employeeId, ipAddress: req.ip });
+    const result = await query('SELECT * FROM employees WHERE id=$1 AND tenant_id=$2', [employeeId, req.tenantId]);
+    res.json({ employee: result.rows[0], sensitiveUpdated: Boolean(allowSensitive) });
+  } catch (err) {
+    if (err.code === '23505') return res.status(409).json({ error: 'An employee with that RFID card already exists in this organization.' });
+    console.error('[Update Employee Profile Error]', err);
+    res.status(400).json({ error: err.message || 'Failed to update employee profile.' });
+  }
+}
+
+router.put('/:id/profile', requireRoles('owner', 'admin'), (req, res) => saveBasicProfile(req, res, true));
+router.put('/:id/profile/basic', requireRoles('owner', 'admin', 'manager'), (req, res) => saveBasicProfile(req, res, false));
 
 router.put('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
   const fieldMap = {
