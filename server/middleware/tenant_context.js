@@ -23,9 +23,7 @@ async function tenantContext(req, res, next) {
 
   if (req.user.role === 'superadmin') {
     const overrideTenantId = req.headers['x-tenant-id'] || req.query.tenantId;
-    if (!overrideTenantId) {
-      return res.status(403).json({ error: 'A target tenant is required for this tenant-scoped operation.' });
-    }
+    if (!overrideTenantId) return res.status(403).json({ error: 'A target tenant is required for this tenant-scoped operation.' });
     if (!isUuid(String(overrideTenantId))) return res.status(400).json({ error: 'Invalid tenant ID.' });
     req.tenantId = String(overrideTenantId);
   } else {
@@ -37,15 +35,9 @@ async function tenantContext(req, res, next) {
   try {
     const tenantRes = await query(
       `SELECT t.id, t.status, t.plan_tier, t.max_employees, t.max_devices,
-              s.status AS subscription_status, s.current_period_end
+              (SELECT s.status FROM subscriptions s WHERE s.tenant_id=t.id ORDER BY s.created_at DESC LIMIT 1) AS subscription_status,
+              (SELECT s.current_period_end FROM subscriptions s WHERE s.tenant_id=t.id ORDER BY s.created_at DESC LIMIT 1) AS current_period_end
        FROM tenants t
-       LEFT JOIN LATERAL (
-         SELECT status, current_period_end
-         FROM subscriptions
-         WHERE tenant_id = t.id
-         ORDER BY created_at DESC
-         LIMIT 1
-       ) s ON TRUE
        WHERE t.id = $1`,
       [req.tenantId]
     );
