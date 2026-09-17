@@ -5,6 +5,7 @@ const { query } = require('../config/database');
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) throw new Error('JWT_SECRET environment variable is required.');
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d';
+const SESSION_COOKIE = 'wc_session';
 
 function generateToken(user) {
   return jwt.sign(
@@ -21,16 +22,35 @@ function generateToken(user) {
   );
 }
 
-async function verifyToken(req, res, next) {
-  const authHeader = req.headers['authorization'];
-  if (!authHeader) return res.status(401).json({ error: 'Authorization header missing' });
-  const parts = authHeader.trim().split(/\s+/);
-  if (parts.length !== 2 || parts[0] !== 'Bearer') {
-    return res.status(401).json({ error: 'Malformed authorization token. Expected "Bearer <token>"' });
+function getCookie(req, name) {
+  const raw = req.headers.cookie;
+  if (!raw) return null;
+  for (const part of raw.split(';')) {
+    const index = part.indexOf('=');
+    if (index < 0) continue;
+    const key = part.slice(0, index).trim();
+    if (key !== name) continue;
+    try { return decodeURIComponent(part.slice(index + 1)); } catch { return part.slice(index + 1); }
   }
+  return null;
+}
+
+function getTokenFromRequest(req) {
+  const authHeader = req.headers.authorization;
+  if (typeof authHeader === 'string' && authHeader.trim()) {
+    const parts = authHeader.trim().split(/\s+/);
+    if (parts.length === 2 && parts[0] === 'Bearer') return parts[1];
+    return null;
+  }
+  return getCookie(req, SESSION_COOKIE);
+}
+
+async function verifyToken(req, res, next) {
+  const token = getTokenFromRequest(req);
+  if (!token) return res.status(401).json({ error: 'Authentication required.' });
 
   try {
-    const decoded = jwt.verify(parts[1], JWT_SECRET);
+    const decoded = jwt.verify(token, JWT_SECRET);
     if (!decoded.id || !decoded.role) return res.status(401).json({ error: 'Invalid authentication token' });
 
     const userRes = await query(
@@ -80,4 +100,4 @@ function requireRoles(...allowedRoles) {
   };
 }
 
-module.exports = { JWT_SECRET, generateToken, verifyToken, requireSuperAdmin, requireRoles };
+module.exports = { JWT_SECRET, JWT_EXPIRES_IN, SESSION_COOKIE, generateToken, getCookie, verifyToken, requireSuperAdmin, requireRoles };
