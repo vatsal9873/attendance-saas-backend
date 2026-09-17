@@ -97,7 +97,8 @@ async function approvedUsageForBalance(tenantId, employeeId, policy, startYear, 
   return number(result.rows[0]?.used_days);
 }
 
-router.get('/settings', requireRoles('owner', 'admin'), async (req, res) => {
+// Read-only leave settings are available to all tenant roles; mutations below remain Owner-only.
+router.get('/settings', requireRoles('owner', 'admin', 'manager', 'viewer'), async (req, res) => {
   try { res.json(await ensureAndReadSettings(req.tenantId, yearOf())); }
   catch (err) { console.error('[Get Leave Settings Error]', err); res.status(500).json({ error: 'Failed to load leave settings.' }); }
 });
