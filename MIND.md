@@ -2640,3 +2640,6 @@ Phase 11 production-grade attendance hardening is complete.
 - Shared distributed rate limiting, payment webhooks, and statutory Indian payroll calculations remain outside Phases 9-11.
 
 Phases 9, 10, and 11 are now represented as historical checkpoints in this file. Source code/tests/deployed configuration remain authoritative.
+
+### CI maintenance note — Phase 11
+The existing Phase 2 correction test was updated to validate that a reviewer placeholder is persisted without depending on one specific PostgreSQL parameter number; the implementation now has additional correction-calculation fields and therefore legitimately uses a different parameter index.
