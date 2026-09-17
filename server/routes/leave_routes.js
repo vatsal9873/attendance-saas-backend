@@ -80,6 +80,12 @@ async function ensureAndReadSettings(tenantId, year) {
   ]);
   const policies = policiesRes.rows.map(mapPolicy);
   const assignmentSet = new Set(assignmentRes.rows.map(r => `${r.policy_id}:${r.employee_id}`));
+  const selectedIds = new Map();
+  for (const assignment of assignmentRes.rows) {
+    if (!selectedIds.has(assignment.policy_id)) selectedIds.set(assignment.policy_id, []);
+    selectedIds.get(assignment.policy_id).push(assignment.employee_id);
+  }
+  policies.forEach(policy => { policy.selectedEmployeeIds = selectedIds.get(policy.id) || []; });
   const balanceMap = new Map(balancesRes.rows.map(r => [`${r.employee_id}:${r.policy_id}`, r]));
   const usageMap = new Map();
   usageRes.rows.forEach(r => usageMap.set(`${r.employee_id}:${r.leave_policy_id || `name:${r.leave_type}`}`, number(r.used_days)));
