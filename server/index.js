@@ -10,26 +10,15 @@ const { securityHeaders, rateLimit } = require('./middleware/security');
 const app = express();
 const server = http.createServer(app);
 const PORT = process.env.PORT || 3000;
-
-// Initialize Socket.io real-time broadcasting
 realtime.init(server);
-
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(securityHeaders);
 app.use(express.json({ limit: '1mb' }));
 app.use('/api/v1', rateLimit({ windowMs: 60 * 1000, max: 300, keyPrefix: 'api' }));
 app.use(express.static(path.join(__dirname, '..', 'public')));
+app.use('/api/v1', (req, res, next) => { const originalJson = res.json.bind(res); res.json = body => originalJson(camelizeKeys(body)); next(); });
 
-// Every /api/v1/* response gets its Postgres snake_case columns converted to the
-// camelCase the frontend expects — applied once here rather than in every route file.
-app.use('/api/v1', (req, res, next) => {
-  const originalJson = res.json.bind(res);
-  res.json = (body) => originalJson(camelizeKeys(body));
-  next();
-});
-
-// ---------- MULTI-TENANT SAAS V1 API ----------
 app.use('/api/v1/auth', require('./routes/auth_routes'));
 app.use('/api/v1/saas', require('./routes/saas_routes'));
 app.use('/api/v1/devices', require('./routes/device_routes'));
@@ -48,8 +37,10 @@ app.use('/api/v1/users', require('./routes/users_routes'));
 async function startServer() {
   try {
     await dbConfig.migrate();
-    // isInMemory is only known after migrate() forces a connection.
-    if (dbConfig.isInMemory) await seed();
+    if (dbConfig.isInMemory) {
+      // The seed itself is guarded; local pg-mem startup must explicitly opt in.
+      if (process.env.ALLOW_DESTRUCTIVE_SEED === 'true') await seed();
+    }
     server.listen(PORT, () => {
       console.log(`Workforce Clarity backend running at http://localhost:${PORT}`);
       console.log('[SaaS Engine] Multi-Tenant PostgreSQL & WebSocket server active.');
@@ -59,5 +50,4 @@ async function startServer() {
     process.exitCode = 1;
   }
 }
-
 startServer();
