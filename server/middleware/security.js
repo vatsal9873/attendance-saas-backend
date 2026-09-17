@@ -1,9 +1,10 @@
-const crypto = require('crypto');
-
 const buckets = new Map();
+
 function getClientKey(req) {
-  const forwarded = req.headers['x-forwarded-for'];
-  return (typeof forwarded === 'string' ? forwarded.split(',')[0].trim() : null) || req.socket.remoteAddress || 'unknown';
+  // Express is configured with a trusted proxy in server/index.js, so req.ip is
+  // the appropriate client address. Do not trust an arbitrary X-Forwarded-For
+  // header directly because clients can spoof it when proxy configuration differs.
+  return req.ip || req.socket?.remoteAddress || 'unknown';
 }
 
 function rateLimit({ windowMs = 60_000, max = 60, keyPrefix = 'api', keyFn } = {}) {
@@ -27,7 +28,6 @@ function rateLimit({ windowMs = 60_000, max = 60, keyPrefix = 'api', keyFn } = {
   };
 }
 
-// Periodically remove expired buckets so a long-running process does not retain client keys forever.
 setInterval(() => {
   const cutoff = Date.now() - 15 * 60_000;
   for (const [key, bucket] of buckets) if (bucket.start < cutoff) buckets.delete(key);
