@@ -304,6 +304,7 @@ router.put('/approve', requireRoles('owner', 'admin'), async (req, res) => {
 router.post('/run', requireRoles('owner', 'admin'), async (req, res) => {
   const month = req.body?.month || getISTMonthStr();
   if (!/^\d{4}-\d{2}$/.test(String(month))) return res.status(400).json({ error: 'Invalid payroll month.' });
+  if (String(month) > getISTMonthStr()) return res.status(400).json({ error: 'Payroll cannot be finalized for a future month.' });
 
   let client;
   try {
