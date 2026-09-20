@@ -25,6 +25,7 @@ const apiJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'api.js
   assert(routes.includes('encryptObject(privatePayload)'));
   assert(routes.includes('maskPrivateData(decrypted)'));
   assert(routes.includes('reporting_manager_id'));
+  assert(routes.includes('row.work_date instanceof Date ? row.work_date.toISOString().slice(0, 10) : String(row.work_date).slice(0, 10)'), 'Employee last check-in handles PostgreSQL DATE strings and Date objects');
   assert(employeesPage.includes('Basic employee information'));
   assert(employeesPage.includes('Government, payroll & bank details'));
   assert(employeesPage.includes('Document checklist'));
