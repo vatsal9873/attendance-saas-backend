@@ -33,7 +33,7 @@ async function load() {
   const rows = currentRows.map(r => `
     <tr class="border-b border-slate-100 ${r.flagged ? 'bg-amber-50/40' : ''}">
       <td class="py-3 px-4">
-        <input type="checkbox" class="row-check" data-emp="${esc(r.employeeId)}" ${r.approvalStatus === 'Ready' ? 'checked' : ''} ${canApprove ? '' : 'disabled'} onchange="toggleOne(this)" />
+        <input type="checkbox" class="row-check" data-emp="${esc(r.employeeId)}" ${r.approvalStatus === 'Ready' ? 'checked' : ''} ${canApprove && !data.locked ? '' : 'disabled'} onchange="toggleOne(this)" />
       </td>
       <td class="py-3 px-4">
         <div class="font-medium text-slate-900">${esc(r.employeeName)}</div>
@@ -54,8 +54,8 @@ async function load() {
         <p class="text-sm text-slate-500">Only rows marked <b>Ready</b> are included in the paid total. Tick the checkbox once you've reviewed an employee's month.</p>
       </div>
       <div class="flex items-center gap-2">
-        <input id="month-input" type="month" value="${esc(selectedMonth)}" class="h-10 px-3 border border-slate-300 rounded-lg text-sm" />
-        <button id="run-payroll" onclick="runPayroll()" class="h-10 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg">${data.locked ? 'Re-run & Lock' : 'Run Payroll & Lock'}</button>
+        <input id="month-input" type="month" value="${esc(selectedMonth)}" max="${esc(currentMonth())}" class="h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+        ${canApprove ? `<button id="run-payroll" onclick="runPayroll()" ${data.locked ? 'disabled' : ''} class="h-10 px-4 text-white text-sm font-medium rounded-lg ${data.locked ? 'bg-slate-400 cursor-not-allowed' : 'bg-indigo-600 hover:bg-indigo-700'}">${data.locked ? 'Payroll Locked' : 'Run Payroll & Lock'}</button>` : ''}
       </div>
     </div>
 
@@ -70,14 +70,14 @@ async function load() {
       <table class="w-full text-left">
         <thead class="bg-slate-50 text-xs uppercase text-slate-500">
           <tr>
-            <th class="py-3 px-4"><input type="checkbox" id="select-all" ${canApprove ? '' : 'disabled'} onchange="toggleAll(this)" /></th>
+            <th class="py-3 px-4"><input type="checkbox" id="select-all" ${canApprove && !data.locked ? '' : 'disabled'} onchange="toggleAll(this)" /></th>
             <th class="py-3 px-4">Employee</th><th class="py-3 px-4">Base Salary</th><th class="py-3 px-4">Days Present</th><th class="py-3 px-4">Deductions</th><th class="py-3 px-4">Overtime</th><th class="py-3 px-4">Final Salary</th><th class="py-3 px-4">Status</th>
           </tr>
         </thead>
         <tbody>${rows || '<tr><td colspan="8" class="py-8 px-4 text-center text-sm text-slate-500">No active employees found for this payroll period.</td></tr>'}</tbody>
       </table>
     </div>
-    ${!canApprove ? '<p class="text-xs text-slate-400 mt-2">Only an Owner or Admin can mark payroll rows Ready.</p>' : ''}
+    ${!canApprove ? '<p class="text-xs text-slate-400 mt-2">Only an Owner or Admin can mark payroll rows Ready or run payroll.</p>' : data.locked ? '<p class="text-xs text-slate-400 mt-2">This payroll month is finalized and locked. Approval status can no longer be changed.</p>' : ''}
   `;
 
   const monthInput = document.getElementById('month-input');

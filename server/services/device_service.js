@@ -32,7 +32,7 @@ async function ingestPunch({ tenantId, deviceId, biometricPin, punchTime, punchT
   );
 
   if (empRes.rows.length === 0) {
-    throw new Error(`Employee with biometric PIN "${biometricPin}" not found in this organization.`);
+    throw new Error('Employee biometric credential was not found in this organization.');
   }
 
   const employee = empRes.rows[0];

@@ -78,8 +78,9 @@ const Api = (() => {
     if (res.status === 401) throw new Error('Not authenticated');
     if (!res.ok) throw new Error('Failed to load current user');
     const data = await res.json();
-    setSession(null, data.user);
-    return data.user;
+    const normalizedUser = data.user ? { ...data.user, role: data.user.role ? data.user.role.charAt(0).toUpperCase() + data.user.role.slice(1).toLowerCase() : data.user.role } : data.user;
+    setSession(null, normalizedUser);
+    return normalizedUser;
   }
 
   async function logout() {

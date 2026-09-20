@@ -135,7 +135,8 @@ router.get('/', async (req, res) => {
     const lastCheckInByEmployee = {};
     for (const row of lastPunchRes.rows) {
       if (!lastCheckInByEmployee[row.employee_id]) {
-        lastCheckInByEmployee[row.employee_id] = `${row.work_date.toISOString().slice(0, 10)} ${formatISTTime(row.first_in)}`;
+        const workDate = row.work_date instanceof Date ? row.work_date.toISOString().slice(0, 10) : String(row.work_date).slice(0, 10);
+        lastCheckInByEmployee[row.employee_id] = `${workDate} ${formatISTTime(row.first_in)}`;
       }
     }
     const employees = employeesRes.rows.map(e => {

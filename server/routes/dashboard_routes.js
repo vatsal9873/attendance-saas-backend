@@ -117,7 +117,7 @@ router.get('/summary', async (req, res) => {
       const d = new Date(todayAnchor);
       d.setUTCDate(d.getUTCDate() - i);
       const ds = d.toISOString().slice(0, 10);
-      const dayRows = trendRes.rows.filter(r => r.work_date.toISOString().slice(0, 10) === ds);
+      const dayRows = trendRes.rows.filter(r => (r.work_date instanceof Date ? r.work_date.toISOString().slice(0, 10) : String(r.work_date).slice(0, 10)) === ds);
       weeklyTrend.push({
         date: ds, label: dayLabels[getISTDayKey(d)],
         present: dayRows.filter(r => ['Present', 'Late', 'Half Day'].includes(r.status)).length,

@@ -44,11 +44,17 @@ router.get('/summary', async (req, res) => {
   }
 });
 
+function csvCell(value) {
+  const text = String(value ?? '');
+  const safe = typeof value === 'string' && /^[=+\-@]/.test(text) ? "'" + text : text;
+  return /[",\n\r]/.test(safe) ? '"' + safe.replace(/"/g, '""') + '"' : safe;
+}
+
 router.get('/export.csv', async (req, res) => {
   try {
     const rows = await computeSummaryRows(req.tenantId, req.query);
     const header = 'Employee,Emp Code,Department,Days Present,Days Absent,Days Late,Total Hours\n';
-    const lines = rows.map(r => [r.employeeName, r.empCode, r.department, r.daysPresent, r.daysAbsent, r.daysLate, r.totalHours].join(','));
+    const lines = rows.map(r => [r.employeeName, r.empCode, r.department, r.daysPresent, r.daysAbsent, r.daysLate, r.totalHours].map(csvCell).join(','));
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader('Content-Disposition', 'attachment; filename="attendance_report.csv"');
     res.send(header + lines.join('\n'));

@@ -61,13 +61,13 @@ async function load() {
         <form id="company-form" class="space-y-3">
           <div>
             <label class="text-xs text-slate-500 block mb-1">Company Name</label>
-            <input name="name" value="${esc(c.name)}" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+            <input name="name" value="${esc(c.name)}" ${canManageAccess ? "" : "disabled"} class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm ${canManageAccess ? "" : "bg-slate-50 text-slate-500"}" />
           </div>
           <div>
             <label class="text-xs text-slate-500 block mb-1">Billing Address</label>
-            <input name="billingAddress" value="${esc(c.billingAddress)}" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+            <input name="billingAddress" value="${esc(c.billingAddress)}" ${canManageAccess ? "" : "disabled"} class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm ${canManageAccess ? "" : "bg-slate-50 text-slate-500"}" />
           </div>
-          <button type="submit" class="h-10 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg">Save Changes</button>
+          ${canManageAccess ? '<button type="submit" class="h-10 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg">Save Changes</button>' : '<p class="text-xs text-slate-400">Only Owners and Admins can edit the company profile.</p>'}
           <p id="saved-msg" class="text-sm text-emerald-600 hidden">Saved ✓</p>
         </form>
       </div>

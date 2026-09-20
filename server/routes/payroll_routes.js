@@ -212,6 +212,7 @@ async function computeAllRows(tenantId, month) {
 
 router.get('/', async (req, res) => {
   const month = req.query.month || getISTMonthStr();
+  if (!/^\d{4}-\d{2}$/.test(String(month)) || String(month) > getISTMonthStr()) return res.status(400).json({ error: 'Payroll month must be the current month or a completed past month.' });
   try {
     const rows = await computeAllRows(req.tenantId, month);
     const ready = rows.filter(r => r.approvalStatus === 'Ready');
@@ -246,19 +247,31 @@ router.put('/approve', requireRoles('owner', 'admin'), async (req, res) => {
     await client.query('BEGIN');
     await client.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE', [req.tenantId]);
 
-    const placeholders = employeeIds.map((_, index) => `$${index + 2}`).join(',');
-    const valid = await client.query(
-      `SELECT id FROM employees
-       WHERE tenant_id=$1 AND status='Active' AND id IN (${placeholders})
-       FOR UPDATE`,
-      [req.tenantId, ...employeeIds]
+    const locked = await client.query(
+      "SELECT id FROM payroll_runs WHERE tenant_id=$1 AND period_month=$2 AND status='Finalized' FOR UPDATE",
+      [req.tenantId, month]
     );
-    if (valid.rows.length !== employeeIds.length) {
+    if (locked.rows.length) {
       await client.query('ROLLBACK');
-      return res.status(400).json({ error: 'One or more employees are invalid for this organization.' });
+      return res.status(409).json({ error: 'Payroll for this month is already finalized and locked.' });
     }
 
+    const validIds = [];
     for (const id of employeeIds) {
+      const valid = await client.query(
+        `SELECT id FROM employees
+         WHERE tenant_id=$1 AND status='Active' AND id=$2
+         FOR UPDATE`,
+        [req.tenantId, id]
+      );
+      if (!valid.rows.length) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'One or more employees are invalid for this organization.' });
+      }
+      validIds.push(valid.rows[0].id);
+    }
+
+    for (const id of validIds) {
       await client.query(
         `INSERT INTO payroll_approvals(tenant_id,employee_id,period_month,status,updated_at)
          VALUES($1,$2,$3,$4,NOW())
@@ -292,6 +305,7 @@ router.put('/approve', requireRoles('owner', 'admin'), async (req, res) => {
 router.post('/run', requireRoles('owner', 'admin'), async (req, res) => {
   const month = req.body?.month || getISTMonthStr();
   if (!/^\d{4}-\d{2}$/.test(String(month))) return res.status(400).json({ error: 'Invalid payroll month.' });
+  if (String(month) > getISTMonthStr()) return res.status(400).json({ error: 'Payroll cannot be finalized for a future month.' });
 
   let client;
   try {
