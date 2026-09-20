@@ -13,6 +13,7 @@ jobs:
     env:
       NODE_ENV: test
       ALLOW_DESTRUCTIVE_SEED: true
+      JWT_SECRET: phase12-ci-test-secret
     steps:
       - name: Checkout
         uses: actions/checkout@v4
