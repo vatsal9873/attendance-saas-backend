@@ -55,13 +55,15 @@ async function load(filter = 'all', date = selectedDate) {
   // transient break-service error must never prevent the core Attendance Records
   // table from rendering.
   let activeBreakEmployees = new Set();
+  let breakServiceAvailable = true;
   try {
     const breakData = await Api.get('/api/v1/attendance/breaks/active?date=' + encodeURIComponent(targetDate));
     activeBreakEmployees = new Set((breakData.breaks || []).map(b => String(b.employeeId || b.employee_id)));
   } catch (breakErr) {
+    breakServiceAvailable = false;
     console.warn('[Attendance] Break status unavailable:', breakErr);
   }
-  const showBreakControls = canManageBreaks() && targetDate === istToday();
+  const showBreakControls = breakServiceAvailable && canManageBreaks() && targetDate === istToday();
 
   const rows = data.attendance.slice(0, 60).map(a => {
     const employeeId = String(a.employeeId || a.employee_id || a.employee?.id || '');
