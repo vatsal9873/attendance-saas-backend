@@ -306,6 +306,13 @@ async function runTests() {
   });
   assert(lockedPreview.status === 200 && lockedPreview.data.locked === true, 'Finalized payroll month is locked');
 
+  const lockedPayrollApprove = await api('/api/v1/payroll/approve', {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${acme.token}` },
+    body: { month: '2026-09', employeeIds: [tejas.id], status: 'Pending' }
+  });
+  assert(lockedPayrollApprove.status === 409, 'Finalized payroll cannot have approval status changed');
+
   console.log('\n[Test Step 7] Subscription lifecycle enforcement');
   await query("UPDATE subscriptions SET current_period_end = NOW() - INTERVAL '1 day' WHERE tenant_id = $1", [acme.user.tenantId]);
   const expiredTenantAccess = await api('/api/v1/employees', {
