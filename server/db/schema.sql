@@ -133,3 +133,18 @@ INSERT INTO leave_policies(tenant_id,name,paid,annual_allowance,max_consecutive_
 SELECT t.id,'Paid Leave',TRUE,15,NULL,TRUE,TRUE,FALSE,0,'all',CURRENT_DATE,TRUE FROM tenants t WHERE NOT EXISTS(SELECT 1 FROM leave_policies p WHERE p.tenant_id=t.id AND p.name='Paid Leave');
 INSERT INTO leave_policies(tenant_id,name,paid,annual_allowance,max_consecutive_days,requires_approval,deducts_balance,carry_forward,carry_forward_max,applicability,effective_from,is_active)
 SELECT t.id,'Unpaid Leave',FALSE,0,NULL,TRUE,FALSE,FALSE,0,'all',CURRENT_DATE,TRUE FROM tenants t WHERE NOT EXISTS(SELECT 1 FROM leave_policies p WHERE p.tenant_id=t.id AND p.name='Unpaid Leave');
+
+CREATE TABLE IF NOT EXISTS attendance_breaks (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    employee_id UUID NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    work_date DATE NOT NULL,
+    started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    ended_at TIMESTAMPTZ,
+    started_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    ended_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT attendance_break_end_after_start CHECK (ended_at IS NULL OR ended_at >= started_at)
+);
+CREATE INDEX IF NOT EXISTS idx_attendance_breaks_tenant_date ON attendance_breaks(tenant_id, work_date, started_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS unique_active_employee_break ON attendance_breaks(tenant_id, employee_id) WHERE ended_at IS NULL;
