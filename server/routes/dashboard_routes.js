@@ -35,7 +35,7 @@ function getDayKeyFromDateStr(dateStr) {
 }
 
 function timeStringToMinutes(timeStr) {
-  const match = /^(\\d{2}):(\\d{2})$/.exec(String(timeStr || ''));
+  const match = /^(\d{2}):(\d{2})$/.exec(String(timeStr || ''));
   if (!match) return 0;
   return Number(match[1]) * 60 + Number(match[2]);
 }
