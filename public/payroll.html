@@ -54,7 +54,7 @@ async function load() {
         <p class="text-sm text-slate-500">Only rows marked <b>Ready</b> are included in the paid total. Tick the checkbox once you've reviewed an employee's month.</p>
       </div>
       <div class="flex items-center gap-2">
-        <input id="month-input" type="month" value="${esc(selectedMonth)}" class="h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+        <input id="month-input" type="month" value="${esc(selectedMonth)}" max="${esc(currentMonth())}" class="h-10 px-3 border border-slate-300 rounded-lg text-sm" />
         ${canApprove ? `<button id="run-payroll" onclick="runPayroll()" ${data.locked ? 'disabled' : ''} class="h-10 px-4 text-white text-sm font-medium rounded-lg ${data.locked ? 'bg-slate-400 cursor-not-allowed' : 'bg-indigo-600 hover:bg-indigo-700'}">${data.locked ? 'Payroll Locked' : 'Run Payroll & Lock'}</button>` : ''}
       </div>
     </div>
