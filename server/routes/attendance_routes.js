@@ -156,4 +156,110 @@ router.post('/manual-punch', requireRoles('owner', 'admin', 'manager'), async (r
   } catch (err) { console.error('[Manual Punch Error]', err); res.status(400).json({ error: err.message }); }
 });
 
+router.get('/breaks/active', async (req, res) => {
+  const dateStr = String(req.query.date || getISTDateStr());
+  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(dateStr)) return res.status(400).json({ error: 'Invalid date.' });
+  try {
+    const result = await query(
+      `SELECT b.id, b.employee_id, b.work_date, b.started_at, e.name AS employee_name, e.emp_code
+       FROM attendance_breaks b
+       JOIN employees e ON e.id = b.employee_id
+       WHERE b.tenant_id = $1 AND b.work_date = $2 AND b.ended_at IS NULL
+       ORDER BY b.started_at ASC`,
+      [req.tenantId, dateStr]
+    );
+    res.json({ breaks: result.rows.map(row => ({
+      id: row.id,
+      employeeId: row.employee_id,
+      workDate: row.work_date,
+      startedAt: row.started_at,
+      employee: { name: row.employee_name, empCode: row.emp_code }
+    })) });
+  } catch (err) {
+    console.error('[Get Active Breaks Error]', err);
+    res.status(500).json({ error: 'Failed to fetch active breaks.' });
+  }
+});
+
+router.post('/break/start', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
+  const employeeId = String(req.body?.employeeId || '').trim();
+  if (!employeeId) return res.status(400).json({ error: 'employeeId is required.' });
+  const dateStr = getISTDateStr();
+
+  try {
+    const employeeRes = await query(
+      `SELECT e.id, e.name, e.emp_code, e.status, a.status AS attendance_status, a.first_in, a.last_out
+       FROM employees e
+       LEFT JOIN daily_attendance a ON a.employee_id = e.id AND a.tenant_id = e.tenant_id AND a.work_date = $2
+       WHERE e.id = $1 AND e.tenant_id = $3
+       LIMIT 1`,
+      [employeeId, dateStr, req.tenantId]
+    );
+    if (!employeeRes.rows.length) return res.status(404).json({ error: 'Employee not found.' });
+    const employee = employeeRes.rows[0];
+    if (employee.status !== 'Active') return res.status(400).json({ error: 'Only active employees can start a break.' });
+    if (!employee.first_in || employee.last_out) return res.status(400).json({ error: 'Employee must have an active attendance session before starting a break.' });
+    if (['Absent', 'On Leave', 'Off'].includes(employee.attendance_status)) return res.status(400).json({ error: 'Employee is not currently present.' });
+
+    const existing = await query(
+      'SELECT id FROM attendance_breaks WHERE tenant_id = $1 AND employee_id = $2 AND ended_at IS NULL LIMIT 1',
+      [req.tenantId, employeeId]
+    );
+    if (existing.rows.length) return res.status(409).json({ error: 'Employee is already on break.' });
+
+    const result = await query(
+      `INSERT INTO attendance_breaks (tenant_id, employee_id, work_date, started_at, started_by)
+       VALUES ($1, $2, $3, NOW(), $4)
+       RETURNING id, employee_id, work_date, started_at`,
+      [req.tenantId, employeeId, dateStr, req.user.id]
+    );
+    await audit({
+      tenantId: req.tenantId, userId: req.user.id, action: 'attendance.break_started',
+      entityType: 'attendance_break', entityId: result.rows[0].id,
+      metadata: { employeeId, workDate: dateStr }, ipAddress: req.ip
+    });
+    res.status(201).json({ break: result.rows[0] });
+  } catch (err) {
+    console.error('[Start Break Error]', err);
+    if (err.code === '23505') return res.status(409).json({ error: 'Employee is already on break.' });
+    res.status(500).json({ error: 'Failed to start break.' });
+  }
+});
+
+router.post('/break/end', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
+  const employeeId = String(req.body?.employeeId || '').trim();
+  if (!employeeId) return res.status(400).json({ error: 'employeeId is required.' });
+
+  try {
+    const active = await query(
+      `SELECT b.id, b.employee_id, b.work_date, b.started_at
+       FROM attendance_breaks b
+       JOIN employees e ON e.id = b.employee_id
+       WHERE b.tenant_id = $1 AND b.employee_id = $2 AND b.ended_at IS NULL
+         AND e.status = 'Active'
+       ORDER BY b.started_at DESC LIMIT 1`,
+      [req.tenantId, employeeId]
+    );
+    if (!active.rows.length) return res.status(404).json({ error: 'No active break found for this employee.' });
+
+    const result = await query(
+      `UPDATE attendance_breaks
+       SET ended_at = NOW(), ended_by = $1
+       WHERE id = $2 AND tenant_id = $3 AND ended_at IS NULL
+       RETURNING id, employee_id, work_date, started_at, ended_at`,
+      [req.user.id, active.rows[0].id, req.tenantId]
+    );
+    if (!result.rows.length) return res.status(409).json({ error: 'Break was already ended. Refresh and try again.' });
+    await audit({
+      tenantId: req.tenantId, userId: req.user.id, action: 'attendance.break_ended',
+      entityType: 'attendance_break', entityId: result.rows[0].id,
+      metadata: { employeeId, workDate: result.rows[0].work_date }, ipAddress: req.ip
+    });
+    res.json({ break: result.rows[0] });
+  } catch (err) {
+    console.error('[End Break Error]', err);
+    res.status(500).json({ error: 'Failed to end break.' });
+  }
+});
+
 module.exports = router;

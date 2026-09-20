@@ -2643,3 +2643,44 @@ Phases 9, 10, and 11 are now represented as historical checkpoints in this file.
 
 ### CI maintenance note — Phase 11
 The existing Phase 2 correction test was updated to validate that a reviewer placeholder is persisted without depending on one specific PostgreSQL parameter number; the implementation now has additional correction-calculation fields and therefore legitimately uses a different parameter index.
+
+
+## Phase 12 Checkpoint — Desktop Attendance Overview
+
+Phase 12 adds a functional desktop attendance overview to the Dashboard, based on the requested reference layout. The overview is data-driven rather than decorative and exposes Total, Present, Absent, Half Day, Late Comers, Early leaving, On Break, On leave, Miss Punch, plus a Detailed Attendance View link.
+
+### Phase 12 implementation
+- Dashboard summary now returns an `attendanceOverview` object for the current IST work date.
+- Active employees are the source for Total.
+- Present, Late, Half Day, Absent, and On Leave are derived from `daily_attendance` statuses; Half Day also honors `is_half_day`.
+- Early leaving compares a completed checkout against the assigned shift's scheduled end, including overnight shifts.
+- Miss Punch is a present employee with an IN punch but no OUT punch after the scheduled shift end has passed.
+- On Break is backed by a new `attendance_breaks` table with tenant isolation, audit records, and a unique active-break constraint per employee.
+- Owner/Admin/Manager users can start/end an employee break from the Attendance page; the dashboard counts active breaks for today.
+- Break state is separate from punch attendance so a break does not corrupt first-in/last-out/effective-hours calculations.
+- Detailed Attendance View links to the existing Attendance Records page.
+
+### Phase 12 files
+- `server/db/schema.sql` — attendance break persistence and indexes.
+- `server/routes/dashboard_routes.js` — attendance overview calculation and dashboard response.
+- `server/routes/attendance_routes.js` — active-break, start-break, and end-break APIs with audit logging.
+- `public/dashboard.html` — desktop attendance overview UI.
+- `public/attendance.html` — break controls for current-day attendance.
+- `tests/alpha_phase12_dashboard.test.js` — pure metric, overnight, UI, schema, and route regression checks.
+- `.github/workflows/ci.yml` — Phase 12 regression added to CI.
+
+### Phase 12 invariants
+- Dashboard metrics are tenant-scoped through the existing authentication and tenant middleware.
+- Only Active employees are included in Total and active-break counting.
+- An employee cannot have more than one active break at a time.
+- Break start requires an active attendance session and cannot be started for an absent, on-leave, off-day, or already-clocked-out employee.
+- Break start/end actions are role-protected and audited.
+- Overnight shift end calculations remain IST-aware.
+- Existing attendance/punch calculations remain unchanged by break tracking.
+
+### Phase 12 testing
+- Added `npm run test:phase12` regression coverage for the metric categories, early leaving, miss punch, overnight shift-end calculation, dashboard labels/data binding, break APIs, and schema constraints.
+- Full CI continues to run Phase 1 through Phase 11, Phase 12, and SaaS isolation regression.
+
+### Next UI direction
+Phase 12 is desktop-first. Responsive/mobile redesign is intentionally a separate next step after the desktop attendance overview is verified.

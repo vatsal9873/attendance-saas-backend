@@ -24,15 +24,29 @@ const statusColors = {
 };
 
 let selectedDate = '';
+function istToday() { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()); }
+function canManageBreaks() { return ['owner','admin','manager'].includes(String(Api.user()?.role || '').toLowerCase()); }
+
 async function load(filter = 'all', date = selectedDate) {
   const el = document.getElementById('page-content');
   const params = new URLSearchParams();
   if (filter && filter !== 'all') params.set('filter', filter);
   if (date) params.set('date', date);
   const data = await Api.get('/api/v1/attendance?' + params.toString());
+  const targetDate = date || istToday();
+  const breakData = await Api.get('/api/v1/attendance/breaks/active?date=' + encodeURIComponent(targetDate));
+  const activeBreakEmployees = new Set((breakData.breaks || []).map(b => String(b.employeeId || b.employee_id)));
+  const showBreakControls = canManageBreaks() && targetDate === istToday();
 
-  const rows = data.attendance.slice(0, 60).map(a => `
-    <tr class="border-b border-slate-100 hover:bg-slate-50">
+  const rows = data.attendance.slice(0, 60).map(a => {
+    const employeeId = String(a.employeeId || a.employee_id || '');
+    const activeBreak = activeBreakEmployees.has(employeeId);
+    const breakButton = showBreakControls && employeeId && a.firstIn && !a.lastOut && !['Absent','On Leave','Off'].includes(a.status)
+      ? (activeBreak
+        ? `<button onclick="endBreak('${employeeId}')" class="text-xs text-amber-700 font-medium">End Break</button>`
+        : `<button onclick="startBreak('${employeeId}')" class="text-xs text-cyan-700 font-medium">Start Break</button>`)
+      : '';
+    return `<tr class="border-b border-slate-100 hover:bg-slate-50">
       <td class="py-3 px-4">
         <div class="font-medium text-slate-900">${esc(a.employee ? a.employee.name : 'Unknown')}</div>
         <div class="text-xs text-slate-400">${esc(a.employee ? a.employee.empCode : '')} · ${esc(a.employee ? a.employee.department : '')}</div>
@@ -43,11 +57,12 @@ async function load(filter = 'all', date = selectedDate) {
       <td class="py-3 px-4 text-sm text-slate-600">${a.effectiveMinutes ? Math.floor(a.effectiveMinutes/60)+'h '+(a.effectiveMinutes%60)+'m' : '—'}</td>
       <td class="py-3 px-4"><span class="text-xs px-2 py-0.5 rounded-full ${statusColors[a.status] || 'bg-slate-100 text-slate-500'}">${esc(a.status)}</span>${a.isHalfDay ? ' <span class="text-[10px] text-amber-600 font-medium">½ day</span>' : ''}</td>
       <td class="py-3 px-4 text-right">
-        ${a.correctionRequested
+        ${breakButton}${breakButton && (a.correctionRequested || (!a.lastOut && a.status === 'Present')) ? '<span class="mx-2 text-slate-200">|</span>' : ''}${a.correctionRequested
           ? `<button onclick="approveCorrection('${a.id}')" class="text-xs text-indigo-600 font-medium">Approve Correction</button>`
           : (!a.lastOut && a.status === 'Present' ? `<button onclick="requestCorrection('${a.id}')" class="text-xs text-slate-500 font-medium">Fix missing out-punch</button>` : '')}
       </td>
-    </tr>`).join('');
+    </tr>`;
+  }).join('');
 
   el.innerHTML = `
     <div class="flex items-center justify-between mb-6">
@@ -68,7 +83,7 @@ async function load(filter = 'all', date = selectedDate) {
     <div class="bg-white border border-slate-200 rounded-xl overflow-hidden overflow-x-auto">
       <table class="w-full text-left">
         <thead class="bg-slate-50 text-xs uppercase text-slate-500">
-          <tr><th class="py-3 px-4">Employee</th><th class="py-3 px-4">Date</th><th class="py-3 px-4">First In</th><th class="py-3 px-4">Last Out</th><th class="py-3 px-4">Hours</th><th class="py-3 px-4">Status</th><th class="py-3 px-4"></th></tr>
+          <tr><th class="py-3 px-4">Employee</th><th class="py-3 px-4">Date</th><th class="py-3 px-4">First In</th><th class="py-3 px-4">Last Out</th><th class="py-3 px-4">Hours</th><th class="py-3 px-4">Status</th><th class="py-3 px-4">Actions</th></tr>
         </thead>
         <tbody>${rows || '<tr><td colspan="7" class="py-6 text-center text-slate-400">No records match this filter.</td></tr>'}</tbody>
       </table>
@@ -78,6 +93,22 @@ async function load(filter = 'all', date = selectedDate) {
   document.querySelectorAll('.filter-btn').forEach(b => {
     if (b.dataset.f === (filter || 'all')) { b.classList.add('bg-indigo-600','text-white'); b.classList.remove('bg-white','border','border-slate-300','text-slate-600'); }
   });
+}
+
+async function startBreak(employeeId) {
+  try {
+    await Api.post('/api/v1/attendance/break/start', { employeeId });
+    UI.toast('Break started.');
+    await load('all', selectedDate);
+  } catch (err) { UI.toast(err.message, 'error'); }
+}
+
+async function endBreak(employeeId) {
+  try {
+    await Api.post('/api/v1/attendance/break/end', { employeeId });
+    UI.toast('Break ended.');
+    await load('all', selectedDate);
+  } catch (err) { UI.toast(err.message, 'error'); }
 }
 
 async function requestCorrection(id) {
