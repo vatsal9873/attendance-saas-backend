@@ -3,6 +3,7 @@ const { query } = require('../config/database');
 const { verifyToken } = require('../middleware/auth');
 const { tenantContext } = require('../middleware/tenant_context');
 const { getISTDateStr, getISTDayKey, formatISTTime } = require('../utils/istTime');
+const { ensureDailyAttendanceForDate } = require('../services/attendance_service');
 
 const router = express.Router();
 router.use(verifyToken, tenantContext);
@@ -95,6 +96,7 @@ router.get('/summary', async (req, res) => {
       "SELECT id, name FROM employees WHERE tenant_id = $1 AND status = 'Active'",
       [tenantId]
     );
+    await ensureDailyAttendanceForDate(tenantId, today);
     const todayRes = await query(
       'SELECT * FROM daily_attendance WHERE tenant_id = $1 AND work_date = $2',
       [tenantId, today]
