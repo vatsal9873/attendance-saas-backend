@@ -44,7 +44,7 @@ router.get('/', async (req, res) => {
   }
   const conditions = ['a.tenant_id = $1'];
   const params = [req.tenantId];
-  params.push(requestedDate); conditions.push(`a.work_date = ${params.length}`);
+  params.push(requestedDate); conditions.push(`a.work_date = $${params.length}`);
   if (month) { const { start, end } = monthRange(month); params.push(start, end); conditions.push(`a.work_date >= $${params.length - 1} AND a.work_date < $${params.length}`); }
   if (employeeId) { params.push(employeeId); conditions.push(`a.employee_id = $${params.length}`); }
   if (filter === 'needs-approval') conditions.push('a.correction_requested = TRUE');
