@@ -174,10 +174,10 @@ async function ensureDailyAttendanceForDate(tenantId, dateStr) {
   if (!employeesRes.rows.length) return { created: 0 };
 
   const existingRes = await require('../config/database').query(
-    'SELECT employee_id,status FROM daily_attendance WHERE tenant_id=$1 AND work_date=$2::date',
+    'SELECT employee_id,status,correction_requested,correction_reviewed_at FROM daily_attendance WHERE tenant_id=$1 AND work_date=$2::date',
     [tenantId, dateStr]
   );
-  const existing = new Set(existingRes.rows.map(row => String(row.employee_id)));
+  const existingByEmployee = new Map(existingRes.rows.map(row => [String(row.employee_id), row]));
 
   const leaveRes = await require('../config/database').query(
     `SELECT employee_id FROM leave_requests
@@ -187,22 +187,55 @@ async function ensureDailyAttendanceForDate(tenantId, dateStr) {
   const onLeave = new Set(leaveRes.rows.map(row => String(row.employee_id)));
 
   let created = 0;
+  let reconciled = 0;
   for (const employee of employeesRes.rows) {
-    if (existing.has(String(employee.id))) continue;
+    const employeeKey = String(employee.id);
     const schedule = typeof employee.schedule === 'string' ? JSON.parse(employee.schedule) : (employee.schedule || {});
-    const evaluated = evaluateDayAttendance({ schedule, grace_period_minutes: employee.grace_period_minutes || 10 }, [], dateStr);
-    const status = onLeave.has(String(employee.id)) ? 'On Leave' : evaluated.status;
-    await require('../config/database').query(
-      `INSERT INTO daily_attendance(
-        tenant_id,employee_id,work_date,shift_id,status,first_in,last_out,effective_minutes,expected_minutes,overtime_minutes,late_minutes,is_half_day,updated_at
-       ) VALUES($1,$2,$3::date,$4,$5,NULL,NULL,0,$6,0,0,$7,NOW())
-       ON CONFLICT(tenant_id,employee_id,work_date) DO NOTHING`,
-      [tenantId, employee.id, dateStr, employee.shift_id, status, evaluated.expectedMinutes, evaluated.isHalfDay]
+    const shift = { schedule, grace_period_minutes: employee.grace_period_minutes || 10 };
+    const existing = existingByEmployee.get(employeeKey);
+
+    // Always reconcile today's raw punches into the daily row. This matters when
+    // the row was materialized as Present/Absent before a punch arrived, or when
+    // the punch was recorded by a path that did not immediately rebuild the row.
+    // Never overwrite a reviewed/requested correction.
+    const punchRes = await require('../config/database').query(
+      `SELECT punch_time,punch_type FROM punch_logs
+       WHERE tenant_id=$1 AND employee_id=$2
+         AND punch_time >= $3::timestamptz AND punch_time < ($3::date + INTERVAL '1 day')::timestamptz
+       ORDER BY punch_time ASC`,
+      [tenantId, employee.id, dateStr]
     );
-    created += 1;
+    const evaluated = evaluateDayAttendance(shift, punchRes.rows, dateStr);
+    const status = onLeave.has(employeeKey) ? 'On Leave' : evaluated.status;
+
+    if (!existing) {
+      await require('../config/database').query(
+        `INSERT INTO daily_attendance(
+          tenant_id,employee_id,work_date,shift_id,status,first_in,last_out,effective_minutes,expected_minutes,overtime_minutes,late_minutes,is_half_day,updated_at
+         ) VALUES($1,$2,$3::date,$4,$5,$6,$7,$8,$9,$10,$11,$12,NOW())
+         ON CONFLICT(tenant_id,employee_id,work_date) DO NOTHING`,
+        [tenantId, employee.id, dateStr, employee.shift_id, status, evaluated.firstIn, evaluated.lastOut,
+          evaluated.effectiveMinutes, evaluated.expectedMinutes, evaluated.overtimeMinutes, evaluated.lateMinutes, evaluated.isHalfDay]
+      );
+      created += 1;
+      continue;
+    }
+
+    if (!existing.correction_requested && !existing.correction_reviewed_at) {
+      await require('../config/database').query(
+        `UPDATE daily_attendance SET
+          shift_id=$1,status=$2,first_in=$3,last_out=$4,effective_minutes=$5,
+          expected_minutes=$6,overtime_minutes=$7,late_minutes=$8,is_half_day=$9,updated_at=NOW()
+         WHERE tenant_id=$10 AND employee_id=$11 AND work_date=$12::date`,
+        [employee.shift_id, status, evaluated.firstIn, evaluated.lastOut, evaluated.effectiveMinutes,
+          evaluated.expectedMinutes, evaluated.overtimeMinutes, evaluated.lateMinutes, evaluated.isHalfDay,
+          tenantId, employee.id, dateStr]
+      );
+      reconciled += 1;
+    }
   }
 
-  return { created };
+  return { created, reconciled };
 }
 
 
