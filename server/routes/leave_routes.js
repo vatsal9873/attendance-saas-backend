@@ -61,11 +61,15 @@ function validatePolicyInput(body, existing = {}) {
   if (merged.effectiveTo && merged.effectiveTo < merged.effectiveFrom) return { error: 'Effective-to date cannot be before effective-from date.' };
   return { value: merged };
 }
+async function validateAssignmentEmployeeIds(tenantId, employeeIds) {
+  for (const employeeId of employeeIds) {
+    const valid = await query('SELECT id FROM employees WHERE tenant_id=$1 AND id=$2', [tenantId, employeeId]);
+    if (!valid.rows.length) throw Object.assign(new Error('One or more selected employees do not belong to this organization.'), { statusCode: 400 });
+  }
+}
 async function replaceAssignments(tenantId, policyId, employeeIds) {
+  if (employeeIds.length) await validateAssignmentEmployeeIds(tenantId, employeeIds);
   await query('DELETE FROM leave_policy_assignments WHERE tenant_id=$1 AND policy_id=$2', [tenantId, policyId]);
-  if (!employeeIds.length) return;
-  const valid = await query('SELECT id FROM employees WHERE tenant_id=$1 AND id = ANY($2::uuid[])', [tenantId, employeeIds]);
-  if (valid.rows.length !== employeeIds.length) throw Object.assign(new Error('One or more selected employees do not belong to this organization.'), { statusCode: 400 });
   for (const employeeId of employeeIds) await query('INSERT INTO leave_policy_assignments(tenant_id,policy_id,employee_id) VALUES($1,$2,$3) ON CONFLICT(policy_id,employee_id) DO NOTHING', [tenantId, policyId, employeeId]);
 }
 async function ensureAndReadSettings(tenantId, year) {
@@ -121,6 +125,7 @@ router.post('/settings/policies', requireRoles('owner'), async (req, res) => {
   const employeeIds = Array.isArray(req.body.employeeIds) ? [...new Set(req.body.employeeIds.map(String))] : [];
   if (p.applicability === 'selected' && !employeeIds.length) return res.status(400).json({ error: 'Select at least one employee for a selected-employee leave policy.' });
   try {
+    if (employeeIds.length) await validateAssignmentEmployeeIds(req.tenantId, employeeIds);
     const duplicate = await query('SELECT id FROM leave_policies WHERE tenant_id=$1 AND LOWER(name)=LOWER($2)', [req.tenantId, p.name]);
     if (duplicate.rows.length) return res.status(409).json({ error: 'A leave type with this name already exists.' });
     const created = await query(`INSERT INTO leave_policies (tenant_id,name,paid,annual_allowance,max_consecutive_days,requires_approval,deducts_balance,carry_forward,carry_forward_max,applicability,effective_from,effective_to,is_active,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::date,$12::date,TRUE,NOW()) RETURNING *`, [req.tenantId,p.name,p.paid,p.annualAllowance,p.maxConsecutiveDays,p.requiresApproval,p.deductsBalance,p.carryForward,p.carryForwardMax,p.applicability,p.effectiveFrom,p.effectiveTo]);
@@ -139,6 +144,7 @@ router.put('/settings/policies/:id', requireRoles('owner'), async (req, res) => 
     const p = checked.value;
     const employeeIds = Array.isArray(req.body.employeeIds) ? [...new Set(req.body.employeeIds.map(String))] : [];
     if (p.applicability === 'selected' && !employeeIds.length) return res.status(400).json({error:'Select at least one employee for a selected-employee leave policy.'});
+    if (employeeIds.length) await validateAssignmentEmployeeIds(req.tenantId, employeeIds);
     const duplicate = await query('SELECT id FROM leave_policies WHERE tenant_id=$1 AND LOWER(name)=LOWER($2) AND id<>$3',[req.tenantId,p.name,req.params.id]);
     if (duplicate.rows.length) return res.status(409).json({error:'A leave type with this name already exists.'});
     const updated = await query(`UPDATE leave_policies SET name=$1,paid=$2,annual_allowance=$3,max_consecutive_days=$4,requires_approval=$5,deducts_balance=$6,carry_forward=$7,carry_forward_max=$8,applicability=$9,effective_from=$10::date,effective_to=$11::date,is_active=$12,updated_at=NOW() WHERE id=$13 AND tenant_id=$14 RETURNING *`, [p.name,p.paid,p.annualAllowance,p.maxConsecutiveDays,p.requiresApproval,p.deductsBalance,p.carryForward,p.carryForwardMax,p.applicability,p.effectiveFrom,p.effectiveTo,req.body.isActive===undefined?existingRes.rows[0].is_active:Boolean(req.body.isActive),req.params.id,req.tenantId]);
