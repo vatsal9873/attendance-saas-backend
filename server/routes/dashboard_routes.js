@@ -178,9 +178,7 @@ router.get('/summary', async (req, res) => {
   }
 });
 
-module.exports = {
-  router,
-  calculateAttendanceOverview,
-  scheduledEndInstant,
-  getDayKeyFromDateStr,
-};
+module.exports = router;
+module.exports.calculateAttendanceOverview = calculateAttendanceOverview;
+module.exports.scheduledEndInstant = scheduledEndInstant;
+module.exports.getDayKeyFromDateStr = getDayKeyFromDateStr;
