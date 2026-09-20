@@ -50,8 +50,17 @@ async function load(filter = 'all', date = selectedDate) {
   if (filter && filter !== 'all') params.set('filter', filter);
   params.set('date', targetDate);
   const data = await Api.get('/api/v1/attendance?' + params.toString());
-  const breakData = await Api.get('/api/v1/attendance/breaks/active?date=' + encodeURIComponent(targetDate));
-  const activeBreakEmployees = new Set((breakData.breaks || []).map(b => String(b.employeeId || b.employee_id)));
+
+  // Break status is an optional enrichment. A missing/unavailable break table or
+  // transient break-service error must never prevent the core Attendance Records
+  // table from rendering.
+  let activeBreakEmployees = new Set();
+  try {
+    const breakData = await Api.get('/api/v1/attendance/breaks/active?date=' + encodeURIComponent(targetDate));
+    activeBreakEmployees = new Set((breakData.breaks || []).map(b => String(b.employeeId || b.employee_id)));
+  } catch (breakErr) {
+    console.warn('[Attendance] Break status unavailable:', breakErr);
+  }
   const showBreakControls = canManageBreaks() && targetDate === istToday();
 
   const rows = data.attendance.slice(0, 60).map(a => {
