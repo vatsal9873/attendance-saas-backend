@@ -186,6 +186,10 @@ async function ensureDailyAttendanceForDate(tenantId, dateStr) {
   );
   const onLeave = new Set(leaveRes.rows.map(row => String(row.employee_id)));
 
+  const nextDateAnchor = new Date(`${dateStr}T12:00:00Z`);
+  nextDateAnchor.setUTCDate(nextDateAnchor.getUTCDate() + 1);
+  const nextDateStr = nextDateAnchor.toISOString().slice(0, 10);
+
   let created = 0;
   let reconciled = 0;
   for (const employee of employeesRes.rows) {
@@ -201,9 +205,9 @@ async function ensureDailyAttendanceForDate(tenantId, dateStr) {
     const punchRes = await require('../config/database').query(
       `SELECT punch_time,punch_type FROM punch_logs
        WHERE tenant_id=$1 AND employee_id=$2
-         AND punch_time >= $3::timestamptz AND punch_time < ($3::date + INTERVAL '1 day')::timestamptz
+         AND punch_time >= $3::timestamptz AND punch_time < $4::timestamptz
        ORDER BY punch_time ASC`,
-      [tenantId, employee.id, dateStr]
+      [tenantId, employee.id, `${dateStr}T00:00:00+05:30`, `${nextDateStr}T00:00:00+05:30`]
     );
     const evaluated = evaluateDayAttendance(shift, punchRes.rows, dateStr);
     const status = onLeave.has(employeeKey) ? 'On Leave' : evaluated.status;
