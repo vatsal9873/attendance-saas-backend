@@ -280,7 +280,7 @@ async function runTests() {
   const futurePayrollRun = await api('/api/v1/payroll/run', {
     method: 'POST',
     headers: { Authorization: `Bearer ${acme.token}` },
-    body: { month: '2026-10' }
+    body: { month: '2099-01' }
   });
   assert(futurePayrollRun.status === 400, 'Future-month payroll cannot be finalized');
 
