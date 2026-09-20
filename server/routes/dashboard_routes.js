@@ -7,19 +7,103 @@ const { getISTDateStr, getISTDayKey, formatISTTime } = require('../utils/istTime
 const router = express.Router();
 router.use(verifyToken, tenantContext);
 
+const DAY_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+
+function parseSchedule(schedule) {
+  if (!schedule) return {};
+  if (typeof schedule === 'string') {
+    try { return JSON.parse(schedule); } catch { return {}; }
+  }
+  return schedule;
+}
+
+function scheduledEndInstant(workDate, schedule) {
+  const rule = parseSchedule(schedule)[getDayKeyFromDateStr(workDate)];
+  if (!rule?.working || !rule.end) return null;
+  const startMinutes = timeStringToMinutes(rule.start || '09:00');
+  const endMinutes = timeStringToMinutes(rule.end);
+  const end = new Date(`${workDate}T${rule.end}:00+05:30`);
+  if (Number.isNaN(end.getTime())) return null;
+  if (endMinutes < startMinutes) end.setUTCDate(end.getUTCDate() + 1);
+  return end;
+}
+
+function getDayKeyFromDateStr(dateStr) {
+  const [y, m, d] = String(dateStr).slice(0, 10).split('-').map(Number);
+  return DAY_KEYS[new Date(Date.UTC(y, m - 1, d, 12)).getUTCDay()];
+}
+
+function timeStringToMinutes(timeStr) {
+  const match = /^(\\d{2}):(\\d{2})$/.exec(String(timeStr || ''));
+  if (!match) return 0;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+function workDateString(value) {
+  if (value instanceof Date) return value.toISOString().slice(0, 10);
+  return String(value || '').slice(0, 10);
+}
+
+function calculateAttendanceOverview(records, activeBreakCount = 0, now = new Date()) {
+  const overview = {
+    total: records.length,
+    present: 0,
+    absent: 0,
+    halfDay: 0,
+    lateComers: 0,
+    earlyLeaving: 0,
+    onBreak: Number(activeBreakCount) || 0,
+    onLeave: 0,
+    missPunch: 0,
+  };
+
+  for (const record of records) {
+    const status = String(record.status || '');
+    if (status === 'Present') overview.present += 1;
+    if (status === 'Absent') overview.absent += 1;
+    if (status === 'Half Day' || record.is_half_day) overview.halfDay += 1;
+    if (status === 'Late') overview.lateComers += 1;
+    if (status === 'On Leave') overview.onLeave += 1;
+
+    const workDate = workDateString(record.work_date);
+    const endInstant = scheduledEndInstant(workDate, record.schedule);
+
+    if (record.last_out && endInstant) {
+      const lastOut = new Date(record.last_out);
+      if (!Number.isNaN(lastOut.getTime()) && lastOut < endInstant && !['Absent', 'On Leave', 'Off'].includes(status)) {
+        overview.earlyLeaving += 1;
+      }
+    }
+
+    if (record.first_in && !record.last_out && endInstant) {
+      const nowDate = now instanceof Date ? now : new Date(now);
+      if (!Number.isNaN(nowDate.getTime()) && nowDate >= endInstant) {
+        overview.missPunch += 1;
+      }
+    }
+  }
+
+  return overview;
+}
+
 router.get('/summary', async (req, res) => {
   try {
     const tenantId = req.tenantId;
     const today = getISTDateStr();
 
-    const employeesRes = await query('SELECT id, name FROM employees WHERE tenant_id = $1', [tenantId]);
-    const todayRes = await query('SELECT * FROM daily_attendance WHERE tenant_id = $1 AND work_date = $2', [tenantId, today]);
+    const employeesRes = await query(
+      "SELECT id, name FROM employees WHERE tenant_id = $1 AND status = 'Active'",
+      [tenantId]
+    );
+    const todayRes = await query(
+      'SELECT * FROM daily_attendance WHERE tenant_id = $1 AND work_date = $2',
+      [tenantId, today]
+    );
 
-    const presentToday = todayRes.rows.filter(a => ['Present', 'Late', 'Half Day'].includes(a.status)).length;
+    const presentToday = todayRes.rows.filter(a => a.status === 'Present').length;
     const absentToday = todayRes.rows.filter(a => a.status === 'Absent').length;
     const lateToday = todayRes.rows.filter(a => a.status === 'Late').length;
 
-    // 7-day trend (IST-anchored so it lines up with `today` above, not the DB's UTC date)
     const trendRes = await query(
       `SELECT work_date, status FROM daily_attendance WHERE tenant_id = $1 AND work_date >= ($2::date - INTERVAL '6 days')`,
       [tenantId, today]
@@ -52,8 +136,30 @@ router.get('/summary', async (req, res) => {
       [tenantId, today]
     );
 
+    const overviewRecordsRes = await query(
+      `SELECT da.status, da.is_half_day, da.work_date, da.first_in, da.last_out, s.schedule
+       FROM daily_attendance da
+       JOIN employees e ON e.id = da.employee_id
+       LEFT JOIN shifts s ON s.id = da.shift_id
+       WHERE da.tenant_id = $1 AND da.work_date = $2`,
+      [tenantId, today]
+    );
+    const activeBreaksRes = await query(
+      `SELECT COUNT(*)::int AS count
+       FROM attendance_breaks b
+       JOIN employees e ON e.id = b.employee_id
+       WHERE b.tenant_id = $1 AND b.work_date = $2 AND b.ended_at IS NULL AND e.status = 'Active'`,
+      [tenantId, today]
+    );
+    const attendanceOverview = calculateAttendanceOverview(
+      overviewRecordsRes.rows,
+      activeBreaksRes.rows[0]?.count || 0,
+      new Date()
+    );
+
     res.json({
       presentToday, absentToday, lateToday, totalEmployees: employeesRes.rows.length,
+      attendanceOverview,
       weeklyTrend,
       needsAttention: {
         pendingLeaveCount: pendingLeaveRes.rows[0].count,
@@ -72,4 +178,9 @@ router.get('/summary', async (req, res) => {
   }
 });
 
-module.exports = router;
+module.exports = {
+  router,
+  calculateAttendanceOverview,
+  scheduledEndInstant,
+  getDayKeyFromDateStr,
+};
