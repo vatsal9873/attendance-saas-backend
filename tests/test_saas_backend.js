@@ -258,8 +258,8 @@ async function runTests() {
       employeeId: tejas.id,
       leaveType: 'Sick Leave',
       startDate: '2026-10-01',
-      endDate: '2026-10-10',
-      daysCount: 10,
+      endDate: '2026-10-11',
+      daysCount: 11,
       reason: 'Balance boundary QA'
     }
   });
