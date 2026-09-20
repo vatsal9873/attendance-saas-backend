@@ -25,6 +25,7 @@ const leaveSettings = fs.readFileSync(path.join(__dirname, '..', 'public', 'leav
   assert(leaveRoutes.includes("router.delete('/settings/policies/:id', requireRoles('owner')"));
   assert(leaveRoutes.includes("router.post('/settings/balances/adjust', requireRoles('owner')"));
   assert(leaveRoutes.includes("router.post('/settings/balances/reset', requireRoles('owner')"));
+  assert(leaveRoutes.includes('validateAssignmentEmployeeIds(req.tenantId, employeeIds)'), 'Leave policy assignments must be validated before policy mutation');
   assert(leaveRoutes.includes("storedLeaveType=policy.paid?policy.name:'Unpaid Leave'"));
   assert(leaveRoutes.includes('balanceBefore') && leaveRoutes.includes('balanceAfter'));
   assert(leavePage.includes('leave-settings.html'));
