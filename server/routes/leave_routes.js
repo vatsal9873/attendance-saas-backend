@@ -233,16 +233,25 @@ router.post('/', requireRoles('owner','admin','manager'), async (req,res) => {
 
 async function transitionLeave(req,status,leaveId){
   let client;
+  let stage = 'begin';
   try{
+    stage = 'open transaction';
     client=await getClient(); await client.query('BEGIN');
     const existingRes=await client.query(`SELECT l.*,p.deducts_balance AS policy_deducts_balance,p.paid AS policy_paid,p.id AS policy_id_actual,p.name AS policy_name FROM leave_requests l LEFT JOIN leave_policies p ON p.id=l.leave_policy_id WHERE l.id=$1 AND l.tenant_id=$2 FOR UPDATE`,[leaveId,req.tenantId]);
     if(!existingRes.rows.length){await client.query('ROLLBACK');return{code:404,body:{error:'Leave request not found.'}};}
+    stage = 'load leave request';
     const existing=existingRes.rows[0]; if(existing.status===status){await client.query('ROLLBACK');return{code:409,body:{error:`Leave request is already ${status}.`}};} if(existing.status!=='Pending'){await client.query('ROLLBACK');return{code:409,body:{error:'Only pending leave requests can be approved or rejected.'}};}
     let balanceBefore=null,balanceAfter=null;
     if(status==='Approved'){
       const policy=existing.policy_id_actual?mapPolicy({id:existing.policy_id_actual,tenant_id:req.tenantId,name:existing.policy_name||existing.leave_type,paid:existing.policy_paid,annual_allowance:0,max_consecutive_days:null,requires_approval:true,deducts_balance:existing.policy_deducts_balance,carry_forward:false,carry_forward_max:0,applicability:'all',effective_from:existing.start_date,effective_to:null,is_active:true}):await getPolicyForLeave(req.tenantId,{leaveType:existing.leave_type});
+      stage = 'validate approval policy';
+      if (policy && !(await employeeEligible(req.tenantId, existing.employee_id, policy, cleanDate(existing.start_date)))) {
+        await client.query('ROLLBACK');
+        return {code:409,body:{error:'Leave request is no longer eligible for this leave policy. Refresh and review the request again.'}};
+      }
       const deducts=policy?Boolean(policy.deductsBalance):existing.leave_type!=='Unpaid Leave';
       if(deducts){
+        stage = 'update leave balance';
         const year=yearOf(existing.start_date); let balanceRes=await client.query('SELECT * FROM leave_balances WHERE tenant_id=$1 AND employee_id=$2 AND policy_id=$3 AND leave_year=$4 FOR UPDATE',[req.tenantId,existing.employee_id,policy.id,year]);
         if(!balanceRes.rows.length){await client.query('INSERT INTO leave_balances(tenant_id,employee_id,policy_id,leave_year,allocated_days,used_days,adjustment_days) VALUES($1,$2,$3,$4,$5,0,0) ON CONFLICT DO NOTHING',[req.tenantId,existing.employee_id,policy.id,year,policy.annualAllowance]);balanceRes=await client.query('SELECT * FROM leave_balances WHERE tenant_id=$1 AND employee_id=$2 AND policy_id=$3 AND leave_year=$4 FOR UPDATE',[req.tenantId,existing.employee_id,policy.id,year]);}
         const balanceRow=balanceRes.rows[0]; const range=yearRange(year); const priorUsage=await client.query(`SELECT COALESCE(SUM(days_count),0)::numeric AS used_days FROM leave_requests WHERE tenant_id=$1 AND employee_id=$2 AND status='Approved' AND start_date >= $3::date AND start_date < $4::date AND (leave_policy_id=$5 OR (leave_policy_id IS NULL AND leave_type=$6)) AND id<>$7`,[req.tenantId,existing.employee_id,range.start,range.end,policy.id,policy.paid?policy.name:'Unpaid Leave',leaveId]);
@@ -261,15 +270,18 @@ async function transitionLeave(req,status,leaveId){
           }
         }
       }
+      stage = 'mark attendance on leave';
       const startValue=cleanDate(existing.start_date),endValue=cleanDate(existing.end_date),start=parseDateOnly(startValue),end=parseDateOnly(endValue);
       for(let d=new Date(start);d<=end;d.setUTCDate(d.getUTCDate()+1)){const dateStr=d.toISOString().slice(0,10);await client.query(`INSERT INTO daily_attendance(tenant_id,employee_id,work_date,status,updated_at) VALUES($1,$2,$3::date,'On Leave',NOW()) ON CONFLICT(tenant_id,employee_id,work_date) DO UPDATE SET status=CASE WHEN daily_attendance.status IN ('Absent','Off','On Leave') THEN 'On Leave' ELSE daily_attendance.status END,updated_at=NOW()`,[req.tenantId,existing.employee_id,dateStr]);}
     }
+    stage = 'update leave request status';
     const updateRes=await client.query(`UPDATE leave_requests SET status=$1,reviewed_by=$2,reviewed_at=NOW(),balance_before=$3,balance_after=$4 WHERE id=$5 AND tenant_id=$6 AND status='Pending' RETURNING *`,[status,req.user.id,balanceBefore,balanceAfter,leaveId,req.tenantId]);
     if(!updateRes.rows.length){await client.query('ROLLBACK');return{code:409,body:{error:'Leave request was changed by another user. Refresh and try again.'}};}
+    stage = 'commit transaction';
     await client.query('COMMIT');
     await audit({tenantId:req.tenantId,userId:req.user.id,action:`leave.${status.toLowerCase()}`,entityType:'leave_request',entityId:leaveId,metadata:{employeeId:existing.employee_id,days:Number(existing.days_count)},ipAddress:req.ip});
     return{code:200,body:{leaveRequest:updateRes.rows[0]}};
-  }catch(err){if(client){try{await client.query('ROLLBACK');}catch{}}console.error('[Update Leave Status Error]',err);return{code:500,body:{error:'Failed to update leave request.'}};}finally{if(client)client.release();}
+  }catch(err){if(client){try{await client.query('ROLLBACK');}catch{}}console.error(`[Update Leave Status Error] stage=${stage}`,err);return{code:500,body:{error:'Failed to update leave request.'}};}finally{if(client)client.release();}
 }
 router.patch('/:id/status',requireRoles('owner','admin','manager'),async(req,res)=>{const{status}=req.body||{};if(!['Approved','Rejected'].includes(status))return res.status(400).json({error:'Status must be either "Approved" or "Rejected".'});const result=await transitionLeave(req,status,req.params.id);res.status(result.code).json(result.body);});
 router.post('/:id/approve',requireRoles('owner','admin','manager'),async(req,res)=>{const result=await transitionLeave(req,'Approved',req.params.id);res.status(result.code).json(result.body);});
