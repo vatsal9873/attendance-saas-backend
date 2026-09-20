@@ -246,7 +246,16 @@ router.put('/approve', requireRoles('owner', 'admin'), async (req, res) => {
     await client.query('BEGIN');
     await client.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE', [req.tenantId]);
 
-    const placeholders = employeeIds.map((_, index) => `$${index + 2}`).join(',');
+    const locked = await client.query(
+      "SELECT id FROM payroll_runs WHERE tenant_id=$1 AND period_month=$2 AND status='Finalized' FOR UPDATE",
+      [req.tenantId, month]
+    );
+    if (locked.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Payroll for this month is already finalized and locked.' });
+    }
+
+    const placeholders = employeeIds.map((_, index) => `${index + 2}`).join(',');
     const valid = await client.query(
       `SELECT id FROM employees
        WHERE tenant_id=$1 AND status='Active' AND id IN (${placeholders})
