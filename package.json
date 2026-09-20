@@ -23,7 +23,8 @@
     "test:phase12": "node tests/alpha_phase12_dashboard.test.js",
     "test:phase13": "node tests/alpha_phase13_dashboard_attendance_ui.test.js",
     "test:phase14": "node tests/alpha_phase14_attendance_records.test.js",
-    "test:phase15": "node tests/alpha_phase15_attendance_date.test.js"
+    "test:phase15": "node tests/alpha_phase15_attendance_date.test.js",
+    "test:phase16": "node tests/alpha_phase16_attendance_break_date.test.js"
   },
   "dependencies": {
     "@neon/config": "^1.7.0",

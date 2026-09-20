@@ -2724,3 +2724,13 @@ The attendance list API also normalizes the incoming date. If a client sends a m
 - Direct Attendance Records load cannot fail solely because of browser locale date formatting.
 - API date input is normalized defensively.
 - Month queries are not accidentally restricted to today's date.
+
+
+## Phase 16 Checkpoint — Attendance Page Invalid Date Root Cause
+
+A live screenshot showed the Attendance Records page still displaying `Invalid date.` after Phase 15. Source tracing found the exact cause: the Attendance page makes a second request to `/api/v1/attendance/breaks/active?date=...` after loading attendance records. The active-break route contained an incorrectly escaped JavaScript regex (`/^\\\\d{4}-...$/` in source), which matched a literal backslash-plus-`d` rather than numeric date characters. The endpoint therefore rejected every valid ISO date with HTTP 400 `Invalid date.`, and the frontend's shared error handler replaced the whole page with the error state.
+
+Phase 16 changes only that regex to the correct JavaScript digit class (`/^\\d{4}-\\d{2}-\\d{2}$/`). This allows the active-break request to succeed, so the Attendance Records page can finish rendering instead of treating the secondary break request failure as a page-load failure.
+
+### Phase 16 regression
+- Added `npm run test:phase16` to assert the active-break endpoint uses the correct ISO date validation and that the page calls it with the same target date.

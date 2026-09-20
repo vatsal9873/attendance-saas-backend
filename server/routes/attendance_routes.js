@@ -167,7 +167,7 @@ router.post('/manual-punch', requireRoles('owner', 'admin', 'manager'), async (r
 
 router.get('/breaks/active', async (req, res) => {
   const dateStr = String(req.query.date || getISTDateStr());
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(dateStr)) return res.status(400).json({ error: 'Invalid date.' });
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return res.status(400).json({ error: 'Invalid date.' });
   try {
     const result = await query(
       `SELECT b.id, b.employee_id, b.work_date, b.started_at, e.name AS employee_name, e.emp_code
