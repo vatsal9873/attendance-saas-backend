@@ -2734,3 +2734,12 @@ Phase 16 changes only that regex to the correct JavaScript digit class (`/^\\d{4
 
 ### Phase 16 regression
 - Added `npm run test:phase16` to assert the active-break endpoint uses the correct ISO date validation and that the page calls it with the same target date.
+
+
+## Phase 17 Checkpoint — Isolate Optional Break-Service Failures
+
+The Attendance Records page previously treated the active-break lookup as a required dependency. Because the page first loads core attendance and then calls `/api/v1/attendance/breaks/active`, any break-service/database failure could replace the entire Attendance Records table with the generic `Failed to fetch attendance.` error.
+
+Phase 17 changes the frontend so core attendance remains authoritative: the main `/api/v1/attendance` request must succeed for the table to render, while active-break status is an optional enrichment. If the break lookup fails, the page logs the failure, disables break controls for that render, and still shows attendance records, dates, filters, corrections, and CSV export.
+
+The production startup already runs `dbConfig.migrate()`, so the `attendance_breaks` table in `schema.sql` is applied idempotently on startup. Phase 17 does not hide a broken break service; it prevents an optional feature from taking down the core Attendance Records module.
