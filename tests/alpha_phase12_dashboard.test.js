@@ -25,7 +25,7 @@ function run() {
   assert.strictEqual(metrics.absent, 1);
   assert.strictEqual(metrics.halfDay, 1);
   assert.strictEqual(metrics.lateComers, 1);
-  assert.strictEqual(metrics.earlyLeaving, 2, 'half-day and early checkout are both before scheduled end');
+  assert.strictEqual(metrics.earlyLeaving, 1, 'only a checkout before the scheduled end is early leaving');
   assert.strictEqual(metrics.onBreak, 2);
   assert.strictEqual(metrics.onLeave, 1);
   assert.strictEqual(metrics.missPunch, 1);
