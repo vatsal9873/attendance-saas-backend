@@ -4,6 +4,7 @@ const path = require('path');
 
 const dashboard = fs.readFileSync(path.join(__dirname, '..', 'public', 'dashboard.html'), 'utf8');
 const attendance = fs.readFileSync(path.join(__dirname, '..', 'public', 'attendance.html'), 'utf8');
+const api = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'api.js'), 'utf8');
 
 function run() {
   assert.ok(dashboard.includes('attendanceOverviewHtml'), 'Dashboard must render the new attendance overview.');
@@ -14,6 +15,8 @@ function run() {
     assert.ok(dashboard.includes(`metric('${metric}'`), `Missing dashboard metric: ${metric}`);
   }
   assert.ok(dashboard.includes('Miss Punch :'), 'Missing Miss Punch summary.');
+
+  assert.ok(api.includes('const normalizedUser = data.user ? { ...data.user, role:'), 'Session refresh must normalize the user role for owner-only UI.');
 
   assert.ok(attendance.includes('const firstIn = a.firstIn || a.first_in ||'), 'Attendance UI must read first-in from API response.');
   assert.ok(attendance.includes('const lastOut = a.lastOut || a.last_out ||'), 'Attendance UI must read last-out from API response.');
