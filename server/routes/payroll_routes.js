@@ -212,6 +212,7 @@ async function computeAllRows(tenantId, month) {
 
 router.get('/', async (req, res) => {
   const month = req.query.month || getISTMonthStr();
+  if (!/^\d{4}-\d{2}$/.test(String(month)) || String(month) > getISTMonthStr()) return res.status(400).json({ error: 'Payroll month must be the current month or a completed past month.' });
   try {
     const rows = await computeAllRows(req.tenantId, month);
     const ready = rows.filter(r => r.approvalStatus === 'Ready');
