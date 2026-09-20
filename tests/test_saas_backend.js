@@ -236,6 +236,46 @@ async function runTests() {
   const tejasAttendance = attendanceOnLeave.data.attendance.find(a => a.employee_id === tejas.id);
   assert(tejasAttendance?.status === 'On Leave', 'Approved leave creates On Leave attendance');
 
+  const repeatApprove = await api(`/api/v1/leave/${leaveReq.data.leaveRequest.id}/approve`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${acme.token}` }
+  });
+  assert(repeatApprove.status === 409, 'Already approved leave cannot be approved twice');
+
+  const rejectedLeave = await api('/api/v1/leave', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${acme.token}` },
+    body: {
+      employeeId: tejas.id,
+      leaveType: 'Sick Leave',
+      startDate: '2026-09-25',
+      endDate: '2026-09-25',
+      daysCount: 1,
+      reason: 'Reject path QA'
+    }
+  });
+  assert(rejectedLeave.status === 201, 'Second leave request is created for rejection-path testing');
+
+  const rejectRes = await api(`/api/v1/leave/${rejectedLeave.data.leaveRequest.id}/reject`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${acme.token}` }
+  });
+  assert(rejectRes.status === 200, 'Pending leave can be rejected');
+
+  const overBalanceLeave = await api('/api/v1/leave', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${acme.token}` },
+    body: {
+      employeeId: tejas.id,
+      leaveType: 'Sick Leave',
+      startDate: '2026-10-01',
+      endDate: '2026-10-10',
+      daysCount: 10,
+      reason: 'Balance boundary QA'
+    }
+  });
+  assert(overBalanceLeave.status === 400, 'Leave request exceeding the remaining balance is rejected');
+
   console.log('\n[Test Step 6] Payroll workflow');
   const payrollPreview = await api('/api/v1/payroll?month=2026-09', {
     headers: { Authorization: `Bearer ${acme.token}` }
