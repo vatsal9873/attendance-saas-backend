@@ -61,9 +61,9 @@ async function load(filter = 'all', date = selectedDate) {
       <td class="py-3 px-4 text-sm text-slate-600">${esc(firstIn || '—')}</td>
       <td class="py-3 px-4 text-sm text-slate-600">${esc(lastOut || (a.note === 'Active shift' ? 'Active shift' : '—'))}</td>
       <td class="py-3 px-4 text-sm text-slate-600">${effectiveMinutes ? Math.floor(effectiveMinutes/60)+'h '+(effectiveMinutes%60)+'m' : '—'}</td>
-      <td class="py-3 px-4"><span class="text-xs px-2 py-0.5 rounded-full ${statusColors[a.status] || 'bg-slate-100 text-slate-500'}">${esc(a.status)}</span>${a.isHalfDay ? ' <span class="text-[10px] text-amber-600 font-medium">½ day</span>' : ''}</td>
+      <td class="py-3 px-4"><span class="text-xs px-2 py-0.5 rounded-full ${statusColors[a.status] || 'bg-slate-100 text-slate-500'}">${esc(a.status)}</span>${(a.isHalfDay ?? a.is_half_day) ? ' <span class="text-[10px] text-amber-600 font-medium">½ day</span>' : ''}</td>
       <td class="py-3 px-4 text-right">
-        ${breakButton}${breakButton && (a.correctionRequested || (!a.lastOut && a.status === 'Present')) ? '<span class="mx-2 text-slate-200">|</span>' : ''}${correctionRequested
+        ${breakButton}${breakButton && (correctionRequested || (!lastOut && a.status === 'Present')) ? '<span class="mx-2 text-slate-200">|</span>' : ''}${correctionRequested
           ? `<button onclick="approveCorrection('${a.id}')" class="text-xs text-indigo-600 font-medium">Approve Correction</button>`
           : (!lastOut && a.status === 'Present' ? `<button onclick="requestCorrection('${a.id}')" class="text-xs text-slate-500 font-medium">Fix missing out-punch</button>` : '')}
       </td>
