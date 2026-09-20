@@ -7,7 +7,9 @@ const page = fs.readFileSync(path.join(__dirname, '..', 'public', 'attendance.ht
 
 assert.ok(route.includes("const requestedDate = String(date || getISTDateStr());"), 'Attendance API must default to today.');
 assert.ok(route.includes("await ensureDailyAttendanceForDate(req.tenantId, requestedDate);"), 'Attendance API must materialize the requested date.');
-assert.ok(page.includes("const targetDate = date || istToday();"), 'Attendance page must resolve a date on first load.');
+assert.ok(page.includes("formatToParts(new Date())"), 'Attendance page must generate the IST date explicitly.');
+assert.ok(page.includes("const candidateDate = String(date || istToday()).trim();"), 'Attendance page must normalize its date candidate.');
+assert.ok(page.includes("const targetDate = /^\\d{4}-\\d{2}-\\d{2}$/.test(candidateDate) ? candidateDate : istToday();"), 'Attendance page must use ISO date format.');
 assert.ok(page.includes("selectedDate = targetDate;"), 'Attendance page must keep the active date selected.');
 assert.ok(page.includes("params.set('date', targetDate);"), 'Attendance page must always send the active date to the API.');
 assert.ok(page.includes('value="${targetDate}" onchange="selectedDate=this.value;load(\'all\', this.value)"'), 'Date picker must reload the selected date.');
