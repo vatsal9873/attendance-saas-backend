@@ -33,7 +33,10 @@ router.get('/', async (req, res) => {
   // Always materialize the requested work date. Previously the Attendance Records
   // page could load with no date parameter and therefore return no daily rows on
   // a fresh day until another page (such as Dashboard) had materialized today.
-  const requestedDate = String(date || getISTDateStr());
+  const candidateDate = String(date || getISTDateStr()).trim();
+  // Be defensive against locale/cached-client date strings. The attendance API
+  // works internally only with ISO calendar dates.
+  const requestedDate = /^\d{4}-\d{2}-\d{2}$/.test(candidateDate) ? candidateDate : getISTDateStr();
   try {
     await ensureDailyAttendanceForDate(req.tenantId, requestedDate);
   } catch (err) {
@@ -41,7 +44,7 @@ router.get('/', async (req, res) => {
   }
   const conditions = ['a.tenant_id = $1'];
   const params = [req.tenantId];
-  if (date) { params.push(date); conditions.push(`a.work_date = $${params.length}`); }
+  params.push(requestedDate); conditions.push(`a.work_date = ${params.length}`);
   if (month) { const { start, end } = monthRange(month); params.push(start, end); conditions.push(`a.work_date >= $${params.length - 1} AND a.work_date < $${params.length}`); }
   if (employeeId) { params.push(employeeId); conditions.push(`a.employee_id = $${params.length}`); }
   if (filter === 'needs-approval') conditions.push('a.correction_requested = TRUE');

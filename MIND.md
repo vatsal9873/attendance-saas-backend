@@ -2711,3 +2711,16 @@ This closes a real first-load gap where a user opening Attendance Records direct
 - Date picker changes request and render the selected work date.
 - Attendance API remains tenant-scoped and uses IST date semantics.
 - Existing first-in, last-out, hours, status, correction, and break UI mappings remain functional.
+
+
+## Phase 15 Checkpoint — Attendance Date Hardening
+
+The Attendance Records date handling was hardened after a live deployment showed an `Invalid date.` page state. The browser no longer relies on the `en-CA` locale's direct formatted string. It explicitly builds an ISO `YYYY-MM-DD` date from IST `formatToParts` values and validates the resulting candidate before sending it.
+
+The attendance list API also normalizes the incoming date. If a client sends a malformed/locale-specific date, the API falls back to the current IST work date instead of passing the invalid value into daily-attendance materialization. Month-based attendance queries retain their existing month-only behavior.
+
+### Phase 15 regression expectations
+- Browser-generated attendance dates are always ISO `YYYY-MM-DD`.
+- Direct Attendance Records load cannot fail solely because of browser locale date formatting.
+- API date input is normalized defensively.
+- Month queries are not accidentally restricted to today's date.
