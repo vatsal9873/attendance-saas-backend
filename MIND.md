@@ -2698,3 +2698,16 @@ The Attendance Records page was also corrected to consume the actual API respons
 - Break controls resolve the real employee ID from the attendance response.
 - Half Day and Off statuses render with dedicated status styles.
 - Existing attendance calculation and tenant isolation behavior remain unchanged.
+
+
+## Phase 14 Checkpoint — Attendance Records Direct-Load Fix
+
+The Attendance Records page is now date-driven on every load. The frontend resolves the current IST work date when no date is selected, stores it as the selected date, sends it explicitly to `GET /api/v1/attendance?date=YYYY-MM-DD`, and keeps the date picker synchronized. The backend attendance list route also defaults to the current IST work date and calls `ensureDailyAttendanceForDate` even when the caller omits the date parameter.
+
+This closes a real first-load gap where a user opening Attendance Records directly on a fresh day could receive an empty list because today's `daily_attendance` rows had not yet been materialized by another page. Existing field normalization from Phase 13 remains in place.
+
+### Phase 14 regression expectations
+- Direct Attendance Records page load shows today's materialized employee records.
+- Date picker changes request and render the selected work date.
+- Attendance API remains tenant-scoped and uses IST date semantics.
+- Existing first-in, last-out, hours, status, correction, and break UI mappings remain functional.

@@ -10,9 +10,10 @@ function run() {
   for (const legacyLabel of ['Present Today', 'Absent Today', 'Late Today', 'Total Employees']) {
     assert.ok(!dashboard.includes(legacyLabel), `Duplicate legacy dashboard card remains: ${legacyLabel}`);
   }
-  for (const metric of ['Total', 'Present', 'Absent', 'Half Day', 'Late Comers', 'Early leaving', 'On Break', 'On leave', 'Miss Punch']) {
+  for (const metric of ['Total', 'Present', 'Absent', 'Half Day', 'Late Comers', 'Early leaving', 'On Break', 'On leave']) {
     assert.ok(dashboard.includes(`metric('${metric}'`), `Missing dashboard metric: ${metric}`);
   }
+  assert.ok(dashboard.includes('Miss Punch :'), 'Missing Miss Punch summary.');
 
   assert.ok(attendance.includes('const firstIn = a.firstIn || a.first_in ||'), 'Attendance UI must read first-in from API response.');
   assert.ok(attendance.includes('const lastOut = a.lastOut || a.last_out ||'), 'Attendance UI must read last-out from API response.');

@@ -63,6 +63,12 @@ jobs:
       - name: Phase 12 dashboard attendance overview regression
         run: npm run test:phase12
 
+      - name: Phase 13 dashboard and attendance UI regression
+        run: npm run test:phase13
+
+      - name: Phase 14 attendance direct-load regression
+        run: npm run test:phase14
+
       - name: SaaS isolated regression
         id: saas
         shell: bash

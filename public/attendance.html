@@ -31,11 +31,12 @@ function canManageBreaks() { return ['owner','admin','manager'].includes(String(
 
 async function load(filter = 'all', date = selectedDate) {
   const el = document.getElementById('page-content');
+  const targetDate = date || istToday();
+  selectedDate = targetDate;
   const params = new URLSearchParams();
   if (filter && filter !== 'all') params.set('filter', filter);
-  if (date) params.set('date', date);
+  params.set('date', targetDate);
   const data = await Api.get('/api/v1/attendance?' + params.toString());
-  const targetDate = date || istToday();
   const breakData = await Api.get('/api/v1/attendance/breaks/active?date=' + encodeURIComponent(targetDate));
   const activeBreakEmployees = new Set((breakData.breaks || []).map(b => String(b.employeeId || b.employee_id)));
   const showBreakControls = canManageBreaks() && targetDate === istToday();
@@ -76,7 +77,7 @@ async function load(filter = 'all', date = selectedDate) {
         <h1 class="text-2xl font-bold text-slate-900">Attendance Records &amp; Corrections</h1>
         <p class="text-sm text-slate-500">${data.total} record(s) matching current filter</p>
       </div>
-      <input id="attendance-date" type="date" value="${date || ''}" onchange="selectedDate=this.value;load('all')" class="h-10 px-3 border border-slate-300 text-sm rounded-lg" />
+      <input id="attendance-date" type="date" value="${targetDate}" onchange="selectedDate=this.value;load('all', this.value)" class="h-10 px-3 border border-slate-300 text-sm rounded-lg" />
       <button onclick="Api.downloadFile('/api/v1/reports/export.csv','attendance.csv').catch(err => UI.toast(err.message,'error'))" class="h-10 px-4 inline-flex items-center border border-slate-300 text-sm font-medium rounded-lg">⬇ Export CSV</button>
     </div>
 
