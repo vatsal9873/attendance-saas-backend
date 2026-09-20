@@ -255,19 +255,22 @@ router.put('/approve', requireRoles('owner', 'admin'), async (req, res) => {
       return res.status(409).json({ error: 'Payroll for this month is already finalized and locked.' });
     }
 
-    const placeholders = employeeIds.map((_, index) => `${index + 2}`).join(',');
-    const valid = await client.query(
-      `SELECT id FROM employees
-       WHERE tenant_id=$1 AND status='Active' AND id IN (${placeholders})
-       FOR UPDATE`,
-      [req.tenantId, ...employeeIds]
-    );
-    if (valid.rows.length !== employeeIds.length) {
-      await client.query('ROLLBACK');
-      return res.status(400).json({ error: 'One or more employees are invalid for this organization.' });
+    const validIds = [];
+    for (const id of employeeIds) {
+      const valid = await client.query(
+        `SELECT id FROM employees
+         WHERE tenant_id=$1 AND status='Active' AND id=$2
+         FOR UPDATE`,
+        [req.tenantId, id]
+      );
+      if (!valid.rows.length) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'One or more employees are invalid for this organization.' });
+      }
+      validIds.push(valid.rows[0].id);
     }
 
-    for (const id of employeeIds) {
+    for (const id of validIds) {
       await client.query(
         `INSERT INTO payroll_approvals(tenant_id,employee_id,period_month,status,updated_at)
          VALUES($1,$2,$3,$4,NOW())
