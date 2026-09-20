@@ -30,8 +30,14 @@ router.use(verifyToken, tenantContext);
 
 router.get('/', async (req, res) => {
   const { date, employeeId, month, filter } = req.query;
-  if (date) {
-    try { await ensureDailyAttendanceForDate(req.tenantId, String(date)); } catch (err) { return res.status(400).json({ error: err.message || 'Invalid attendance date.' }); }
+  // Always materialize the requested work date. Previously the Attendance Records
+  // page could load with no date parameter and therefore return no daily rows on
+  // a fresh day until another page (such as Dashboard) had materialized today.
+  const requestedDate = String(date || getISTDateStr());
+  try {
+    await ensureDailyAttendanceForDate(req.tenantId, requestedDate);
+  } catch (err) {
+    return res.status(400).json({ error: err.message || 'Invalid attendance date.' });
   }
   const conditions = ['a.tenant_id = $1'];
   const params = [req.tenantId];
