@@ -1,6 +1,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'phase12-test-secret';
 
 const {
   calculateAttendanceOverview,
