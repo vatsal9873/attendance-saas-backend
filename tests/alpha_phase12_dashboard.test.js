@@ -53,6 +53,9 @@ function run() {
   assert.ok(schema.includes('CREATE TABLE IF NOT EXISTS attendance_breaks'), 'Break table must be present in schema.');
   assert.ok(schema.includes('unique_active_employee_break'), 'Only one active break per employee must be enforced.');
 
+  const dashboardRoutes = fs.readFileSync(path.join(__dirname, '..', 'server', 'routes', 'dashboard_routes.js'), 'utf8');
+  assert.ok(dashboardRoutes.includes('r.work_date instanceof Date ? r.work_date.toISOString().slice(0, 10) : String(r.work_date).slice(0, 10)'), 'Dashboard trend must handle PostgreSQL DATE strings and Date objects.');
+
   const routes = fs.readFileSync(path.join(__dirname, '..', 'server', 'routes', 'attendance_routes.js'), 'utf8');
   assert.ok(routes.includes("router.get('/breaks/active'"), 'Active-break endpoint must exist.');
   assert.ok(routes.includes("router.post('/break/start'"), 'Start-break endpoint must exist.');
