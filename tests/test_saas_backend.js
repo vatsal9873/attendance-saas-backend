@@ -277,6 +277,13 @@ async function runTests() {
   assert(tejasAttendance?.status === 'On Leave', 'Approved leave creates On Leave attendance');
 
   console.log('\n[Test Step 6] Payroll workflow');
+  const futurePayrollRun = await api('/api/v1/payroll/run', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${acme.token}` },
+    body: { month: '2026-10' }
+  });
+  assert(futurePayrollRun.status === 400, 'Future-month payroll cannot be finalized');
+
   const payrollPreview = await api('/api/v1/payroll?month=2026-09', {
     headers: { Authorization: `Bearer ${acme.token}` }
   });
