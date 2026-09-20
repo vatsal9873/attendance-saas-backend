@@ -2684,3 +2684,17 @@ Phase 12 adds a functional desktop attendance overview to the Dashboard, based o
 
 ### Next UI direction
 Phase 12 is desktop-first. Responsive/mobile redesign is intentionally a separate next step after the desktop attendance overview is verified.
+
+
+## Phase 13 Checkpoint — Dashboard Cleanup & Attendance Record Fix
+
+Phase 13 removes the duplicate legacy four-card attendance summary that remained underneath the new attendance overview on the desktop Dashboard. The new overview is now the single dashboard attendance summary.
+
+The Attendance Records page was also corrected to consume the actual API response field names. The API returns database-style snake_case fields such as `first_in`, `last_out`, `effective_minutes`, `employee_id`, and `correction_requested`; the UI now normalizes these fields before rendering. This fixes blank/missing First In, Last Out, Hours, correction actions, and break controls caused by camelCase/snake_case mismatch. Half Day and Off now also have explicit status styling.
+
+### Phase 13 regression expectations
+- Dashboard contains one attendance overview and no duplicate Present Today / Absent Today / Late Today / Total Employees card grid.
+- Attendance records display first-in, last-out, effective hours, and correction state from the real API fields.
+- Break controls resolve the real employee ID from the attendance response.
+- Half Day and Off statuses render with dedicated status styles.
+- Existing attendance calculation and tenant isolation behavior remain unchanged.

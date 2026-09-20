@@ -20,7 +20,9 @@ const statusColors = {
   'Present': 'bg-emerald-50 text-emerald-700',
   'Absent': 'bg-red-50 text-red-700',
   'Late': 'bg-amber-50 text-amber-700',
+  'Half Day': 'bg-orange-50 text-orange-700',
   'On Leave': 'bg-slate-100 text-slate-500',
+  'Off': 'bg-slate-100 text-slate-500',
 };
 
 let selectedDate = '';
@@ -39,9 +41,13 @@ async function load(filter = 'all', date = selectedDate) {
   const showBreakControls = canManageBreaks() && targetDate === istToday();
 
   const rows = data.attendance.slice(0, 60).map(a => {
-    const employeeId = String(a.employeeId || a.employee_id || '');
+    const employeeId = String(a.employeeId || a.employee_id || a.employee?.id || '');
     const activeBreak = activeBreakEmployees.has(employeeId);
-    const breakButton = showBreakControls && employeeId && a.firstIn && !a.lastOut && !['Absent','On Leave','Off'].includes(a.status)
+    const firstIn = a.firstIn || a.first_in || '';
+    const lastOut = a.lastOut || a.last_out || '';
+    const effectiveMinutes = Number(a.effectiveMinutes ?? a.effective_minutes ?? 0);
+    const correctionRequested = Boolean(a.correctionRequested ?? a.correction_requested);
+    const breakButton = showBreakControls && employeeId && firstIn && !lastOut && !['Absent','On Leave','Off'].includes(a.status)
       ? (activeBreak
         ? `<button onclick="endBreak('${employeeId}')" class="text-xs text-amber-700 font-medium">End Break</button>`
         : `<button onclick="startBreak('${employeeId}')" class="text-xs text-cyan-700 font-medium">Start Break</button>`)
@@ -52,14 +58,14 @@ async function load(filter = 'all', date = selectedDate) {
         <div class="text-xs text-slate-400">${esc(a.employee ? a.employee.empCode : '')} · ${esc(a.employee ? a.employee.department : '')}</div>
       </td>
       <td class="py-3 px-4 text-sm text-slate-600">${esc(a.date)}</td>
-      <td class="py-3 px-4 text-sm text-slate-600">${esc(a.firstIn || '—')}</td>
-      <td class="py-3 px-4 text-sm text-slate-600">${esc(a.lastOut || (a.note === 'Active shift' ? 'Active shift' : '—'))}</td>
-      <td class="py-3 px-4 text-sm text-slate-600">${a.effectiveMinutes ? Math.floor(a.effectiveMinutes/60)+'h '+(a.effectiveMinutes%60)+'m' : '—'}</td>
-      <td class="py-3 px-4"><span class="text-xs px-2 py-0.5 rounded-full ${statusColors[a.status] || 'bg-slate-100 text-slate-500'}">${esc(a.status)}</span>${a.isHalfDay ? ' <span class="text-[10px] text-amber-600 font-medium">½ day</span>' : ''}</td>
+      <td class="py-3 px-4 text-sm text-slate-600">${esc(firstIn || '—')}</td>
+      <td class="py-3 px-4 text-sm text-slate-600">${esc(lastOut || (a.note === 'Active shift' ? 'Active shift' : '—'))}</td>
+      <td class="py-3 px-4 text-sm text-slate-600">${effectiveMinutes ? Math.floor(effectiveMinutes/60)+'h '+(effectiveMinutes%60)+'m' : '—'}</td>
+      <td class="py-3 px-4"><span class="text-xs px-2 py-0.5 rounded-full ${statusColors[a.status] || 'bg-slate-100 text-slate-500'}">${esc(a.status)}</span>${(a.isHalfDay ?? a.is_half_day) ? ' <span class="text-[10px] text-amber-600 font-medium">½ day</span>' : ''}</td>
       <td class="py-3 px-4 text-right">
-        ${breakButton}${breakButton && (a.correctionRequested || (!a.lastOut && a.status === 'Present')) ? '<span class="mx-2 text-slate-200">|</span>' : ''}${a.correctionRequested
+        ${breakButton}${breakButton && (correctionRequested || (!lastOut && a.status === 'Present')) ? '<span class="mx-2 text-slate-200">|</span>' : ''}${correctionRequested
           ? `<button onclick="approveCorrection('${a.id}')" class="text-xs text-indigo-600 font-medium">Approve Correction</button>`
-          : (!a.lastOut && a.status === 'Present' ? `<button onclick="requestCorrection('${a.id}')" class="text-xs text-slate-500 font-medium">Fix missing out-punch</button>` : '')}
+          : (!lastOut && a.status === 'Present' ? `<button onclick="requestCorrection('${a.id}')" class="text-xs text-slate-500 font-medium">Fix missing out-punch</button>` : '')}
       </td>
     </tr>`;
   }).join('');
