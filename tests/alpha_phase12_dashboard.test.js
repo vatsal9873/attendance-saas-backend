@@ -35,6 +35,8 @@ function run() {
     sat: { working: true, start: '22:00', end: '06:00' }
   });
   assert.strictEqual(overnightEnd.toISOString(), '2026-09-20T00:30:00.000Z');
+  const normalEnd = scheduledEndInstant('2026-09-20', { sun: { working: true, start: '09:00', end: '18:00' } });
+  assert.strictEqual(normalEnd.toISOString(), '2026-09-20T12:30:00.000Z');
 
   const dashboard = fs.readFileSync(path.join(__dirname, '..', 'public', 'dashboard.html'), 'utf8');
   for (const label of ['Total', 'Present', 'Absent', 'Half Day', 'Late Comers', 'Early leaving', 'On Break', 'On leave', 'Miss Punch', 'Detailed Attendance View']) {
