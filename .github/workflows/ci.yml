@@ -69,6 +69,9 @@ jobs:
       - name: Phase 14 attendance direct-load regression
         run: npm run test:phase14
 
+      - name: Phase 16 attendance break-date regression
+        run: npm run test:phase16
+
       - name: SaaS isolated regression
         id: saas
         shell: bash
