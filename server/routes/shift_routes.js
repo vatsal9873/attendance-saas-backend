@@ -32,7 +32,7 @@ async function duplicateName(name, tenantId, excludeId = null) {
   if (excludeId) {
     const result = await query(
       `SELECT id FROM shifts
-       WHERE tenant_id = $1 AND LOWER(TRIM(name)) = LOWER(TRIM($2))
+       WHERE tenant_id = $1 AND LOWER(name) = LOWER($2)
          AND id <> $3
        LIMIT 1`,
       [tenantId, name, excludeId]
@@ -41,7 +41,7 @@ async function duplicateName(name, tenantId, excludeId = null) {
   }
   const result = await query(
     `SELECT id FROM shifts
-     WHERE tenant_id = $1 AND LOWER(TRIM(name)) = LOWER(TRIM($2))
+     WHERE tenant_id = $1 AND LOWER(name) = LOWER($2)
      LIMIT 1`,
     [tenantId, name]
   );
