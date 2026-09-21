@@ -442,86 +442,115 @@ router.put('/:id/shift', requireRoles('owner', 'admin', 'manager'), async (req, 
 });
 
 router.put('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
+  const body = req.body || {};
   const fieldMap = {
     name: 'name', email: 'email', phone: 'phone', department: 'department', role: 'role',
     baseSalary: 'base_salary', dateJoined: 'date_joined', shiftId: 'shift_id', assignedDeviceId: 'assigned_device_id',
     biometricPin: 'biometric_pin', branchId: 'branch_id', status: 'status',
   };
   const managerEditableFields = new Set(['name', 'email', 'phone', 'department', 'role', 'shiftId', 'branchId', 'assignedDeviceId']);
-  const requestedFields = Object.keys(req.body || {}).filter(key => Object.prototype.hasOwnProperty.call(fieldMap, key));
+  const requestedFields = Object.keys(body).filter(key => Object.prototype.hasOwnProperty.call(fieldMap, key));
+
   if (req.user.role === 'manager') {
     const forbidden = requestedFields.filter(key => !managerEditableFields.has(key));
     if (forbidden.length) return res.status(403).json({ error: 'Managers may not change salary, joining date, biometric PIN, or employee status.' });
   }
-  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'status') && !ALLOWED_EMPLOYEE_STATUSES.includes(String(req.body.status))) {
+  if (Object.prototype.hasOwnProperty.call(body, 'status') && !ALLOWED_EMPLOYEE_STATUSES.includes(String(body.status))) {
     return res.status(400).json({ error: 'Invalid employee status.' });
   }
-  const sets = [];
-  const params = [];
-  for (const [bodyKey, column] of Object.entries(fieldMap)) {
-    if (Object.prototype.hasOwnProperty.call(req.body || {}, bodyKey)) {
-      if (['name', 'department', 'role'].includes(bodyKey)) {
-        const text = typeof req.body[bodyKey] === 'string' ? req.body[bodyKey].trim() : '';
-        if (!text) return res.status(400).json({ error: `${bodyKey} cannot be empty.` });
-        params.push(text);
-      } else if (bodyKey === 'baseSalary') {
-        if (!Number.isFinite(Number(req.body[bodyKey])) || Number(req.body[bodyKey]) < 0) {
-          return res.status(400).json({ error: 'Base salary must be a non-negative number.' });
-        }
-        params.push(Number(req.body[bodyKey]));
-      } else if (bodyKey === 'dateJoined') {
-        params.push(validateDate(req.body[bodyKey], 'Joining date'));
-      } else if (bodyKey === 'biometricPin') {
-        const pin = req.body[bodyKey] === null || req.body[bodyKey] === '' ? null : String(req.body[bodyKey]).trim();
-        if (pin !== null && !/^\d{1,20}$/.test(pin)) return res.status(400).json({ error: 'Biometric PIN must contain digits only and be at most 20 digits.' });
-        params.push(pin);
-      } else if (['email', 'phone'].includes(bodyKey) && typeof req.body[bodyKey] === 'string') {
-        const text = req.body[bodyKey].trim();
-        if (bodyKey === 'email' && text && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text)) return res.status(400).json({ error: 'Please provide a valid email address.' });
-        params.push(text || null);
-      } else {
-        params.push(req.body[bodyKey]);
-      }
-      sets.push(`${column} = $${params.length}`);
-    }
-  }
-  if (sets.length === 0) return res.status(400).json({ error: 'No fields to update.' });
-
-  const foreignKeyError = await validateForeignKeys({
-    tenantId: req.tenantId,
-    shiftId: Object.prototype.hasOwnProperty.call(req.body || {}, 'shiftId') ? req.body.shiftId : null,
-    assignedDeviceId: Object.prototype.hasOwnProperty.call(req.body || {}, 'assignedDeviceId') ? req.body.assignedDeviceId : null,
-    branchId: Object.prototype.hasOwnProperty.call(req.body || {}, 'branchId') ? req.body.branchId : null,
-  });
-  if (foreignKeyError) return res.status(400).json({ error: foreignKeyError });
-
-  sets.push('updated_at = NOW()');
-  params.push(req.params.id, req.tenantId);
+  if (!requestedFields.length) return res.status(400).json({ error: 'No fields to update.' });
 
   try {
-    let previousStatus = null;
-    if (Object.prototype.hasOwnProperty.call(req.body || {}, 'status')) {
-      const currentStatus = await query('SELECT status FROM employees WHERE id=$1 AND tenant_id=$2', [req.params.id, req.tenantId]);
-      if (currentStatus.rows.length === 0) return res.status(404).json({ error: 'Employee not found.' });
-      previousStatus = currentStatus.rows[0].status;
-    }
-    const updateRes = await query(
-      `UPDATE employees SET ${sets.join(', ')} WHERE id = ${params.length - 1} AND tenant_id = ${params.length} RETURNING *`,
-      params
+    const currentRes = await query(
+      'SELECT id, status FROM employees WHERE id=$1 AND tenant_id=$2',
+      [req.params.id, req.tenantId]
     );
-    if (updateRes.rows.length === 0) return res.status(404).json({ error: 'Employee not found.' });
+    if (!currentRes.rows.length) return res.status(404).json({ error: 'Employee not found.' });
+    const previousStatus = Object.prototype.hasOwnProperty.call(body, 'status') ? currentRes.rows[0].status : null;
+
+    const normalized = {};
+    for (const bodyKey of requestedFields) {
+      if (['name', 'department', 'role'].includes(bodyKey)) {
+        const value = typeof body[bodyKey] === 'string' ? body[bodyKey].trim() : '';
+        if (!value) return res.status(400).json({ error: `${bodyKey} cannot be empty.` });
+        normalized[bodyKey] = value;
+      } else if (bodyKey === 'baseSalary') {
+        if (!Number.isFinite(Number(body[bodyKey])) || Number(body[bodyKey]) < 0) {
+          return res.status(400).json({ error: 'Base salary must be a non-negative number.' });
+        }
+        normalized[bodyKey] = Number(body[bodyKey]);
+      } else if (bodyKey === 'dateJoined') {
+        normalized[bodyKey] = validateDate(body[bodyKey], 'Joining date');
+      } else if (bodyKey === 'biometricPin') {
+        const pin = body[bodyKey] === null || body[bodyKey] === '' ? null : String(body[bodyKey]).trim();
+        if (pin !== null && !/^\\d{1,20}$/.test(pin)) {
+          return res.status(400).json({ error: 'Biometric PIN must contain digits only and be at most 20 digits.' });
+        }
+        normalized[bodyKey] = pin;
+      } else if (['email', 'phone'].includes(bodyKey)) {
+        const value = typeof body[bodyKey] === 'string' ? body[bodyKey].trim() : '';
+        if (bodyKey === 'email' && value && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(value)) {
+          return res.status(400).json({ error: 'Please provide a valid email address.' });
+        }
+        normalized[bodyKey] = value || null;
+      } else if (['shiftId', 'assignedDeviceId', 'branchId'].includes(bodyKey)) {
+        const value = body[bodyKey] === null || body[bodyKey] === '' ? null : String(body[bodyKey]).trim();
+        if (value !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) {
+          return res.status(400).json({ error: `${bodyKey} must be a valid UUID.` });
+        }
+        normalized[bodyKey] = value;
+      } else {
+        normalized[bodyKey] = body[bodyKey];
+      }
+    }
+
+    const foreignKeyError = await validateForeignKeys({
+      tenantId: req.tenantId,
+      shiftId: Object.prototype.hasOwnProperty.call(normalized, 'shiftId') ? normalized.shiftId : null,
+      assignedDeviceId: Object.prototype.hasOwnProperty.call(normalized, 'assignedDeviceId') ? normalized.assignedDeviceId : null,
+      branchId: Object.prototype.hasOwnProperty.call(normalized, 'branchId') ? normalized.branchId : null,
+    });
+    if (foreignKeyError) return res.status(400).json({ error: foreignKeyError });
+
+    for (const bodyKey of requestedFields) {
+      const column = fieldMap[bodyKey];
+      await query(
+        `UPDATE employees SET ${column}=$1, updated_at=NOW() WHERE id=$2 AND tenant_id=$3`,
+        [normalized[bodyKey], req.params.id, req.tenantId]
+      );
+    }
+
+    const updateRes = await query(
+      'SELECT * FROM employees WHERE id=$1 AND tenant_id=$2',
+      [req.params.id, req.tenantId]
+    );
+    if (!updateRes.rows.length) return res.status(404).json({ error: 'Employee not found.' });
+
     if (previousStatus !== null && previousStatus !== updateRes.rows[0].status) {
       await query(
         'INSERT INTO employee_status_history(tenant_id,employee_id,previous_status,new_status,reason,changed_by) VALUES($1,$2,$3,$4,$5,$6)',
         [req.tenantId, req.params.id, previousStatus, updateRes.rows[0].status, 'Status changed from employee management', req.user.id]
       );
-      await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'employee.status_changed', entityType: 'employee', entityId: req.params.id, metadata: { from: previousStatus, to: updateRes.rows[0].status }, ipAddress: req.ip });
+      await audit({
+        tenantId: req.tenantId, userId: req.user.id, action: 'employee.status_changed',
+        entityType: 'employee', entityId: req.params.id,
+        metadata: { from: previousStatus, to: updateRes.rows[0].status }, ipAddress: req.ip
+      });
     }
+
+    await audit({
+      tenantId: req.tenantId, userId: req.user.id, action: 'employee.updated',
+      entityType: 'employee', entityId: req.params.id,
+      metadata: { fields: requestedFields }, ipAddress: req.ip
+    });
+
     res.json({ employee: updateRes.rows[0] });
   } catch (err) {
     if (err.code === '23505') return res.status(409).json({ error: 'Employee code or biometric PIN already exists in this organization.' });
+    if (err.code === '23503') return res.status(400).json({ error: 'The selected shift, device, branch, or manager is no longer available.' });
+    if (err.code === '22P02') return res.status(400).json({ error: 'One of the selected employee fields has an invalid ID format.' });
     console.error('[Update Employee Error]', err);
-    res.status(500).json({ error: 'Failed to update employee.' });
+    res.status(500).json({ error: 'Failed to update employee.', code: 'EMPLOYEE_UPDATE_FAILED' });
   }
 });
 
