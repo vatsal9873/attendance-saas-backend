@@ -2944,3 +2944,17 @@ After the 2026-09-22 verification checkpoint, a new production tenant was create
 
 The password is intentionally not stored in MIND.md.
 
+### Employee shift-assignment fix — 2026-09-22
+
+The Employees page previously used the generic `PUT /api/v1/employees/:id` endpoint when assigning a shift. A dedicated endpoint was added:
+
+```text
+PUT /api/v1/employees/:id/shift
+```
+
+It validates the shift UUID, verifies the shift belongs to the current tenant, updates only `employees.shift_id`, records an audit event, and returns specific errors for invalid IDs or missing shifts. The Employees page now uses this endpoint for the Shift selector.
+
+The production Neon database was also read-only checked for employee/shift tenant ownership and the corresponding PostgreSQL UPDATE statement. The live schema and foreign keys are valid for this operation.
+
+The generic employee update endpoint remains separate and should be exercised independently after the deployment picks up the new commit.
+
