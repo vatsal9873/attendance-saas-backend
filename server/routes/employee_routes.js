@@ -483,13 +483,13 @@ router.put('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) =
         normalized[bodyKey] = validateDate(body[bodyKey], 'Joining date');
       } else if (bodyKey === 'biometricPin') {
         const pin = body[bodyKey] === null || body[bodyKey] === '' ? null : String(body[bodyKey]).trim();
-        if (pin !== null && !/^\\d{1,20}$/.test(pin)) {
+        if (pin !== null && !/^\d{1,20}$/.test(pin)) {
           return res.status(400).json({ error: 'Biometric PIN must contain digits only and be at most 20 digits.' });
         }
         normalized[bodyKey] = pin;
       } else if (['email', 'phone'].includes(bodyKey)) {
         const value = typeof body[bodyKey] === 'string' ? body[bodyKey].trim() : '';
-        if (bodyKey === 'email' && value && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(value)) {
+        if (bodyKey === 'email' && value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
           return res.status(400).json({ error: 'Please provide a valid email address.' });
         }
         normalized[bodyKey] = value || null;
