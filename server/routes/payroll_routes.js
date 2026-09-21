@@ -87,6 +87,7 @@ function computeRow(emp, attendance, leaves, effectiveDates) {
   });
 
   const attendanceByDate = new Map(attendance.map(a => [dateOnly(a.work_date, 'attendance work date'), a]));
+  const scheduledDateSet = new Set(scheduledDays);
   let present = 0;
   let half = 0;
   let absent = 0;
@@ -94,6 +95,17 @@ function computeRow(emp, attendance, leaves, effectiveDates) {
   let leave = 0;
   let overtimeMinutes = 0;
   let deductionUnits = 0;
+
+  // Attendance recorded on a non-working day is treated as overtime work.
+  // These dates are intentionally outside scheduledDays, so they need to be
+  // counted separately from normal present/absent payroll logic.
+  for (const a of attendance) {
+    const d = dateOnly(a.work_date, 'attendance work date');
+    if (scheduledDateSet.has(d)) continue;
+    if (['Present', 'Late', 'Half Day'].includes(a.status)) {
+      overtimeMinutes += Number(a.overtime_minutes || 0);
+    }
+  }
 
   for (const d of scheduledDays) {
     const a = attendanceByDate.get(d);
