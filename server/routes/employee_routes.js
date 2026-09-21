@@ -417,6 +417,30 @@ async function saveBasicProfile(req, res, allowSensitive) {
 router.put('/:id/profile', requireRoles('owner', 'admin'), (req, res) => saveBasicProfile(req, res, true));
 router.put('/:id/profile/basic', requireRoles('owner', 'admin', 'manager'), (req, res) => saveBasicProfile(req, res, false));
 
+router.put('/:id/shift', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
+  const rawShiftId = req.body?.shiftId;
+  const shiftId = rawShiftId === undefined || rawShiftId === null || rawShiftId === '' ? null : String(rawShiftId).trim();
+  const isUuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+  if (shiftId && !isUuid(shiftId)) return res.status(400).json({ error: 'Invalid shift ID.' });
+  try {
+    const employeeRes = await query('SELECT id, tenant_id FROM employees WHERE id=$1 AND tenant_id=$2', [req.params.id, req.tenantId]);
+    if (!employeeRes.rows.length) return res.status(404).json({ error: 'Employee not found.' });
+    if (shiftId) {
+      const shiftRes = await query('SELECT id FROM shifts WHERE id=$1 AND tenant_id=$2', [shiftId, req.tenantId]);
+      if (!shiftRes.rows.length) return res.status(400).json({ error: 'Selected shift does not belong to this organization.' });
+    }
+    const updated = await query('UPDATE employees SET shift_id=$1, updated_at=NOW() WHERE id=$2 AND tenant_id=$3 RETURNING *', [shiftId, req.params.id, req.tenantId]);
+    if (!updated.rows.length) return res.status(404).json({ error: 'Employee not found.' });
+    await audit({ tenantId:req.tenantId, userId:req.user.id, action:'employee.shift_updated', entityType:'employee', entityId:req.params.id, metadata:{shiftId}, ipAddress:req.ip });
+    res.json({ employee: updated.rows[0] });
+  } catch (err) {
+    if (err.code === '23503') return res.status(400).json({ error: 'The selected shift is no longer available.' });
+    if (err.code === '22P02') return res.status(400).json({ error: 'Invalid employee or shift ID.' });
+    console.error('[Update Employee Shift Error]', err);
+    res.status(500).json({ error: 'Failed to update employee shift.', code:'EMPLOYEE_SHIFT_UPDATE_FAILED' });
+  }
+});
+
 router.put('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
   const fieldMap = {
     name: 'name', email: 'email', phone: 'phone', department: 'department', role: 'role',
