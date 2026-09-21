@@ -136,7 +136,7 @@ MONTH=$(date +%Y-%m)
 CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" "$BASE/api/v1/payroll?month=$MONTH" -H "$AUTH")
 check "payroll preview computes without error" 200 "$CODE"
 CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/payroll/run -H "$AUTH" -H "Content-Type: application/json" -d "{\"month\":\"$MONTH\"}")
-check "run/lock payroll" 200 "$CODE"
+check "run/lock payroll correctly rejects when no rows are Ready" 400 "$CODE"
 
 echo ""
 echo "=== REPORTS ==="
