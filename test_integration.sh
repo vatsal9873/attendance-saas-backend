@@ -305,10 +305,10 @@ check "approve attendance correction" 200 "$CODE"
 
 echo ""
 echo "=== SUPERADMIN TENANT MANAGEMENT ==="
-CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/saas/tenants -H "$SUPER_TOKEN" -H "Content-Type: application/json" -d '{"name":"QA Tenant","slug":"qa-tenant","planTier":"starter","maxEmployees":10,"maxDevices":1,"billingEmail":"qa@staffivo.demo","ownerEmail":"qaowner@staffivo.demo","ownerName":"QA Owner","ownerPassword":"password123"}')
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/saas/tenants -H "Authorization: Bearer $SUPER_TOKEN" -H "Content-Type: application/json" -d '{"name":"QA Tenant","slug":"qa-tenant","planTier":"starter","maxEmployees":10,"maxDevices":1,"billingEmail":"qa@staffivo.demo","ownerEmail":"qaowner@staffivo.demo","ownerName":"QA Owner","ownerPassword":"password123"}')
 check "superadmin creates tenant" 201 "$CODE"
 QA_TENANT_ID=$(node -e "console.log(require('/tmp/r.json').tenant.id)")
-CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X PATCH "$BASE/api/v1/saas/tenants/$QA_TENANT_ID" -H "$SUPER_TOKEN" -H "Content-Type: application/json" -d '{"name":"QA Tenant Updated","max_employees":20,"max_devices":2}')
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X PATCH "$BASE/api/v1/saas/tenants/$QA_TENANT_ID" -H "Authorization: Bearer $SUPER_TOKEN" -H "Content-Type: application/json" -d '{"name":"QA Tenant Updated","max_employees":20,"max_devices":2}')
 check "superadmin updates tenant" 200 "$CODE"
 CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" "$BASE/api/v1/saas/tenants" -H "$SUPER_TOKEN")
 check "superadmin lists tenants after create/update" 200 "$CODE"
