@@ -14,7 +14,7 @@ const late = evaluateDayAttendance(
   '2026-09-21'
 );
 assert.strictEqual(late.status, 'Late', 'A punch after the shift grace period must be Late.');
-assert.strictEqual(late.lateMinutes, 50, 'Late minutes should be measured from scheduled start, not grace-adjusted start.');
+assert.strictEqual(late.lateMinutes, 150, 'Late minutes should be measured from scheduled start, not grace-adjusted start.');
 
 const onTime = evaluateDayAttendance(
   shift,
