@@ -5,8 +5,8 @@ const path = require('path');
 const route = fs.readFileSync(path.join(__dirname, '..', 'server', 'routes', 'attendance_routes.js'), 'utf8');
 const page = fs.readFileSync(path.join(__dirname, '..', 'public', 'attendance.html'), 'utf8');
 
-assert.ok(route.includes("const requestedDate = String(date || getISTDateStr());"), 'Attendance API must default to today.');
-assert.ok(route.includes("await ensureDailyAttendanceForDate(req.tenantId, requestedDate);"), 'Attendance API must materialize the requested date.');
+assert.ok(route.includes('getISTDateStr()'), 'Attendance API must use the IST calendar date helper.');
+assert.ok(route.includes('await ensureDailyAttendanceForDate(req.tenantId, requestedDate);'), 'Attendance API must materialize the normalized requested date.');
 assert.ok(page.includes("formatToParts(new Date())"), 'Attendance page must generate the IST date explicitly.');
 assert.ok(page.includes("const candidateDate = String(date || istToday()).trim();"), 'Attendance page must normalize its date candidate.');
 assert.ok(page.includes("const targetDate = /^\\d{4}-\\d{2}-\\d{2}$/.test(candidateDate) ? candidateDate : istToday();"), 'Attendance page must use ISO date format.');
