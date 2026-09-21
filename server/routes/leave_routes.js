@@ -48,7 +48,9 @@ function validatePolicyInput(body, existing = {}) {
     carryForwardMax: body.carryForwardMax !== undefined ? Number(body.carryForwardMax) : Number(existing.carry_forward_max || 0),
     applicability: body.applicability !== undefined ? String(body.applicability) : (existing.applicability || 'all'),
     effectiveFrom: body.effectiveFrom !== undefined ? String(body.effectiveFrom) : cleanDate(existing.effective_from || getISTDateStr()),
-    effectiveTo: body.effectiveTo === '' ? null : (body.effectiveTo !== undefined ? String(body.effectiveTo) : (existing.effective_to ? cleanDate(existing.effective_to) : null)),
+    effectiveTo: body.effectiveTo === null || body.effectiveTo === ''
+      ? null
+      : (body.effectiveTo !== undefined ? String(body.effectiveTo) : (existing.effective_to ? cleanDate(existing.effective_to) : null)),
   };
   if (!merged.name || merged.name.length > 100) return { error: 'Leave type name is required and must be 100 characters or fewer.' };
   if (!Number.isFinite(merged.annualAllowance) || merged.annualAllowance < 0 || merged.annualAllowance > 9999) return { error: 'Annual allowance must be between 0 and 9999 days.' };
