@@ -276,7 +276,7 @@ check "revoke team login" 204 "$CODE"
 
 echo ""
 echo "=== CRUD: LEAVE POLICY + BALANCE ==="
-CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/leave/settings/policies -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"QA Smoke Leave","paid":true,"requiresApproval":true,"deductsBalance":true,"carryForward":false,"annualAllowance":2,"carryForwardMax":0,"applicability":"all","effectiveFrom":"2026-09-22","effectiveTo":null,"employeeIds":[],"syncCurrentYear":false}')
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/leave/settings/policies -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"QA Smoke Leave","paid":true,"requiresApproval":true,"deductsBalance":true,"carryForward":false,"annualAllowance":2,"maxConsecutiveDays":null,"carryForwardMax":0,"applicability":"all","effectiveFrom":"2026-09-22","effectiveTo":null,"employeeIds":[],"syncCurrentYear":false}')
 check "create leave policy" 201 "$CODE"
 SMOKE_POLICY_ID=$(node -e "console.log(require('/tmp/r.json').policy.id)")
 CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X PUT "$BASE/api/v1/leave/settings/policies/$SMOKE_POLICY_ID" -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"QA Smoke Leave Updated","annualAllowance":3,"paid":true,"requiresApproval":true,"deductsBalance":true,"carryForward":false,"carryForwardMax":0,"applicability":"all","effectiveFrom":"2026-09-22","effectiveTo":null,"employeeIds":[],"syncCurrentYear":true}')
