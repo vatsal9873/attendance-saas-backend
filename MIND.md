@@ -1,11 +1,11 @@
-# Workforce Clarity — MIND
+# Staffivo — MIND
 
-> **Purpose:** This file is the deep system context for humans and AI coding agents working on the Workforce Clarity attendance SaaS.
+> **Purpose:** This file is the deep system context for humans and AI coding agents working on the Staffivo attendance SaaS.
 >
 > **Important:** `MIND.md` is not a substitute for the source code. Code, database schema, tests, and deployed configuration are the final source of truth. When this document and the implementation disagree, inspect the implementation and update this file.
 
 **Document role:** AI/developer system memory  
-**Project:** Workforce Clarity — Attendance SaaS  
+**Project:** Staffivo — Attendance SaaS  
 **Repository:** `vatsal9873/attendance-saas-backend`  
 **Primary branch:** `main`  
 **Architecture:** Node.js + Express + PostgreSQL/Neon + server-served HTML/JavaScript + Socket.IO
@@ -14,7 +14,7 @@
 
 ## 1. What this product is
 
-Workforce Clarity is a multi-tenant SaaS platform for businesses that need to manage:
+Staffivo is a multi-tenant SaaS platform for businesses that need to manage:
 
 - Employees
 - Attendance
@@ -32,7 +32,7 @@ Workforce Clarity is a multi-tenant SaaS platform for businesses that need to ma
 The intended commercial model is:
 
 ```text
-Workforce Clarity SaaS Platform
+Staffivo SaaS Platform
             |
             +--------------------+
             |                    |
@@ -2558,7 +2558,7 @@ over adding large amounts of superficial UI.
 
 When an AI needs a compact mental model, use this:
 
-> **Workforce Clarity is a multi-tenant workforce SaaS where organizations manage employees, shifts and branches; biometric/device events become tenant-scoped attendance; leave policies affect balances and attendance; attendance and approved leave feed an approval-controlled payroll workflow; subscriptions enforce tenant access and quotas; and sensitive employee identity/bank information is protected separately from ordinary employee profile data.**
+> **Staffivo is a multi-tenant workforce SaaS where organizations manage employees, shifts and branches; biometric/device events become tenant-scoped attendance; leave policies affect balances and attendance; attendance and approved leave feed an approval-controlled payroll workflow; subscriptions enforce tenant access and quotas; and sensitive employee identity/bank information is protected separately from ordinary employee profile data.**
 
 ---
 
