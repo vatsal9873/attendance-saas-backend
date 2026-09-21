@@ -1,5 +1,5 @@
 {
-  "name": "workforce-clarity-app",
+  "name": "staffivo-app",
   "version": "1.0.0",
   "description": "Attendance, employee, leave, payroll, device and reporting management app.",
   "main": "server/index.js",
