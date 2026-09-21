@@ -297,7 +297,7 @@ check "start attendance break" 201 "$CODE"
 CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST "$BASE/api/v1/attendance/break/end" -H "$MANAGER_AUTH" -H "Content-Type: application/json" -d "{\"employeeId\":\"$NEW_EMP_ID\"}")
 check "end attendance break" 200 "$CODE"
 TODAY_IST=$(TZ=Asia/Kolkata date +%Y-%m-%d)
-ATT_ID=$(curl -s "$BASE/api/v1/attendance?date=$TODAY_IST&employeeId=$NEW_EMP_ID" -H "$AUTH" | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>console.log(d?JSON.parse(d).attendance[0]?.id||'':'')")
+ATT_ID=$(curl -s "$BASE/api/v1/attendance?date=$TODAY_IST&employeeId=$NEW_EMP_ID" -H "$AUTH" | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{const a=JSON.parse(d).attendance||[];console.log(a[0]?.id||'')})")
 CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST "$BASE/api/v1/attendance/$ATT_ID/correction" -H "$MANAGER_AUTH" -H "Content-Type: application/json" -d '{"proposedOut":"20:00","reason":"QA correction"}')
 check "request attendance correction" 200 "$CODE"
 CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST "$BASE/api/v1/attendance/$ATT_ID/approve-correction" -H "$AUTH" -H "Content-Type: application/json" -d '{}')
