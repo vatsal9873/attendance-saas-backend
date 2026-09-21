@@ -68,7 +68,7 @@ router.post('/', requireRoles('owner', 'admin', 'manager'), async (req, res) => 
   if (!Number.isInteger(grace) || grace < 0 || grace > 240) return res.status(400).json({ error: 'Grace period must be between 0 and 240 minutes.' });
 
   try {
-    if (await duplicateName(cleanName, req.tenantId)) return res.status(409).json({ error: 'A shift with this name already exists.' });
+    if (await duplicateName(cleanName, req.tenantId, null)) return res.status(409).json({ error: 'A shift with this name already exists.' });
     const insertRes = await query(
       `INSERT INTO shifts (tenant_id, name, grace_period_minutes, schedule) VALUES ($1, $2, $3, $4)
        RETURNING id, tenant_id, name, schedule AS days, grace_period_minutes`,
