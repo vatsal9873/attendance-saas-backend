@@ -80,10 +80,15 @@ router.post('/', requireRoles('owner', 'admin', 'manager'), async (req, res) => 
     if (await duplicateName(cleanName, req.tenantId, null)) return res.status(409).json({ error: 'A shift with this name already exists.' });
     const insertRes = await query(
       `INSERT INTO shifts (tenant_id, name, grace_period_minutes, schedule) VALUES ($1, $2, $3, $4)
-       RETURNING id, tenant_id, name, schedule AS days, grace_period_minutes`,
+       RETURNING id`,
       [req.tenantId, cleanName, grace, JSON.stringify(days)]
     );
-    res.status(201).json({ shift: insertRes.rows[0] });
+    const createdRes = await query(
+      `SELECT id, tenant_id, name, schedule AS days, grace_period_minutes
+       FROM shifts WHERE id = $1 AND tenant_id = $2`,
+      [insertRes.rows[0].id, req.tenantId]
+    );
+    res.status(201).json({ shift: createdRes.rows[0] });
   } catch (err) {
     console.error('[Create Shift Error]', err);
     if (err.code === '23505') return res.status(409).json({ error: 'A shift with this name already exists.' });
@@ -115,11 +120,16 @@ router.put('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) =
       `UPDATE shifts SET name = COALESCE($1, name), grace_period_minutes = COALESCE($2, grace_period_minutes),
               schedule = COALESCE($3, schedule), updated_at = NOW()
        WHERE id = $4 AND tenant_id = $5
-       RETURNING id, tenant_id, name, schedule AS days, grace_period_minutes`,
+       RETURNING id`,
       [cleanName, grace, days ? JSON.stringify(days) : null, req.params.id, req.tenantId]
     );
     if (updateRes.rows.length === 0) return res.status(404).json({ error: 'Shift not found.' });
-    res.json({ shift: updateRes.rows[0] });
+    const updatedRes = await query(
+      `SELECT id, tenant_id, name, schedule AS days, grace_period_minutes
+       FROM shifts WHERE id = $1 AND tenant_id = $2`,
+      [req.params.id, req.tenantId]
+    );
+    res.json({ shift: updatedRes.rows[0] });
   } catch (err) {
     console.error('[Update Shift Error]', err);
     if (err.code === '23505') return res.status(409).json({ error: 'A shift with this name already exists.' });
