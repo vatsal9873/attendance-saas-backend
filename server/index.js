@@ -42,7 +42,7 @@ async function startServer() {
       if (process.env.ALLOW_DESTRUCTIVE_SEED === 'true') await seed();
     }
     server.listen(PORT, () => {
-      console.log(`Workforce Clarity backend running at http://localhost:${PORT}`);
+      console.log(`Staffivo backend running at http://localhost:${PORT}`);
       console.log('[SaaS Engine] Multi-Tenant PostgreSQL & WebSocket server active.');
     });
   } catch (err) {
