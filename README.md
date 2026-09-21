@@ -1,4 +1,4 @@
-# Workforce Clarity — Attendance SaaS
+# Staffivo — Attendance SaaS
 
 A multi-tenant attendance and workforce management SaaS built with **Node.js + Express + PostgreSQL (Neon-compatible) + JWT + Socket.io** and a server-served HTML frontend.
 
