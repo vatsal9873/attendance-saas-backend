@@ -29,12 +29,21 @@ function validateDays(days) {
 }
 
 async function duplicateName(name, tenantId, excludeId = null) {
+  if (excludeId) {
+    const result = await query(
+      `SELECT id FROM shifts
+       WHERE tenant_id = $1 AND LOWER(TRIM(name)) = LOWER(TRIM($2))
+         AND id <> $3
+       LIMIT 1`,
+      [tenantId, name, excludeId]
+    );
+    return result.rows.length > 0;
+  }
   const result = await query(
     `SELECT id FROM shifts
      WHERE tenant_id = $1 AND LOWER(TRIM(name)) = LOWER(TRIM($2))
-       AND ($3::uuid IS NULL OR id <> $3::uuid)
      LIMIT 1`,
-    [tenantId, name, excludeId]
+    [tenantId, name]
   );
   return result.rows.length > 0;
 }
