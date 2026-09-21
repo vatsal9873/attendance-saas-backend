@@ -69,11 +69,20 @@ jobs:
       - name: Phase 14 attendance direct-load regression
         run: npm run test:phase14
 
+      - name: Phase 15 attendance date regression
+        run: npm run test:phase15
+
       - name: Phase 16 attendance break-date regression
         run: npm run test:phase16
 
       - name: Phase 17 attendance break failure isolation regression
         run: npm run test:phase17
+
+      - name: Phase 18 attendance SQL placeholder regression
+        run: npm run test:phase18
+
+      - name: Phase 19 attendance status calculation regression
+        run: npm run test:phase19
 
       - name: SaaS isolated regression
         id: saas
