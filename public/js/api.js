@@ -5,7 +5,7 @@ const Api = (() => {
 
   function token() {
     // Kept only for backward-compatible integrations that still supply a bearer token.
-    // The Workforce Clarity browser never stores a JWT in localStorage/sessionStorage.
+    // The Staffivo browser never stores a JWT in localStorage/sessionStorage.
     return null;
   }
 
