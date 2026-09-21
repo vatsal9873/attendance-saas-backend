@@ -19,10 +19,10 @@ grep -q "SaaS Engine.*active" server.log && echo "PASS  server booted and initia
 
 echo ""
 echo "=== AUTH: the actual website login (this was the broken one) ==="
-CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/auth/login -H "Content-Type: application/json" -d '{"email":"elena@workforceclarity.demo","password":"wrong"}')
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/auth/login -H "Content-Type: application/json" -d '{"email":"elena@staffivo.demo","password":"wrong"}')
 check "login rejects wrong password" 401 "$CODE"
 
-CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/auth/login -H "Content-Type: application/json" -d '{"email":"elena@workforceclarity.demo","password":"demo1234"}')
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/auth/login -H "Content-Type: application/json" -d '{"email":"elena@staffivo.demo","password":"demo1234"}')
 check "login succeeds with real seeded credentials" 200 "$CODE"
 TOKEN=$(node -e "console.log(require('/tmp/r.json').token)")
 AUTH="Authorization: Bearer $TOKEN"
@@ -148,7 +148,7 @@ check "list team logins" 200 "$CODE"
 UCOUNT=$(node -e "console.log(require('/tmp/r.json').total)")
 check "2 seeded logins (Elena + Arjun)" 2 "$UCOUNT"
 
-CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/users -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"New Manager","email":"newmgr@workforceclarity.demo","password":"password123","role":"Manager"}')
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/users -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"New Manager","email":"newmgr@staffivo.demo","password":"password123","role":"Manager"}')
 check "add a new team login" 201 "$CODE"
 
 echo ""
@@ -175,10 +175,10 @@ check "superadmin lists all tenants" 200 "$CODE"
 
 echo ""
 echo "=== ROLE-BASED ACCESS CONTROL (Viewer must be read-only) ==="
-curl -s -X POST $BASE/api/v1/users -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"Viewer Test","email":"viewertest@workforceclarity.demo","password":"password123","role":"Viewer"}' > /dev/null
-curl -s -X POST $BASE/api/v1/users -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"Manager Test","email":"managertest@workforceclarity.demo","password":"password123","role":"Manager"}' > /dev/null
-VIEWER_TOKEN=$(curl -s -X POST $BASE/api/v1/auth/login -H "Content-Type: application/json" -d '{"email":"viewertest@workforceclarity.demo","password":"password123"}' | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>console.log(JSON.parse(d).token))")
-MANAGER_TOKEN=$(curl -s -X POST $BASE/api/v1/auth/login -H "Content-Type: application/json" -d '{"email":"managertest@workforceclarity.demo","password":"password123"}' | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>console.log(JSON.parse(d).token))")
+curl -s -X POST $BASE/api/v1/users -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"Viewer Test","email":"viewertest@staffivo.demo","password":"password123","role":"Viewer"}' > /dev/null
+curl -s -X POST $BASE/api/v1/users -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"Manager Test","email":"managertest@staffivo.demo","password":"password123","role":"Manager"}' > /dev/null
+VIEWER_TOKEN=$(curl -s -X POST $BASE/api/v1/auth/login -H "Content-Type: application/json" -d '{"email":"viewertest@staffivo.demo","password":"password123"}' | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>console.log(JSON.parse(d).token))")
+MANAGER_TOKEN=$(curl -s -X POST $BASE/api/v1/auth/login -H "Content-Type: application/json" -d '{"email":"managertest@staffivo.demo","password":"password123"}' | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>console.log(JSON.parse(d).token))")
 VIEWER_AUTH="Authorization: Bearer $VIEWER_TOKEN"
 MANAGER_AUTH="Authorization: Bearer $MANAGER_TOKEN"
 
@@ -271,6 +271,61 @@ PAID_COUNT=$(node -e "console.log(require('/tmp/r.json').paidCount)")
 check "run payroll pays only the 1 Ready employee, leaves rest Pending" 1 "$PAID_COUNT"
 
 pkill -f "node server/index.js" 2>/dev/null || true
+
+
+echo ""
+echo "=== CRUD SMOKE: SHIFT ==="
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/shifts -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"QA Smoke Shift","days":{"mon":{"working":true,"start":"10:00","end":"19:00","isHalfDay":false},"tue":{"working":true,"start":"10:00","end":"19:00","isHalfDay":false},"wed":{"working":true,"start":"10:00","end":"19:00","isHalfDay":false},"thu":{"working":true,"start":"10:00","end":"19:00","isHalfDay":false},"fri":{"working":true,"start":"10:00","end":"19:00","isHalfDay":false},"sat":{"working":false},"sun":{"working":false}}}')
+check "create shift" 201 "$CODE"
+SMOKE_SHIFT_ID=$(node -e "console.log(require('/tmp/r.json').shift.id)")
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X PUT "$BASE/api/v1/shifts/$SMOKE_SHIFT_ID" -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"QA Smoke Shift Updated","gracePeriodMinutes":15}')
+check "update shift" 200 "$CODE"
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X DELETE "$BASE/api/v1/shifts/$SMOKE_SHIFT_ID" -H "$AUTH")
+check "delete shift" 204 "$CODE"
+
+echo ""
+echo "=== CRUD SMOKE: DEVICE ==="
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/devices -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"QA Smoke Device","location":"Smoke Test","type":"Fingerprint","serialNumber":"QA-SMOKE-01"}')
+check "create device" 201 "$CODE"
+SMOKE_DEVICE_ID=$(node -e "console.log(require('/tmp/r.json').device.id)")
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X PUT "$BASE/api/v1/devices/$SMOKE_DEVICE_ID" -H "$AUTH" -H "Content-Type: application/json" -d '{"status":"offline"}')
+check "update device status" 200 "$CODE"
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST "$BASE/api/v1/devices/$SMOKE_DEVICE_ID/rotate-key" -H "$AUTH")
+check "rotate device key" 200 "$CODE"
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X DELETE "$BASE/api/v1/devices/$SMOKE_DEVICE_ID" -H "$AUTH")
+check "delete device" 204 "$CODE"
+
+echo ""
+echo "=== CRUD SMOKE: BRANCH ==="
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/branches -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"QA Smoke Branch","code":"QASMOKE","address":"Test Address"}')
+check "create branch" 201 "$CODE"
+SMOKE_BRANCH_ID=$(node -e "console.log(require('/tmp/r.json').branch.id)")
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X PUT "$BASE/api/v1/branches/$SMOKE_BRANCH_ID" -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"QA Smoke Branch Updated","isActive":true}')
+check "update branch" 200 "$CODE"
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X DELETE "$BASE/api/v1/branches/$SMOKE_BRANCH_ID" -H "$AUTH")
+check "delete branch" 200 "$CODE"
+
+echo ""
+echo "=== CRUD SMOKE: COMPANY ==="
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X PUT $BASE/api/v1/company -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"Acme Technologies India Pvt. Ltd."}')
+check "update company without changing the real name" 200 "$CODE"
+
+echo ""
+echo "=== CRUD SMOKE: TEAM LOGIN ==="
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X PUT "$BASE/api/v1/users/$NEW_USER_ID" -H "$AUTH" -H "Content-Type: application/json" -d '{"role":"Manager","title":"QA Manager"}')
+check "update team login" 200 "$CODE"
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X DELETE "$BASE/api/v1/users/$NEW_USER_ID" -H "$AUTH")
+check "revoke team login" 204 "$CODE"
+
+echo ""
+echo "=== LEAVE POLICY SMOKE ==="
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/leave/settings/policies -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"QA Smoke Leave","paid":true,"annualAllowance":2,"requiresApproval":true,"deductsBalance":true,"carryForward":false,"applicability":"all"}')
+check "create leave policy" 201 "$CODE"
+SMOKE_POLICY_ID=$(node -e "console.log(require('/tmp/r.json').policy.id)")
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X PUT "$BASE/api/v1/leave/settings/policies/$SMOKE_POLICY_ID" -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"QA Smoke Leave Updated","annualAllowance":3}')
+check "update leave policy" 200 "$CODE"
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X DELETE "$BASE/api/v1/leave/settings/policies/$SMOKE_POLICY_ID" -H "$AUTH")
+check "delete leave policy" 200 "$CODE"
 
 echo ""
 if [ "$FAIL" = "0" ]; then echo "ALL TESTS PASSED"; else echo "SOME TESTS FAILED"; fi
