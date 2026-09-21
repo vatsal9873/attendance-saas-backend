@@ -96,13 +96,13 @@ async function runTests() {
 
   console.log('\n[Test Step 2] Authentication & tenant isolation');
   const superAdmin = await login('superadmin@saasattendance.com', 'SuperAdmin123!');
-  const acme = await login('elena@workforceclarity.demo', 'demo1234');
+  const acme = await login('elena@staffivo.demo', 'demo1234');
   const globex = await login('sarah@globex.demo', 'demo1234');
 
   const cookieMeRes = await fetch(`${baseUrl}/api/v1/auth/me`, { headers: { Cookie: acme._sessionCookie } });
   assert(cookieMeRes.status === 200, 'HttpOnly session cookie authenticates the /me endpoint');
   const cookieMe = await cookieMeRes.json();
-  assert(cookieMe.user?.email === 'elena@workforceclarity.demo', 'Cookie session resolves the correct tenant user');
+  assert(cookieMe.user?.email === 'elena@staffivo.demo', 'Cookie session resolves the correct tenant user');
 
   const acmeEmployees = await api('/api/v1/employees', {
     headers: { Authorization: `Bearer ${acme.token}` }
