@@ -11,7 +11,7 @@ BASE="http://localhost:3000"
 FAIL=0
 check() {
   DESC="$1"; EXPECTED="$2"; ACTUAL="$3"
-  if [ "$ACTUAL" = "$EXPECTED" ]; then echo "PASS  $DESC (got $ACTUAL)"; else echo "FAIL  $DESC (expected $EXPECTED, got $ACTUAL)"; FAIL=1; fi
+  if [ "$ACTUAL" = "$EXPECTED" ]; then echo "PASS  $DESC (got $ACTUAL)"; else echo "FAIL  $DESC (expected $EXPECTED, got $ACTUAL)"; [ -f /tmp/r.json ] && { echo "  response:"; cat /tmp/r.json; }; FAIL=1; fi
 }
 
 echo "=== BOOT / SEED ==="
