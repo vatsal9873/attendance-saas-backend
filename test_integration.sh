@@ -218,6 +218,101 @@ CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/users -H "$
 check "Manager still CANNOT add team logins (owner/admin only, 403)" 403 "$CODE"
 
 echo ""
+echo "=== CRUD: SHIFTS ==="
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/shifts -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"QA Smoke Shift","days":{"mon":{"working":true,"start":"10:00","end":"19:00","isHalfDay":false},"tue":{"working":true,"start":"10:00","end":"19:00","isHalfDay":false},"wed":{"working":true,"start":"10:00","end":"19:00","isHalfDay":false},"thu":{"working":true,"start":"10:00","end":"19:00","isHalfDay":false},"fri":{"working":true,"start":"10:00","end":"19:00","isHalfDay":false},"sat":{"working":false},"sun":{"working":false}}}')
+check "create shift" 201 "$CODE"
+SMOKE_SHIFT_ID=$(node -e "console.log(require('/tmp/r.json').shift.id)")
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X PUT "$BASE/api/v1/shifts/$SMOKE_SHIFT_ID" -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"QA Smoke Shift Updated","gracePeriodMinutes":15}')
+check "update shift" 200 "$CODE"
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X DELETE "$BASE/api/v1/shifts/$SMOKE_SHIFT_ID" -H "$AUTH")
+check "delete shift" 204 "$CODE"
+
+echo ""
+echo "=== CRUD: DEVICES ==="
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/devices -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"QA Smoke Device","location":"Smoke Test","type":"Fingerprint","serialNumber":"QA-SMOKE-01"}')
+check "create device" 201 "$CODE"
+SMOKE_DEVICE_ID=$(node -e "console.log(require('/tmp/r.json').device.id)")
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X PUT "$BASE/api/v1/devices/$SMOKE_DEVICE_ID" -H "$AUTH" -H "Content-Type: application/json" -d '{"status":"offline"}')
+check "update device status" 200 "$CODE"
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST "$BASE/api/v1/devices/$SMOKE_DEVICE_ID/rotate-key" -H "$AUTH" -H "Content-Type: application/json" -d '{}')
+check "rotate device key" 200 "$CODE"
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X PUT "$BASE/api/v1/devices/$SMOKE_DEVICE_ID" -H "$AUTH" -H "Content-Type: application/json" -d '{"status":"online"}')
+check "mark device online" 200 "$CODE"
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X DELETE "$BASE/api/v1/devices/$SMOKE_DEVICE_ID" -H "$AUTH")
+check "delete device" 204 "$CODE"
+
+echo ""
+echo "=== CRUD: BRANCHES ==="
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/branches -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"QA Smoke Branch","code":"QASMOKE","address":"Test Address"}')
+check "create branch" 201 "$CODE"
+SMOKE_BRANCH_ID=$(node -e "console.log(require('/tmp/r.json').branch.id)")
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X PUT "$BASE/api/v1/branches/$SMOKE_BRANCH_ID" -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"QA Smoke Branch Updated","code":"QASMOKE2","address":"Updated Address"}')
+check "update branch" 200 "$CODE"
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X PUT "$BASE/api/v1/branches/$SMOKE_BRANCH_ID" -H "$AUTH" -H "Content-Type: application/json" -d '{"isActive":false}')
+check "deactivate branch" 200 "$CODE"
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X PUT "$BASE/api/v1/branches/$SMOKE_BRANCH_ID" -H "$AUTH" -H "Content-Type: application/json" -d '{"isActive":true}')
+check "reactivate branch" 200 "$CODE"
+
+echo ""
+echo "=== CRUD: COMPANY + SUBSCRIPTION ==="
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X PUT $BASE/api/v1/company -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"Acme Technologies India Pvt. Ltd.","billingAddress":"qa-billing@staffivo.demo"}')
+check "update company profile" 200 "$CODE"
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" "$BASE/api/v1/subscription" -H "$AUTH")
+check "read subscription" 200 "$CODE"
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/subscription/change-plan -H "$AUTH" -H "Content-Type: application/json" -d '{"planTier":"enterprise"}')
+check "change plan to enterprise" 200 "$CODE"
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/subscription/change-plan -H "$AUTH" -H "Content-Type: application/json" -d '{"planTier":"pro"}')
+check "change plan back to pro" 200 "$CODE"
+
+echo ""
+echo "=== CRUD: TEAM LOGIN ==="
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/users -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"CRUD Test User","email":"cruduser@staffivo.demo","password":"password123","role":"Viewer","title":"QA Viewer"}')
+check "create team login" 201 "$CODE"
+CRUD_USER_ID=$(node -e "console.log(require('/tmp/r.json').user.id)")
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X PUT "$BASE/api/v1/users/$CRUD_USER_ID" -H "$AUTH" -H "Content-Type: application/json" -d '{"role":"Manager","title":"QA Manager"}')
+check "update team login" 200 "$CODE"
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X DELETE "$BASE/api/v1/users/$CRUD_USER_ID" -H "$AUTH")
+check "revoke team login" 204 "$CODE"
+
+echo ""
+echo "=== CRUD: LEAVE POLICY + BALANCE ==="
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/leave/settings/policies -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"QA Smoke Leave","paid":true,"requiresApproval":true,"deductsBalance":true,"carryForward":false,"annualAllowance":2,"carryForwardMax":0,"applicability":"all","effectiveFrom":"2026-09-22","effectiveTo":null,"employeeIds":[],"syncCurrentYear":false}')
+check "create leave policy" 201 "$CODE"
+SMOKE_POLICY_ID=$(node -e "console.log(require('/tmp/r.json').policy.id)")
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X PUT "$BASE/api/v1/leave/settings/policies/$SMOKE_POLICY_ID" -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"QA Smoke Leave Updated","annualAllowance":3,"paid":true,"requiresApproval":true,"deductsBalance":true,"carryForward":false,"carryForwardMax":0,"applicability":"all","effectiveFrom":"2026-09-22","effectiveTo":null,"employeeIds":[],"syncCurrentYear":true}')
+check "update leave policy" 200 "$CODE"
+SICK_POLICY_ID=$(curl -s "$BASE/api/v1/leave/settings" -H "$AUTH" | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{const p=JSON.parse(d).policies.find(x=>x.name==='Sick Leave');console.log(p?p.id:'')})")
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST "$BASE/api/v1/leave/settings/balances/adjust" -H "$AUTH" -H "Content-Type: application/json" -d "{\"employeeId\":\"$NEW_EMP_ID\",\"policyId\":\"$SICK_POLICY_ID\",\"delta\":1,\"reason\":\"QA balance adjustment\"}")
+check "adjust leave balance" 200 "$CODE"
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST "$BASE/api/v1/leave/settings/balances/reset" -H "$AUTH" -H "Content-Type: application/json" -d '{"year":2026,"confirm":true}')
+check "reset current leave balances" 200 "$CODE"
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X DELETE "$BASE/api/v1/leave/settings/policies/$SMOKE_POLICY_ID" -H "$AUTH")
+check "disable leave policy" 200 "$CODE"
+
+echo ""
+echo "=== ATTENDANCE: BREAKS + CORRECTIONS ==="
+curl -s -X POST "$BASE/api/v1/devices/$DEV_ID/punch" -H "$AUTH" -H "Content-Type: application/json" -d "{\"employeeId\":\"$NEW_EMP_ID\"}" > /dev/null
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST "$BASE/api/v1/attendance/break/start" -H "$MANAGER_AUTH" -H "Content-Type: application/json" -d "{\"employeeId\":\"$NEW_EMP_ID\"}")
+check "start attendance break" 201 "$CODE"
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST "$BASE/api/v1/attendance/break/end" -H "$MANAGER_AUTH" -H "Content-Type: application/json" -d "{\"employeeId\":\"$NEW_EMP_ID\"}")
+check "end attendance break" 200 "$CODE"
+TODAY_IST=$(TZ=Asia/Kolkata date +%Y-%m-%d)
+ATT_ID=$(curl -s "$BASE/api/v1/attendance?date=$TODAY_IST&employeeId=$NEW_EMP_ID" -H "$AUTH" | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>console.log(d?JSON.parse(d).attendance[0]?.id||'':'')")
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST "$BASE/api/v1/attendance/$ATT_ID/correction" -H "$MANAGER_AUTH" -H "Content-Type: application/json" -d '{"proposedOut":"20:00","reason":"QA correction"}')
+check "request attendance correction" 200 "$CODE"
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST "$BASE/api/v1/attendance/$ATT_ID/approve-correction" -H "$AUTH" -H "Content-Type: application/json" -d '{}')
+check "approve attendance correction" 200 "$CODE"
+
+echo ""
+echo "=== SUPERADMIN TENANT MANAGEMENT ==="
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/saas/tenants -H "$SUPER_TOKEN" -H "Content-Type: application/json" -d '{"name":"QA Tenant","slug":"qa-tenant","planTier":"starter","maxEmployees":10,"maxDevices":1,"billingEmail":"qa@staffivo.demo","ownerEmail":"qaowner@staffivo.demo","ownerName":"QA Owner","ownerPassword":"password123"}')
+check "superadmin creates tenant" 201 "$CODE"
+QA_TENANT_ID=$(node -e "console.log(require('/tmp/r.json').tenant.id)")
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X PATCH "$BASE/api/v1/saas/tenants/$QA_TENANT_ID" -H "$SUPER_TOKEN" -H "Content-Type: application/json" -d '{"name":"QA Tenant Updated","max_employees":20,"max_devices":2}')
+check "superadmin updates tenant" 200 "$CODE"
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" "$BASE/api/v1/saas/tenants" -H "$SUPER_TOKEN")
+check "superadmin lists tenants after create/update" 200 "$CODE"
+echo ""
 echo "=== PAYROLL: forgot-to-punch-out loses that day's pay ==="
 # Employee 1: one complete present day, one day with firstIn but no lastOut (forgotten)
 node -e "
