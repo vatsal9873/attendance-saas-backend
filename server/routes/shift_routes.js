@@ -87,7 +87,10 @@ router.post('/', requireRoles('owner', 'admin', 'manager'), async (req, res) => 
   } catch (err) {
     console.error('[Create Shift Error]', err);
     if (err.code === '23505') return res.status(409).json({ error: 'A shift with this name already exists.' });
-    res.status(500).json({ error: 'Failed to create shift.' });
+    res.status(500).json({
+      error: 'Failed to create shift.',
+      ...(process.env.NODE_ENV === 'test' ? { detail: err.message } : {}),
+    });
   }
 });
 
