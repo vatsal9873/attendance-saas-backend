@@ -62,12 +62,23 @@ check "Slot 2's Saturday half-day flag survives the schedule<->days column renam
 
 echo ""
 echo "=== SHIFT ASSIGNMENT + UNASSIGNMENT (the COALESCE-null bug) ==="
-CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X PUT "$BASE/api/v1/employees/$NEW_EMP_ID" -H "$AUTH" -H "Content-Type: application/json" -d "{\"shiftId\":\"$SHIFT2_ID\"}")
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X PUT "$BASE/api/v1/employees/$NEW_EMP_ID/shift" -H "$AUTH" -H "Content-Type: application/json" -d "{\"shiftId\":\"$SHIFT2_ID\"}")
+[ "$CODE" = "200" ] || { echo "SHIFT ASSIGN RESPONSE:"; cat /tmp/r.json; }
 check "assign a shift to the new employee" 200 "$CODE"
-CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X PUT "$BASE/api/v1/employees/$NEW_EMP_ID" -H "$AUTH" -H "Content-Type: application/json" -d '{"shiftId":null}')
-check "explicitly unassign the shift (send null)" 200 "$CODE"
-UNASSIGNED=$(node -e "const e=require('/tmp/r.json').employee; console.log(e.shiftId === null ? 'null' : e.shiftId)")
-check "shiftId actually became null (not silently ignored by COALESCE)" "null" "$UNASSIGNED"
+ASSIGNED=$(node -e "const e=require('/tmp/r.json').employee; console.log(e && e.shiftId ? e.shiftId : '')")
+check "shiftId is returned after assignment" "$SHIFT2_ID" "$ASSIGNED"
+
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X PUT "$BASE/api/v1/employees/$NEW_EMP_ID/shift" -H "$AUTH" -H "Content-Type: application/json" -d '{"shiftId":null}')
+[ "$CODE" = "200" ] || { echo "SHIFT UNASSIGN RESPONSE:"; cat /tmp/r.json; }
+check "explicitly unassign the shift" 200 "$CODE"
+UNASSIGNED=$(node -e "const e=require('/tmp/r.json').employee; console.log(e && e.shiftId === null ? 'null' : (e && e.shiftId || 'missing'))")
+check "shiftId actually became null" "null" "$UNASSIGNED"
+
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X PUT "$BASE/api/v1/employees/$NEW_EMP_ID" -H "$AUTH" -H "Content-Type: application/json" -d '{"department":"QA Updated","role":"Tester","name":"Test Person Updated","phone":"+91 9999999999","email":"testperson@staffivo.demo","baseSalary":30000}')
+[ "$CODE" = "200" ] || { echo "EMPLOYEE UPDATE RESPONSE:"; cat /tmp/r.json; }
+check "edit employee core fields" 200 "$CODE"
+UPDATED_DEPT=$(node -e "const e=require('/tmp/r.json').employee; console.log(e && e.department || 'missing')")
+check "employee edit changes department" "QA Updated" "$UPDATED_DEPT"
 
 echo ""
 echo "=== DEVICES ==="
