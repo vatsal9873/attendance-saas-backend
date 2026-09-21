@@ -2743,3 +2743,185 @@ The Attendance Records page previously treated the active-break lookup as a requ
 Phase 17 changes the frontend so core attendance remains authoritative: the main `/api/v1/attendance` request must succeed for the table to render, while active-break status is an optional enrichment. If the break lookup fails, the page logs the failure, disables break controls for that render, and still shows attendance records, dates, filters, corrections, and CSV export.
 
 The production startup already runs `dbConfig.migrate()`, so the `attendance_breaks` table in `schema.sql` is applied idempotently on startup. Phase 17 does not hide a broken break service; it prevents an optional feature from taking down the core Attendance Records module.
+
+---
+
+## Live verification checkpoint — 2026-09-22
+
+This checkpoint records a read-only reconciliation of the repository and connected production Neon database. It is a snapshot, not a replacement for source code or live inspection.
+
+### Repository state verified
+
+- Repository: `vatsal9873/attendance-saas-backend`
+- Primary branch: `main`
+- Verified HEAD: `144e007ccf57aad876f576a08b6bbe73e2885eeb`
+- HEAD message: `ci: run all attendance regression phases`
+- Repository tree contains 100 tracked blob files.
+- `package.json` is branded `staffivo-app`.
+- Regression scripts `test:phase1` through `test:phase19` and `test:saas` are present.
+- `.github/workflows/ci.yml` invokes phases 1–19 and the SaaS regression.
+- GitHub reported no status checks and no workflow run associated with HEAD `144e007` at verification time. CI must not be described as passed unless an actual workflow run/status is observed.
+
+### Branding / legacy naming note
+
+The product is Staffivo. A direct source inspection still found one legacy runtime log string in `server/index.js`:
+
+```text
+Workforce Clarity backend running at ...
+```
+
+The browser session cookie remains `wc_session` in `server/middleware/auth.js`. Treat this as an internal compatibility identifier and do not rename it casually without auditing authentication and client behavior.
+
+### Current production deployment configuration
+
+`render.yaml` currently defines:
+
+- Render web service: `attendance-saas-backend`
+- Node runtime
+- Free plan
+- Build: `npm install`
+- Start: `npm start`
+- `NODE_ENV=production`
+- generated `JWT_SECRET`
+- `DATABASE_URL` supplied externally
+
+This configuration alone does not prove the deployed service is healthy.
+
+### Neon production database verified
+
+- Organization: `attendance-saas`
+- Organization plan: Free
+- Project: `attendance-saas`
+- Project ID: `royal-sound-76877672`
+- Region: `aws-ap-southeast-1`
+- PostgreSQL version: 18
+- Default branch: `production`
+- Branch ID: `br-lively-resonance-b30bcu03`
+- Branch state: ready
+- Database: `neondb`
+- Default compute autoscaling: 0.25–2 CU
+- Public connections are not blocked
+- Connected project permission: ADMIN
+
+Neon also contains `neon_auth` tables. These are Neon-managed authentication infrastructure, not Staffivo application tables.
+
+### Staffivo application schema verified in live Neon
+
+The live `public` schema contains 21 Staffivo application tables:
+
+```text
+attendance_breaks
+audit_logs
+branches
+daily_attendance
+devices
+employee_documents
+employee_private_data
+employee_profiles
+employee_status_history
+employees
+leave_balances
+leave_policies
+leave_policy_assignments
+leave_requests
+payroll_approvals
+payroll_runs
+punch_logs
+shifts
+subscriptions
+tenants
+users
+```
+
+The repository represents these as the 17 core tables in `server/db/schema.sql` plus the 4 employee-profile/document/status tables from `server/db/employee_profile_schema.sql`.
+
+### Live production row-count snapshot
+
+| Table | Rows |
+|---|---:|
+| tenants | 2 |
+| users | 4 |
+| employees | 7 |
+| branches | 2 |
+| devices | 3 |
+| shifts | 6 |
+| punch_logs | 49 |
+| daily_attendance | 34 |
+| attendance_breaks | 3 |
+| leave_policies | 9 |
+| leave_policy_assignments | 1 |
+| leave_balances | 12 |
+| leave_requests | 4 |
+| payroll_approvals | 5 |
+| payroll_runs | 0 |
+| subscriptions | 1 |
+| audit_logs | 251 |
+| employee_profiles | 2 |
+| employee_private_data | 2 |
+| employee_documents | 0 |
+| employee_status_history | 1 |
+
+### Live tenant snapshot
+
+| Tenant | Plan | Status | Employee quota | Device quota | Users | Employees | Devices | Subscriptions |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| Acme Technologies India Pvt. Ltd. | enterprise | active | 500 | 25 | 2 | 6 | 3 | 1 |
+| Globex International | starter | active | 1 | 1 | 1 | 1 | 0 | 0 |
+
+Important live-data inconsistency: Globex is active and has a user/employee but currently has no `subscriptions` row. `tenant_context.js` requires an applicable subscription for normal tenant access, so Globex access should be explicitly tested before treating that tenant as operational.
+
+The live Acme tenant is `enterprise` with 500 employee / 25 device limits, while the destructive development seed creates Acme as `pro` with 100 employee / 5 device limits. Seed data is not a mirror of current production.
+
+### Live status snapshot
+
+- Devices: 3 online.
+- Daily attendance rows: 9 Present, 8 Late, 8 Absent, 6 On Leave, 2 Half Day, 1 Off.
+- Subscription rows: 1 active.
+
+These are diagnostic counts only and require a defined date/tenant scope before being treated as business KPIs.
+
+### Database safety rules confirmed
+
+The current seed implementation refuses destructive seeding when a PostgreSQL/Neon `DATABASE_URL` is configured and refuses production-mode seed execution. Preserve this protection.
+
+### Attendance / biometric architecture confirmed
+
+```text
+Biometric terminal
+    -> vendor-specific adapter/local agent
+    -> POST /api/v1/devices/punch
+    -> device authentication
+    -> employee lookup by biometric PIN or employee code
+    -> punch_logs
+    -> attendance calculation
+    -> daily_attendance
+    -> dashboard/reports/payroll
+```
+
+The repository contains the vendor-neutral API contract and local-agent scaffolding, but no completed vendor-specific ZKTeco/eSSL/Hikvision/Suprema adapter.
+
+### Security and data-handling facts confirmed
+
+- Browser authentication uses HttpOnly, SameSite=Strict cookie `wc_session`.
+- JWTs are not intended for localStorage/sessionStorage.
+- Tenant context and role checks are backend-enforced.
+- Sensitive employee information is stored separately and encrypted with AES-256-GCM.
+- Small employee documents are encrypted before PostgreSQL storage.
+- Punch raw payloads are bounded to 32 KB.
+- Biometric device keys are stored hashed and compared with constant-time verification.
+- Destructive SaaS seed is guarded against configured PostgreSQL/Neon databases.
+- Rate limiting is process-local and needs a shared/distributed store before horizontal scaling.
+
+### Product scope limitations still current
+
+- No complete production payment-provider/webhook billing integration.
+- Payroll is attendance-based and not yet a complete Indian statutory payroll engine.
+- Vendor-specific biometric adapters are not completed.
+- Distributed/shared rate limiting is not implemented.
+- Employee documents are stored encrypted in PostgreSQL with a 1.5 MB per-file limit; object storage remains a future scalability option.
+- Production CI still needs an observed GitHub Actions run/status before being called green.
+
+### MIND maintenance rule
+
+When repository behavior or production schema changes, update source/tests first and then update this checkpoint. Continue treating live Neon and deployed behavior as authoritative over assumptions in this document.
+
