@@ -55,8 +55,8 @@ async function seed() {
     VALUES ($1,'pro','active','monthly',4999.00,'INR',NOW(),NOW()+INTERVAL '30 days','manual')`, [acme.id]);
 
   const demoUserPasswordHash = await bcrypt.hash(demoUserPassword, 10);
-  await query(`INSERT INTO users (tenant_id,email,password_hash,name,role,title) VALUES ($1,'elena@workforceclarity.demo',$2,'Elena Vasquez','owner','Operations Director')`, [acme.id, demoUserPasswordHash]);
-  await query(`INSERT INTO users (tenant_id,email,password_hash,name,role,title) VALUES ($1,'arjun@workforceclarity.demo',$2,'Arjun Mehta','manager','HR Manager')`, [acme.id, demoUserPasswordHash]);
+  await query(`INSERT INTO users (tenant_id,email,password_hash,name,role,title) VALUES ($1,'elena@staffivo.demo',$2,'Elena Vasquez','owner','Operations Director')`, [acme.id, demoUserPasswordHash]);
+  await query(`INSERT INTO users (tenant_id,email,password_hash,name,role,title) VALUES ($1,'arjun@staffivo.demo',$2,'Arjun Mehta','manager','HR Manager')`, [acme.id, demoUserPasswordHash]);
 
   const shift1 = { mon:{working:true,start:'09:00',end:'18:00',isHalfDay:false}, tue:{working:true,start:'09:00',end:'18:00',isHalfDay:false}, wed:{working:true,start:'09:00',end:'18:00',isHalfDay:false}, thu:{working:true,start:'09:00',end:'18:00',isHalfDay:false}, fri:{working:true,start:'09:00',end:'18:00',isHalfDay:false}, sat:{working:true,start:'09:00',end:'18:00',isHalfDay:false}, sun:{working:false} };
   const shift1Res = await query(`INSERT INTO shifts (tenant_id,name,grace_period_minutes,schedule) VALUES ($1,'Slot 1 — Full Week (Mon–Sat, Sun Off)',10,$2) RETURNING id`, [acme.id, JSON.stringify(shift1)]);
