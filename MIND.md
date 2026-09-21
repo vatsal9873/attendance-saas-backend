@@ -2958,3 +2958,38 @@ The production Neon database was also read-only checked for employee/shift tenan
 
 The generic employee update endpoint remains separate and should be exercised independently after the deployment picks up the new commit.
 
+### Customer-readiness QA checkpoint — 2026-09-22
+
+The repository's full CI workflow completed successfully on commit `a28f798f44a72443bca22461e7c7ecd027181594` in GitHub Actions run `35662228583`.
+
+Verified in that run:
+- Phase 1 through Phase 19 regressions passed.
+- SaaS isolated regression passed.
+- Full HTTP integration smoke test passed.
+- Integration smoke coverage includes login/authentication, dashboard, employee create/edit, employee shift assign/unassign, devices create/update/key rotation/delete and simulated punch, branches create/update/activate/deactivate, company settings, subscription plan changes, team-login create/update/revoke, leave policy create/update/adjust/reset/disable, attendance breaks, attendance corrections, SuperAdmin tenant create/update/list, role restrictions, payroll preview, forgotten-punch-out handling, off-day overtime, payroll approval and payroll finalization.
+- The integration script now exits with status 1 when any check fails, so a red customer-flow check can no longer produce a false-green GitHub Actions result.
+
+Important test-only QA fixes that are now reflected in application behavior:
+- Employee core editing works with valid email and biometric PIN values.
+- Shift creation/update/delete works across the integration environment.
+- Blank leave-policy effective-to dates are accepted.
+- Off-day attendance is included in payroll overtime.
+- SuperAdmin tenant mutations and listing use the standard Bearer Authorization contract.
+
+### Live Neon interpretation note
+
+Earlier wording about Globex requiring a subscription was too strong. `tenant_context.js` only blocks a tenant when a subscription exists and is inactive/expired; a missing subscription currently does not trigger `subscriptionBlocked()`. Globex therefore remains an active test tenant without a subscription row. Treat missing subscription as a billing/onboarding state to address later, not as an already-proven access failure.
+
+### Deployment verification limitation
+
+The repository and CI are green, but the deployed Render URL could not be fetched by the available web reader during this checkpoint (cache miss). Do not treat that as proof of a runtime outage; it only means external runtime verification was unavailable here.
+
+### Remaining production decisions before a paid customer
+
+- Render is configured on the Free plan; the service should be moved to an always-on production plan before relying on it for customer-critical attendance collection.
+- No production payment-provider/webhook integration is implemented yet; manual subscription records remain supported.
+- Payroll remains attendance-based and is not a complete Indian statutory payroll engine.
+- A real vendor-specific biometric adapter is still required after the exact hardware model/protocol is confirmed.
+- Rate limiting is process-local and should move to shared storage before horizontal scaling.
+
+
