@@ -2925,3 +2925,22 @@ The repository contains the vendor-neutral API contract and local-agent scaffold
 
 When repository behavior or production schema changes, update source/tests first and then update this checkpoint. Continue treating live Neon and deployed behavior as authoritative over assumptions in this document.
 
+### Post-checkpoint production update — Shelby tenant
+
+After the 2026-09-22 verification checkpoint, a new production tenant was created through the connected Neon database:
+
+- Tenant: `Shelby`
+- Slug: `shelby`
+- Owner login: `shelby@privet.ltd`
+- Owner role: `owner`
+- Tenant status: `active`
+- Plan: `starter`
+- Employee limit: 10
+- Device limit: 1
+- Billing email: `shelby@privet.ltd`
+- Subscription: `active`, manual monthly, 30-day initial period
+- Tenant ID: `a427233b-c60a-4560-97c8-39b21c89d33d`
+- User ID: `05c35261-f68e-448b-a653-1aa5c2ab8f8d`
+
+The password is intentionally not stored in MIND.md.
+
