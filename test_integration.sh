@@ -310,7 +310,7 @@ check "superadmin creates tenant" 201 "$CODE"
 QA_TENANT_ID=$(node -e "console.log(require('/tmp/r.json').tenant.id)")
 CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X PATCH "$BASE/api/v1/saas/tenants/$QA_TENANT_ID" -H "Authorization: Bearer $SUPER_TOKEN" -H "Content-Type: application/json" -d '{"name":"QA Tenant Updated","max_employees":20,"max_devices":2}')
 check "superadmin updates tenant" 200 "$CODE"
-CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" "$BASE/api/v1/saas/tenants" -H "$SUPER_TOKEN")
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" "$BASE/api/v1/saas/tenants" -H "Authorization: Bearer $SUPER_TOKEN")
 check "superadmin lists tenants after create/update" 200 "$CODE"
 echo ""
 echo "=== PAYROLL: forgot-to-punch-out loses that day's pay ==="
@@ -380,4 +380,4 @@ pkill -f "node server/index.js" 2>/dev/null || true
 
 
 echo ""
-if [ "$FAIL" = "0" ]; then echo "ALL TESTS PASSED"; else echo "SOME TESTS FAILED"; fi
+if [ "$FAIL" = "0" ]; then echo "ALL TESTS PASSED"; else echo "SOME TESTS FAILED"; exit 1; fi
