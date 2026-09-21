@@ -443,7 +443,7 @@ function fillProfileForm(data){
   }
 }
 
-async function assignShift(id, shiftId) { try { await Api.put(`/api/v1/employees/${id}`, { shiftId: shiftId || null }); UI.toast('Shift updated.'); load(); } catch (err) { UI.toast(err.message, 'error'); load(); } }
+async function assignShift(id, shiftId) { try { await Api.put(`/api/v1/employees/${id}/shift`, { shiftId: shiftId || null }); UI.toast('Shift updated.'); await load(); } catch (err) { UI.toast(err.message, 'error'); await load(); } }
 async function toggleStatus(id, currentStatus) { const next = currentStatus === 'Active' ? 'Inactive' : 'Active'; try { await Api.put(`/api/v1/employees/${id}`, { status: next }); UI.toast(next === 'Active' ? 'Employee activated.' : 'Employee deactivated.'); load(); } catch (err) { UI.toast(err.message, 'error'); } }
 async function removeEmployee(id, name) { if (!confirm(`Archive ${name}? Their account will be deactivated and attendance history will be preserved.`)) return; await UI.action(() => Api.del(`/api/v1/employees/${id}`), 'Employee archived.'); load(); }
 
