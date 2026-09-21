@@ -6,7 +6,7 @@ This SaaS accepts a generic HTTP push protocol so a physical terminal can be con
 
 Send these headers on every request:
 
-- `X-Device-Serial`: the serial number registered in Workforce Clarity
+- `X-Device-Serial`: the serial number registered in Staffivo
 - `X-Device-Key`: the current API key shown when the device is registered or its key is rotated
 
 ## Single punch
