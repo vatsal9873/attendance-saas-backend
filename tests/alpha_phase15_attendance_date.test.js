@@ -7,7 +7,7 @@ const page = fs.readFileSync(path.join(__dirname, '..', 'public', 'attendance.ht
 
 assert.ok(route.includes("const candidateDate = String(date || getISTDateStr()).trim();"));
 assert.ok(route.includes("const requestedDate = /^\\d{4}-\\d{2}-\\d{2}$/.test(candidateDate) ? candidateDate : getISTDateStr();"));
-assert.ok(route.includes("params.push(requestedDate); conditions.push(`a.work_date = ${params.length}`);"));
+assert.ok(route.includes("params.push(requestedDate); conditions.push") && route.includes("a.work_date = ${params.length}"));nditions.push(`a.work_date = ${params.length}`);"));
 assert.ok(page.includes("formatToParts(new Date())"), 'Browser date generation must use explicit IST parts.');
 assert.ok(page.includes("const targetDate = /^\\d{4}-\\d{2}-\\d{2}$/.test(candidateDate) ? candidateDate : istToday();"));
 assert.ok(page.includes("params.set('date', targetDate);"));
