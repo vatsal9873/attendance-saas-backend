@@ -37,7 +37,7 @@ async function markDeviceOnline(device) {
   );
 }
 
-router.get('/iclock/cdata', async (req, res) => {
+router.get('/cdata', async (req, res) => {
   try {
     const { device, error } = await resolveDeviceBySerial(req.query.SN);
     if (!device) return sendText(res, 404, error);
@@ -50,7 +50,7 @@ router.get('/iclock/cdata', async (req, res) => {
   }
 });
 
-router.post('/iclock/cdata', async (req, res) => {
+router.post('/cdata', async (req, res) => {
   const serial = String(req.query.SN || '').trim();
   const table = String(req.query.table || '').trim().toUpperCase();
   const stamp = String(req.query.Stamp || req.query.stamp || '').trim();
@@ -118,7 +118,7 @@ router.post('/iclock/cdata', async (req, res) => {
   }
 });
 
-router.get('/iclock/getrequest', async (req, res) => {
+router.get('/getrequest', async (req, res) => {
   try {
     const { device, error } = await resolveDeviceBySerial(req.query.SN);
     if (!device) return sendText(res, 404, error);
@@ -130,7 +130,7 @@ router.get('/iclock/getrequest', async (req, res) => {
   }
 });
 
-router.post('/iclock/devicecmd', async (req, res) => {
+router.post('/devicecmd', async (req, res) => {
   try {
     const { device, error } = await resolveDeviceBySerial(req.query.SN);
     if (!device) return sendText(res, 404, error);
