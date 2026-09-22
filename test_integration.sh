@@ -111,6 +111,20 @@ CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/devices/pun
 check "wrong device key is rejected" 401 "$CODE"
 
 echo ""
+echo "=== eSSL ADMS (native K90/iClock push path) ==="
+CODE=$(curl -s -o /tmp/adms-handshake.txt -w "%{http_code}" "$BASE/iclock/cdata?SN=BIO-ACME-01")
+check "ADMS handshake for registered device" 200 "$CODE"
+grep -q "GET OPTION FROM: BIO-ACME-01" /tmp/adms-handshake.txt && echo "PASS  ADMS handshake response contains device options" || { echo "FAIL  ADMS handshake response missing options"; FAIL=1; }
+
+ADMS_BODY=$(printf '1002\t2026-01-06 09:01:02\t0\t1\t0\t0\t0\r\n1002\t2026-01-06 18:02:10\t1\t1\t0\t0\t0\r\n')
+CODE=$(curl -s -o /tmp/adms-response.txt -w "%{http_code}" -X POST "$BASE/iclock/cdata?SN=BIO-ACME-01&table=ATTLOG&Stamp=12345" -H "Content-Type: text/plain" --data-binary "$ADMS_BODY")
+check "ADMS ATTLOG batch accepted" 200 "$CODE"
+grep -q "^OK:" /tmp/adms-response.txt && echo "PASS  ADMS ATTLOG acknowledgement returned" || { echo "FAIL  ADMS ATTLOG acknowledgement missing"; FAIL=1; }
+
+CODE=$(curl -s -o /tmp/adms-response.txt -w "%{http_code}" "$BASE/iclock/getrequest?SN=BIO-ACME-01")
+check "ADMS command polling heartbeat" 200 "$CODE"
+
+echo ""
 echo "=== ATTENDANCE (flat filterable list, the actual page's contract) ==="
 CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" "$BASE/api/v1/attendance?employeeId=$EMP_ID" -H "$AUTH")
 check "flat attendance list for one employee" 200 "$CODE"
