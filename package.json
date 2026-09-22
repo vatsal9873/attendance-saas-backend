@@ -9,6 +9,7 @@
     "seed": "node server/db/seed_saas.js",
     "test:saas": "node tests/test_saas_backend.js",
     "test:integration": "sh test_integration.sh",
+    "test:adms": "node tests/adms_service.test.js",
     "test:phase1": "node tests/alpha_phase1.test.js",
     "test:phase2": "node tests/alpha_phase2.test.js",
     "test:phase3": "node tests/alpha_phase3.test.js",
