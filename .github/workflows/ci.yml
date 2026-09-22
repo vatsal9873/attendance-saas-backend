@@ -27,6 +27,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: eSSL ADMS parser regression
+        run: npm run test:adms
+
       - name: Phase 1 regression
         run: npm run test:phase1
 
