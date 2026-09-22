@@ -15,6 +15,16 @@ app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(securityHeaders);
 app.use(express.json({ limit: '5mb' }));
+
+// eSSL/ZKTeco-style ADMS terminals send plain-text HTTP requests to the
+// /iclock endpoints, so this parser must run before the API JSON contract.
+app.use(
+  '/iclock',
+  rateLimit({ windowMs: 60 * 1000, max: 1200, keyPrefix: 'adms' }),
+  express.text({ type: ['text/plain', 'text/*', 'application/octet-stream'], limit: '2mb' }),
+  require('./routes/adms_routes')
+);
+
 app.use('/api/v1', rateLimit({ windowMs: 60 * 1000, max: 300, keyPrefix: 'api' }));
 app.use(express.static(path.join(__dirname, '..', 'public')));
 app.use('/api/v1', (req, res, next) => { const originalJson = res.json.bind(res); res.json = body => originalJson(camelizeKeys(body)); next(); });
@@ -42,7 +52,7 @@ async function startServer() {
       if (process.env.ALLOW_DESTRUCTIVE_SEED === 'true') await seed();
     }
     server.listen(PORT, () => {
-      console.log(`Staffivo backend running at http://localhost:${PORT}`);
+      console.log('Staffivo backend running at http://localhost:' + PORT);
       console.log('[SaaS Engine] Multi-Tenant PostgreSQL & WebSocket server active.');
     });
   } catch (err) {
