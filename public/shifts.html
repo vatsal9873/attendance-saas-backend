@@ -150,7 +150,7 @@ async function submitShift(e) {
   finally {UI.setBusy(btn,false);}
 }
 async function deleteShift(id,assignedCountValue) {
-  if(assignedCountValue>0){alert(`Can't delete — ${assignedCountValue} employee(s) are still assigned to this shift. Reassign them in Employees first.`);return;}
+  if(assignedCountValue>0){UI.toast(`Can't delete — ${assignedCountValue} employee(s) are still assigned. Reassign them in Employees first.`,'error');return;}
   if(!confirm('Delete this shift?'))return;
   try{await Api.del(`/api/v1/shifts/${id}`);UI.toast('Shift deleted.');await load();}catch(err){UI.toast(err.message,'error');}
 }
