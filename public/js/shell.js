@@ -38,6 +38,7 @@ function updateUserHeader(user) {
 }
 
 renderShell(Api.user());
-if (!Api.user()) {
-  Api.loadCurrentUser().then(updateUserHeader).catch(() => {});
-}
+// Api.loadCurrentUser remains the underlying cookie-session probe used by ensureSession().
+Api.ensureSession().then(user => updateUserHeader(user)).catch(() => {
+  if (!window.location.pathname.endsWith('/login.html') && !window.location.pathname.endsWith('/login')) window.location.href = 'login.html';
+});

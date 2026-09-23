@@ -39,12 +39,12 @@ async function load() {
         <div class="font-medium text-slate-900">${esc(r.employeeName)}</div>
         <div class="text-xs text-slate-400">${esc(r.empCode)} · ${esc(r.department)}</div>
       </td>
-      <td class="py-3 px-4 text-sm text-slate-600">₹${Number(r.baseSalary || 0).toLocaleString('en-IN')}</td>
+      <td class="py-3 px-4 text-sm text-slate-600" title="${Number(r.baseSalary||0)===0?'No salary data entered yet':'Base salary'}">₹${Number(r.baseSalary || 0).toLocaleString('en-IN')}${Number(r.baseSalary||0)===0?'<div class="text-[10px] text-amber-600">No salary data entered yet</div>':''}</td>
       <td class="py-3 px-4 text-sm text-slate-600">${Number(r.daysPresent || 0)} days${r.daysIncomplete ? ` <span class="text-amber-600" title="Forgot to punch out">(${Number(r.daysIncomplete)} incomplete)</span>` : ''}</td>
       <td class="py-3 px-4 text-sm ${r.deductions ? 'text-red-600' : 'text-slate-400'}">${r.deductions ? '-₹'+Number(r.deductions).toLocaleString('en-IN') : '₹0'}</td>
       <td class="py-3 px-4 text-sm ${r.overtimePay ? 'text-emerald-600' : 'text-slate-400'}">${r.overtimePay ? '+₹'+Number(r.overtimePay).toLocaleString('en-IN') : '₹0'}</td>
       <td class="py-3 px-4 text-sm font-semibold text-slate-900">₹${Number(r.finalSalary || 0).toLocaleString('en-IN')}</td>
-      <td class="py-3 px-4"><span class="text-xs px-2 py-0.5 rounded-full ${r.approvalStatus === 'Ready' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}">${esc(r.approvalStatus || 'Pending')}</span></td>
+      <td class="py-3 px-4"><span class="text-xs px-2 py-0.5 rounded-full ${r.approvalStatus === 'Ready' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}">${esc(r.approvalStatus || 'Pending')}</span></td><td class="py-3 px-4"><button type="button" class="text-xs text-indigo-600 font-medium" onclick="generatePayslip('${esc(r.employeeId)}')">Payslip</button></td>
     </tr>`).join('');
 
   el.innerHTML = `
@@ -55,7 +55,7 @@ async function load() {
       </div>
       <div class="flex items-center gap-2">
         <input id="month-input" type="month" value="${esc(selectedMonth)}" class="h-10 px-3 border border-slate-300 rounded-lg text-sm" />
-        <button id="run-payroll" onclick="runPayroll()" class="h-10 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg">${data.locked ? 'Re-run & Lock' : 'Run Payroll & Lock'}</button>
+        <button id="export-payroll" onclick="exportPayrollCsv()" class="h-10 px-4 border border-slate-300 text-sm font-medium rounded-lg">Export CSV</button><button id="run-payroll" onclick="runPayroll()" class="h-10 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg">${data.locked ? 'Re-run & Lock' : 'Run Payroll & Lock'}</button>
       </div>
     </div>
 
@@ -71,10 +71,10 @@ async function load() {
         <thead class="bg-slate-50 text-xs uppercase text-slate-500">
           <tr>
             <th class="py-3 px-4"><input type="checkbox" id="select-all" ${canApprove ? '' : 'disabled'} onchange="toggleAll(this)" /></th>
-            <th class="py-3 px-4">Employee</th><th class="py-3 px-4">Base Salary</th><th class="py-3 px-4">Days Present</th><th class="py-3 px-4">Deductions</th><th class="py-3 px-4">Overtime</th><th class="py-3 px-4">Final Salary</th><th class="py-3 px-4">Status</th>
+            <th class="py-3 px-4">Employee</th><th class="py-3 px-4">Base Salary</th><th class="py-3 px-4">Days Present</th><th class="py-3 px-4">Deductions</th><th class="py-3 px-4">Overtime</th><th class="py-3 px-4">Final Salary</th><th class="py-3 px-4">Status</th><th class="py-3 px-4">Actions</th>
           </tr>
         </thead>
-        <tbody>${rows || '<tr><td colspan="8" class="py-8 px-4 text-center text-sm text-slate-500">No active employees found for this payroll period.</td></tr>'}</tbody>
+        <tbody>${rows || '<tr><td colspan="9" class="py-8 px-4 text-center text-sm text-slate-500">No active employees found for this payroll period.</td></tr>'}</tbody>
       </table>
     </div>
     ${!canApprove ? '<p class="text-xs text-slate-400 mt-2">Only an Owner or Admin can mark payroll rows Ready.</p>' : ''}
@@ -95,15 +95,17 @@ async function setApproval(employeeIds, status) {
 }
 
 async function toggleOne(checkbox) {
-  const empId = checkbox.dataset.emp;
-  try { await setApproval([empId], checkbox.checked ? 'Ready' : 'Pending'); await load(); } catch (err) { checkbox.checked = !checkbox.checked; UI.toast(err.message, 'error'); }
+  const empId = checkbox.dataset.emp; checkbox.disabled=true;
+  try { await setApproval([empId], checkbox.checked ? 'Ready' : 'Pending'); UI.toast(checkbox.checked?'Payroll row marked Ready.':'Payroll row returned to Pending.'); await load(); } catch (err) { checkbox.checked = !checkbox.checked; UI.toast(err.message, 'error'); } finally { checkbox.disabled=false; }
 }
 
 async function toggleAll(checkbox) {
-  const allIds = currentRows.map(r => r.employeeId);
-  if (!allIds.length) return;
-  try { await setApproval(allIds, checkbox.checked ? 'Ready' : 'Pending'); await load(); } catch (err) { UI.toast(err.message, 'error'); await load(); }
+  const allIds = currentRows.map(r => r.employeeId); if (!allIds.length) return; checkbox.disabled=true;
+  try { await setApproval(allIds, checkbox.checked ? 'Ready' : 'Pending'); UI.toast(`${allIds.length} payroll row(s) updated.`); await load(); } catch (err) { UI.toast(err.message, 'error'); await load(); } finally { checkbox.disabled=false; }
 }
+
+function exportPayrollCsv(){const btn=document.getElementById('export-payroll');UI.setBusy(btn,true,'Exporting…');try{const header=['Employee','Employee Code','Department','Base Salary','Present Days','Absent Days','Leave Days','Deductions','Overtime','Final Salary','Approval'];const lines=currentRows.map(r=>[r.employeeName,r.empCode,r.department,r.baseSalary,r.daysPresent,r.daysAbsent,r.daysLeave,r.deductions,r.overtimePay,r.finalSalary,r.approvalStatus].map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(','));const blob=new Blob([[header.join(','),'\n',lines.join('\n')].join('')],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='staffivo-payroll-'+selectedMonth+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),500);UI.toast('Payroll CSV exported.');}finally{UI.setBusy(btn,false)}}
+function generatePayslip(employeeId){const r=currentRows.find(x=>String(x.employeeId)===String(employeeId));if(!r)return UI.toast('Employee payroll row not found.','error');const existing=document.getElementById('payslip-modal');if(existing)existing.remove();const modal=document.createElement('div');modal.id='payslip-modal';modal.className='fixed inset-0 z-[90] bg-slate-900/50 flex items-center justify-center p-4';modal.innerHTML='<div id="payslip-print" class="bg-white rounded-xl p-6 w-full max-w-2xl"><div class="flex justify-between items-start mb-6"><div><h2 class="text-xl font-bold">Staffivo Payslip</h2><p class="text-sm text-slate-500">Pay period: '+selectedMonth+'</p></div><button type="button" onclick="document.getElementById(\'payslip-modal\').remove()" class="no-print text-slate-400 text-xl">✕</button></div><div class="grid grid-cols-2 gap-3 text-sm mb-5"><div><span class="text-slate-400">Employee</span><div class="font-medium">'+esc(r.employeeName)+'</div></div><div><span class="text-slate-400">Employee ID</span><div class="font-medium">'+esc(r.empCode)+'</div></div><div><span class="text-slate-400">Department</span><div class="font-medium">'+esc(r.department)+'</div></div><div><span class="text-slate-400">Approval</span><div class="font-medium">'+esc(r.approvalStatus)+'</div></div></div><div class="border rounded-lg overflow-hidden"><div class="flex justify-between p-3 border-b"><span>Base salary</span><b>₹'+Number(r.baseSalary||0).toLocaleString('en-IN')+'</b></div><div class="flex justify-between p-3 border-b"><span>Deductions</span><b>-₹'+Number(r.deductions||0).toLocaleString('en-IN')+'</b></div><div class="flex justify-between p-3 border-b"><span>Overtime</span><b>+₹'+Number(r.overtimePay||0).toLocaleString('en-IN')+'</b></div><div class="flex justify-between p-3 bg-slate-50"><span class="font-semibold">Final salary</span><b>₹'+Number(r.finalSalary||0).toLocaleString('en-IN')+'</b></div></div><p class="text-xs text-slate-400 mt-4">Attendance-based payroll preview. Statutory deductions are not calculated by this version of Staffivo.</p><div class="no-print flex justify-end gap-2 mt-5"><button type="button" onclick="document.getElementById(\'payslip-modal\').remove()" class="h-9 px-4 border border-slate-300 rounded-lg text-sm">Close</button><button type="button" onclick="window.print()" class="h-9 px-4 bg-indigo-600 text-white rounded-lg text-sm">Print / Save PDF</button></div></div>';document.body.appendChild(modal);}
 
 async function runPayroll() {
   if (!/^\d{4}-\d{2}$/.test(selectedMonth)) { UI.toast('Please select a valid payroll month.', 'error'); return; }

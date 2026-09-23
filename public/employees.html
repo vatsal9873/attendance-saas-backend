@@ -26,7 +26,7 @@ let currentStep = 1;
 
 const escHtml = (value) => esc(value == null ? '' : String(value));
 
-async function load(search = '') {
+async function load(search = '', statusFilter = window.employeeStatusFilter || 'All') {
   const el = document.getElementById('page-content');
   const [empData, devData, shiftData, branchData, me] = await Promise.all([
     Api.get('/api/v1/employees' + (search ? `?search=${encodeURIComponent(search)}` : '')),
@@ -35,7 +35,7 @@ async function load(search = '') {
     Api.get('/api/v1/branches'),
     Api.get('/api/v1/auth/me'),
   ]);
-  employeesCache = empData.employees || [];
+  employeesCache = (empData.employees || []).filter(e => statusFilter === 'All' || e.status === statusFilter);
   devicesCache = devData.devices || [];
   shiftsCache = shiftData.shifts || [];
   branchesCache = branchData.branches || [];
@@ -43,7 +43,7 @@ async function load(search = '') {
 
   const rows = employeesCache.map(e => `
     <tr class="border-b border-slate-100 hover:bg-slate-50">
-      <td class="py-3 px-4">
+      <td class="py-3 px-4"><input type="checkbox" class="employee-check mr-3 align-middle" data-id="${e.id}" aria-label="Select ${escHtml(e.name)}" />
         <div class="font-medium text-slate-900">${escHtml(e.name)}</div>
         <div class="text-xs text-slate-400">${escHtml(e.empCode)}</div>
       </td>
@@ -76,9 +76,12 @@ async function load(search = '') {
     </div>
 
     <div class="bg-white border border-slate-200 rounded-xl overflow-hidden overflow-x-auto">
-      <div class="p-4 border-b border-slate-100">
-        <input id="search-input" type="text" placeholder="Search by name, ID, or department..." value="${escHtml(search)}"
-          class="w-full max-w-sm h-9 px-3 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-100" />
+      <div class="p-4 border-b border-slate-100 flex flex-wrap gap-2 items-center">
+        <input id="search-input" type="text" placeholder="Search by name, ID, or department..." value="${escHtml(search)}" class="w-full sm:max-w-sm h-9 px-3 border border-slate-300 rounded-lg text-sm" />
+        <select id="status-filter" class="h-9 px-3 border border-slate-300 rounded-lg text-sm"><option value="All" ${statusFilter==='All'?'selected':''}>All statuses</option><option value="Active" ${statusFilter==='Active'?'selected':''}>Active</option><option value="Inactive" ${statusFilter==='Inactive'?'selected':''}>Inactive</option><option value="Resigned" ${statusFilter==='Resigned'?'selected':''}>Resigned</option></select>
+        <label class="flex items-center gap-2 text-sm text-slate-600"><input id="select-all-employees" type="checkbox" /> Select all</label>
+        <button type="button" id="bulk-status-btn" class="h-9 px-3 border border-slate-300 rounded-lg text-sm">Bulk edit status</button>
+        <button type="button" id="bulk-delete-btn" class="h-9 px-3 border border-red-200 text-red-600 rounded-lg text-sm">Bulk archive</button>
       </div>
       <table class="w-full text-left">
         <thead class="bg-slate-50 text-xs uppercase text-slate-500">
@@ -125,7 +128,7 @@ async function load(search = '') {
           </section>
 
           <section data-step="2" class="step-panel hidden space-y-5">
-            <div><h3 class="font-semibold text-slate-900">2. Attendance & biometric setup</h3><p class="text-xs text-slate-500">Connect the employee to shifts and devices without storing raw biometric templates in the employee profile.</p></div>
+            <div><h3 class="font-semibold text-slate-900">2. Attendance & biometric setup</h3><p class="text-xs text-slate-500">Connect the employee to shifts and devices without storing raw biometric templates in the employee profile.</p></div><div id="employee-attendance-summary" class="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">Attendance summary will load when viewing an employee.</div>
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
               <label class="field">Biometric PIN / machine ID<input name="biometricPin" inputmode="numeric" class="input" placeholder="Digits only"></label>
               <label class="field">RFID / card ID<input name="rfidCard" class="input" placeholder="Optional"></label>
@@ -141,7 +144,7 @@ async function load(search = '') {
           </section>
 
           <section data-step="3" class="step-panel hidden space-y-5">
-            <div><h3 class="font-semibold text-slate-900">3. Government, payroll & bank details</h3><p class="text-xs text-slate-500">Sensitive identity and banking fields are encrypted before they are stored.</p></div>
+            <div><h3 class="font-semibold text-slate-900">3. Government, payroll & bank details</h3><p class="text-xs text-slate-500">Sensitive identity and banking fields are encrypted before they are stored.</p></div><div id="employee-payroll-summary" class="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">Payroll summary will load when viewing an employee.</div>
             <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
               <label class="field md:col-span-2">Aadhaar number<input name="aadhaar" inputmode="numeric" maxlength="12" class="input sensitive" placeholder="12 digits"></label>
               <label class="field md:col-span-2">PAN<input name="pan" maxlength="10" class="input sensitive uppercase" placeholder="10 characters"></label>
@@ -244,10 +247,11 @@ async function load(search = '') {
   `;
 
   injectFormStyles();
-  document.getElementById('search-input').addEventListener('input', (e) => {
-    clearTimeout(window._searchDebounce);
-    window._searchDebounce = setTimeout(() => load(e.target.value), 250);
-  });
+  document.getElementById('search-input').addEventListener('input', (e) => { clearTimeout(window._searchDebounce); window._searchDebounce = setTimeout(() => load(e.target.value, document.getElementById('status-filter').value), 250); });
+  document.getElementById('status-filter').addEventListener('change', e => load(document.getElementById('search-input').value, e.target.value));
+  document.getElementById('select-all-employees').addEventListener('change', e => document.querySelectorAll('.employee-check').forEach(cb => cb.checked = e.target.checked));
+  document.getElementById('bulk-status-btn').addEventListener('click', bulkEditStatus);
+  document.getElementById('bulk-delete-btn').addEventListener('click', bulkArchiveEmployees);
   document.getElementById('employee-form').addEventListener('submit', submitEmployee);
   renderStepTabs();
 }
@@ -337,6 +341,19 @@ async function loadEmployeeDocuments(employeeId){
   } catch(err) { box.innerHTML='<div class="text-xs text-red-600">'+escHtml(err.message||'Failed to load documents.')+'</div>'; }
 }
 
+async function loadEmployeeSummary(employeeId){
+  const attendanceBox=document.getElementById('employee-attendance-summary'), payrollBox=document.getElementById('employee-payroll-summary');
+  if(!employeeId||!attendanceBox||!payrollBox)return;
+  try {
+    const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+    const month=today.slice(0,7);
+    const [att,pay]=await Promise.all([Api.get('/api/v1/attendance?employeeId='+encodeURIComponent(employeeId)+'&date='+encodeURIComponent(today)),Api.get('/api/v1/payroll?month='+encodeURIComponent(month))]);
+    const row=(att.attendance||[])[0]; const pr=(pay.rows||[]).find(x=>String(x.employeeId)===String(employeeId));
+    attendanceBox.innerHTML='<div class="font-semibold text-slate-800 mb-2">Today\'s attendance</div><div class="grid grid-cols-2 md:grid-cols-4 gap-3"><div><div class="text-xs text-slate-400">Status</div><div class="font-medium">'+escHtml(row?.status||'No record')+'</div></div><div><div class="text-xs text-slate-400">First in</div><div class="font-medium">'+escHtml(row?.firstIn||row?.first_in||'—')+'</div></div><div><div class="text-xs text-slate-400">Last out</div><div class="font-medium">'+escHtml(row?.lastOut||row?.last_out||'—')+'</div></div><div><div class="text-xs text-slate-400">Hours</div><div class="font-medium">'+(row?.effectiveMinutes?Math.floor(row.effectiveMinutes/60)+'h '+(row.effectiveMinutes%60)+'m':'—')+'</div></div></div>';
+    payrollBox.innerHTML='<div class="font-semibold text-slate-800 mb-2">Payroll — '+month+'</div><div class="grid grid-cols-2 md:grid-cols-4 gap-3"><div><div class="text-xs text-slate-400">Base salary</div><div class="font-medium">₹'+Number(pr?.baseSalary||0).toLocaleString('en-IN')+'</div></div><div><div class="text-xs text-slate-400">Deductions</div><div class="font-medium">₹'+Number(pr?.deductions||0).toLocaleString('en-IN')+'</div></div><div><div class="text-xs text-slate-400">Overtime</div><div class="font-medium">₹'+Number(pr?.overtimePay||0).toLocaleString('en-IN')+'</div></div><div><div class="text-xs text-slate-400">Final salary</div><div class="font-semibold">₹'+Number(pr?.finalSalary||0).toLocaleString('en-IN')+'</div></div></div>'+(pr?'':'<p class="text-xs text-slate-400 mt-2">No payroll row is available for this employee for the selected month.</p>');
+  } catch(err) { attendanceBox.textContent='Attendance summary unavailable: '+(err.message||'Unknown error'); payrollBox.textContent='Payroll summary unavailable: '+(err.message||'Unknown error'); }
+}
+
 async function loadEmployeeStatusHistory(employeeId){
   const box=document.getElementById('employee-status-history'); if(!box || !employeeId) return;
   try {
@@ -417,6 +434,7 @@ async function openProfile(id){
     fillProfileForm(data);
     await loadEmployeeDocuments(id);
     await loadEmployeeStatusHistory(id);
+    await loadEmployeeSummary(id);
   } catch (err) {
     showFormError(err.message || 'Failed to load employee profile.');
   }
@@ -443,9 +461,12 @@ function fillProfileForm(data){
   }
 }
 
-async function assignShift(id, shiftId) { try { await Api.put(`/api/v1/employees/${id}/shift`, { shiftId: shiftId || null }); UI.toast('Shift updated.'); await load(); } catch (err) { UI.toast(err.message, 'error'); await load(); } }
-async function toggleStatus(id, currentStatus) { const next = currentStatus === 'Active' ? 'Inactive' : 'Active'; try { await Api.put(`/api/v1/employees/${id}`, { status: next }); UI.toast(next === 'Active' ? 'Employee activated.' : 'Employee deactivated.'); load(); } catch (err) { UI.toast(err.message, 'error'); } }
-async function removeEmployee(id, name) { if (!confirm(`Archive ${name}? Their account will be deactivated and attendance history will be preserved.`)) return; await UI.action(() => Api.del(`/api/v1/employees/${id}`), 'Employee archived.'); load(); }
+async function bulkEditStatus(){const ids=[...document.querySelectorAll('.employee-check:checked')].map(x=>x.dataset.id);if(!ids.length)return UI.toast('Select at least one employee.','error');const status=prompt('Set status to Active, Inactive, or Resigned:','Active');if(!['Active','Inactive','Resigned'].includes(status))return UI.toast('Choose Active, Inactive, or Resigned.','error');if(!confirm(`Update ${ids.length} employee(s) to ${status}?`))return;const btn=document.getElementById('bulk-status-btn');UI.setBusy(btn,true,'Updating…');try{await Promise.all(ids.map(id=>Api.put(`/api/v1/employees/${id}`,{status})));UI.toast(`${ids.length} employee(s) updated.`);await load(document.getElementById('search-input').value,document.getElementById('status-filter').value);}catch(err){UI.toast(err.message,'error');}finally{UI.setBusy(btn,false);}}
+async function bulkArchiveEmployees(){const ids=[...document.querySelectorAll('.employee-check:checked')].map(x=>x.dataset.id);if(!ids.length)return UI.toast('Select at least one employee.','error');if(!confirm(`Archive ${ids.length} selected employee(s)? Attendance history will be preserved.`))return;const btn=document.getElementById('bulk-delete-btn');UI.setBusy(btn,true,'Archiving…');try{await Promise.all(ids.map(id=>Api.del(`/api/v1/employees/${id}`)));UI.toast(`${ids.length} employee(s) archived.`);await load(document.getElementById('search-input').value,document.getElementById('status-filter').value);}catch(err){UI.toast(err.message,'error');}finally{UI.setBusy(btn,false);}}
+
+async function assignShift(id, shiftId) { const select=document.querySelector(`select[onchange="assignShift('${id}', this.value)"]`); if(select) select.disabled=true; try { await Api.put(`/api/v1/employees/${id}/shift`, { shiftId: shiftId || null }); UI.toast('Shift updated.'); await load(document.getElementById('search-input')?.value||'',document.getElementById('status-filter')?.value||'All'); } catch (err) { UI.toast(err.message, 'error'); await load(document.getElementById('search-input')?.value||'',document.getElementById('status-filter')?.value||'All'); } finally { if(select) select.disabled=false; } }
+async function toggleStatus(id, currentStatus) { const next = currentStatus === 'Active' ? 'Inactive' : 'Active'; if(!confirm(`${next==='Inactive'?'Deactivate':'Activate'} this employee?`))return; try { await Api.put(`/api/v1/employees/${id}`, { status: next }); UI.toast(next === 'Active' ? 'Employee activated.' : 'Employee deactivated.'); await load(document.getElementById('search-input')?.value||'',document.getElementById('status-filter')?.value||'All'); } catch (err) { UI.toast(err.message, 'error'); } }
+async function removeEmployee(id, name) { if (!confirm(`Archive ${name}? Their account will be deactivated and attendance history will be preserved.`)) return; try { await UI.action(() => Api.del(`/api/v1/employees/${id}`), 'Employee archived.'); await load(document.getElementById('search-input')?.value||'',document.getElementById('status-filter')?.value||'All'); } catch {} }
 
 UI.run(() => load());
 </script>
