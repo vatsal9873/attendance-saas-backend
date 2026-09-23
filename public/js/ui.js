@@ -27,6 +27,31 @@ window.UI = (() => {
     }
   }
 
+  function bindValidation() {
+    if (window.__uiValidationBound) return;
+    window.__uiValidationBound = true;
+    if (!document.getElementById('ui-accessibility-styles')) {
+      const style = document.createElement('style');
+      style.id = 'ui-accessibility-styles';
+      style.textContent = ':where(button,a,input,select,textarea):focus-visible{outline:3px solid rgba(79,70,229,.35);outline-offset:2px}.ui-invalid{border-color:#ef4444!important;box-shadow:0 0 0 2px rgba(239,68,68,.08)}.ui-field-error{margin-top:4px;font-size:12px;line-height:1.35;color:#dc2626}@media print{.no-print{display:none!important}}';
+      document.head.appendChild(style);
+    }
+    document.addEventListener('invalid', event => showFieldError(event.target), true);
+    document.addEventListener('input', event => { if (event.target.matches?.('input,select,textarea')) showFieldError(event.target); }, true);
+  }
+
+  function showFieldError(input) {
+    if (!input || !input.matches('input,select,textarea')) return;
+    const parent = input.parentElement;
+    const old = parent?.querySelector(':scope > .ui-field-error');
+    if (old) old.remove();
+    const message = input.validity && !input.validity.valid
+      ? (input.validity.valueMissing ? 'This field is required.' : input.validity.typeMismatch ? 'Please enter a valid value.' : input.validity.patternMismatch ? (input.title || 'Please match the requested format.') : 'Please correct this field.')
+      : '';
+    input.classList.toggle('ui-invalid', Boolean(message));
+    if (message) { const error = document.createElement('div'); error.className='ui-field-error'; error.textContent=message; input.insertAdjacentElement('afterend',error); }
+  }
+
   function toast(message, kind = 'success') {
     const old = document.getElementById('ui-toast');
     if (old) old.remove();
@@ -52,7 +77,8 @@ window.UI = (() => {
     }
   }
 
-  return { escapeHtml, showPageState, run, action, toast, setBusy };
+  bindValidation();
+  return { escapeHtml, showPageState, run, action, toast, setBusy, showFieldError, bindValidation };
 })();
 
 window.addEventListener('unhandledrejection', (event) => { console.error(event.reason); if (window.UI) UI.showPageState(event.reason?.message || 'Unexpected error. Please retry.', 'error'); });
