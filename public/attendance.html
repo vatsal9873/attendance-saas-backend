@@ -8,6 +8,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>body{font-family:'Inter',sans-serif;}.material-symbols-outlined{font-family:'Material Symbols Outlined';font-weight:normal;font-style:normal;font-size:20px;line-height:1;display:inline-block;white-space:nowrap;}</style>
+<style>@media print{#app-shell,.no-print,#attendance-csv-btn,#attendance-pdf-btn,.filter-btn{display:none!important}main{padding-left:0!important}}</style>
 </head>
 <body data-page="attendance" class="bg-slate-50">
 <div id="app-shell"></div>
@@ -47,7 +48,7 @@ async function load(filter = 'all', date = selectedDate) {
   const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(candidateDate) ? candidateDate : istToday();
   selectedDate = targetDate;
   const params = new URLSearchParams();
-  if (filter && filter !== 'all') params.set('filter', filter);
+  if (filter && !['all','today'].includes(filter)) params.set('filter', filter);
   params.set('date', targetDate);
   const data = await Api.get('/api/v1/attendance?' + params.toString());
 
@@ -101,14 +102,15 @@ async function load(filter = 'all', date = selectedDate) {
         <h1 class="text-2xl font-bold text-slate-900">Attendance Records &amp; Corrections</h1>
         <p class="text-sm text-slate-500">${data.total} record(s) matching current filter</p>
       </div>
-      <input id="attendance-date" type="date" value="${targetDate}" onchange="selectedDate=this.value;load('all', this.value)" class="h-10 px-3 border border-slate-300 text-sm rounded-lg" />
-      <button onclick="Api.downloadFile('/api/v1/reports/export.csv','attendance.csv').catch(err => UI.toast(err.message,'error'))" class="h-10 px-4 inline-flex items-center border border-slate-300 text-sm font-medium rounded-lg">⬇ Export CSV</button>
+      <input id="attendance-date" type="date" value="${targetDate}" onchange="selectedDate=this.value;load('all', this.value)" onclick="this.showPicker?.()" class="h-10 px-3 border border-slate-300 text-sm rounded-lg" />
+      <button id="attendance-csv-btn" onclick="exportAttendanceCsv()" class="h-10 px-4 inline-flex items-center border border-slate-300 text-sm font-medium rounded-lg">⬇ Export CSV</button>
+      <button id="attendance-pdf-btn" onclick="exportAttendancePdf()" class="h-10 px-4 inline-flex items-center border border-slate-300 text-sm font-medium rounded-lg">⬇ Export PDF</button>
     </div>
 
     <div class="flex gap-2 mb-4">
       <button onclick="load('all', selectedDate)" class="filter-btn px-4 py-2 rounded-lg text-sm font-medium bg-indigo-600 text-white" data-f="all">All</button>
       <button onclick="load('needs-approval', selectedDate)" class="filter-btn px-4 py-2 rounded-lg text-sm font-medium bg-white border border-slate-300 text-slate-600" data-f="needs-approval">Needs Approval</button>
-      <button onclick="load('issues', selectedDate)" class="filter-btn px-4 py-2 rounded-lg text-sm font-medium bg-white border border-slate-300 text-slate-600" data-f="issues">Issues</button>
+      <button onclick="load('today', istToday())" class="filter-btn px-4 py-2 rounded-lg text-sm font-medium bg-white border border-slate-300 text-slate-600" data-f="today">Today</button>
     </div>
 
     <div class="bg-white border border-slate-200 rounded-xl overflow-hidden overflow-x-auto">
@@ -126,7 +128,11 @@ async function load(filter = 'all', date = selectedDate) {
   });
 }
 
+async function exportAttendanceCsv(){const btn=document.getElementById('attendance-csv-btn');UI.setBusy(btn,true,'Downloading…');try{const q=new URLSearchParams({start:selectedDate,end:selectedDate,department:'All'});await Api.downloadFile('/api/v1/reports/export.csv?'+q.toString(),'attendance-'+selectedDate+'.csv');UI.toast('Attendance CSV downloaded.');}catch(err){UI.toast(err.message,'error')}finally{UI.setBusy(btn,false)}}
+function exportAttendancePdf(){const btn=document.getElementById('attendance-pdf-btn');UI.setBusy(btn,true,'Preparing…');document.title='Staffivo Attendance - '+selectedDate;window.print();setTimeout(()=>UI.setBusy(btn,false),300)}
+
 async function startBreak(employeeId) {
+  const btn=document.querySelector(`[onclick="startBreak('${employeeId}')"]`); if(btn) UI.setBusy(btn,true,'Starting…');
   try {
     await Api.post('/api/v1/attendance/break/start', { employeeId });
     UI.toast('Break started.');
@@ -135,11 +141,12 @@ async function startBreak(employeeId) {
 }
 
 async function endBreak(employeeId) {
+  const btn=document.querySelector(`[onclick="endBreak('${employeeId}')"]`); if(btn) UI.setBusy(btn,true,'Ending…');
   try {
     await Api.post('/api/v1/attendance/break/end', { employeeId });
     UI.toast('Break ended.');
     await load('all', selectedDate);
-  } catch (err) { UI.toast(err.message, 'error'); }
+  } catch (err) { UI.toast(err.message, 'error'); } finally { if(btn) UI.setBusy(btn,false); }
 }
 
 async function requestCorrection(id) {
@@ -150,8 +157,7 @@ async function requestCorrection(id) {
   try { await Api.post(`/api/v1/attendance/${id}/correction`, { reason, proposedOut }); UI.toast('Correction submitted for approval.'); load('needs-approval', selectedDate); } catch (err) { UI.toast(err.message, 'error'); }
 }
 
-async function approveCorrection(id) {
-  try { await Api.post(`/api/v1/attendance/${id}/approve-correction`, {}); UI.toast('Correction approved.'); load('all', selectedDate); } catch (err) { UI.toast(err.message, 'error'); }
+async function approveCorrection(id) { const btn=document.querySelector(`[onclick="approveCorrection('${id}')"]`);if(btn)UI.setBusy(btn,true,'Approving…');try { await Api.post(`/api/v1/attendance/${id}/approve-correction`, {}); UI.toast('Correction approved.'); load('all', selectedDate); } catch (err) { UI.toast(err.message, 'error'); }
 }
 
 UI.run(() => load('all'));
