@@ -148,3 +148,18 @@ CREATE TABLE IF NOT EXISTS attendance_breaks (
 );
 CREATE INDEX IF NOT EXISTS idx_attendance_breaks_tenant_date ON attendance_breaks(tenant_id, work_date, started_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS unique_active_employee_break ON attendance_breaks(tenant_id, employee_id) WHERE ended_at IS NULL;
+
+
+CREATE TABLE IF NOT EXISTS company_rules (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    rule_key VARCHAR(80) NOT NULL,
+    rule_name VARCHAR(150) NOT NULL,
+    description TEXT,
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    settings JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT unique_tenant_rule_key UNIQUE (tenant_id, rule_key)
+);
+CREATE INDEX IF NOT EXISTS idx_company_rules_tenant ON company_rules(tenant_id);
