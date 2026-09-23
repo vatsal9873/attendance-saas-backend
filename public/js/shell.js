@@ -1,3 +1,4 @@
+(function(){const href='css/staffivo-modern.css';if(!document.querySelector('link[href="'+href+'"]')){const l=document.createElement('link');l.rel='stylesheet';l.href=href;document.head.appendChild(l);}})();
 // Renders the sidebar + topbar into #app-shell on every authenticated page.
 const NAV_ITEMS = [
   { key: 'dashboard', label: 'Dashboard', icon: 'dashboard', href: 'dashboard.html' },
