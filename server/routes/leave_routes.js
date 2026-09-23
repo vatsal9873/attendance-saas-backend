@@ -242,7 +242,12 @@ async function transitionLeave(req,status,leaveId){
     const existing=existingRes.rows[0]; if(existing.status===status){await client.query('ROLLBACK');return{code:409,body:{error:`Leave request is already ${status}.`}};} if(existing.status!=='Pending'){await client.query('ROLLBACK');return{code:409,body:{error:'Only pending leave requests can be approved or rejected.'}};}
     let balanceBefore=null,balanceAfter=null;
     if(status==='Approved'){
-      const policy=existing.policy_id_actual?mapPolicy({id:existing.policy_id_actual,tenant_id:req.tenantId,name:existing.policy_name||existing.leave_type,paid:existing.policy_paid,annual_allowance:0,max_consecutive_days:null,requires_approval:true,deducts_balance:existing.policy_deducts_balance,carry_forward:false,carry_forward_max:0,applicability:'all',effective_from:existing.start_date,effective_to:null,is_active:true}):await getPolicyForLeave(req.tenantId,{leaveType:existing.leave_type});
+      let policy = null;
+      if (existing.policy_id_actual) {
+        const policyRes = await client.query('SELECT * FROM leave_policies WHERE id=$1 AND tenant_id=$2', [existing.policy_id_actual, req.tenantId]);
+        if (policyRes.rows.length) policy = mapPolicy(policyRes.rows[0]);
+      }
+      if (!policy) policy = await getPolicyForLeave(req.tenantId, { leaveType: existing.leave_type });
       const deducts=policy?Boolean(policy.deductsBalance):existing.leave_type!=='Unpaid Leave';
       if(deducts){
         const year=yearOf(existing.start_date); let balanceRes=await client.query('SELECT * FROM leave_balances WHERE tenant_id=$1 AND employee_id=$2 AND policy_id=$3 AND leave_year=$4 FOR UPDATE',[req.tenantId,existing.employee_id,policy.id,year]);
@@ -271,7 +276,12 @@ async function transitionLeave(req,status,leaveId){
     await client.query('COMMIT');
     await audit({tenantId:req.tenantId,userId:req.user.id,action:`leave.${status.toLowerCase()}`,entityType:'leave_request',entityId:leaveId,metadata:{employeeId:existing.employee_id,days:Number(existing.days_count)},ipAddress:req.ip});
     return{code:200,body:{leaveRequest:updateRes.rows[0]}};
-  }catch(err){if(client){try{await client.query('ROLLBACK');}catch{}}console.error('[Update Leave Status Error]',err);return{code:500,body:{error:'Failed to update leave request.'}};}finally{if(client)client.release();}
+  }catch(err){
+    if(client){try{await client.query('ROLLBACK');}catch{}}
+    console.error('[Update Leave Status Error]',err);
+    const message = err && err.statusCode ? err.message : (err && err.message ? err.message : 'Failed to update leave request.');
+    return{code:err && err.statusCode ? err.statusCode : 500,body:{error:message}};
+  }finally{if(client)client.release();}
 }
 router.patch('/:id/status',requireRoles('owner','admin','manager'),async(req,res)=>{const{status}=req.body||{};if(!['Approved','Rejected'].includes(status))return res.status(400).json({error:'Status must be either "Approved" or "Rejected".'});const result=await transitionLeave(req,status,req.params.id);res.status(result.code).json(result.body);});
 router.post('/:id/approve',requireRoles('owner','admin','manager'),async(req,res)=>{const result=await transitionLeave(req,'Approved',req.params.id);res.status(result.code).json(result.body);});
