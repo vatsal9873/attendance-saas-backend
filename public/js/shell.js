@@ -1,3 +1,4 @@
+(function(){const href='css/staffivo-modern.css';if(!document.querySelector('link[href="'+href+'"]')){const l=document.createElement('link');l.rel='stylesheet';l.href=href;document.head.appendChild(l);}})();
 // Renders the sidebar + topbar into #app-shell on every authenticated page.
 const NAV_ITEMS = [
   { key: 'dashboard', label: 'Dashboard', icon: 'dashboard', href: 'dashboard.html' },
@@ -19,12 +20,71 @@ function renderShell(user = null) {
   const initials = activeUser.name ? activeUser.name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase() : 'U';
   const safe = (v) => window.UI ? UI.escapeHtml(v) : String(v ?? '');
   const visibleNav = NAV_ITEMS.filter(item => !item.ownerOnly || activeUser.role === 'Owner');
-  const navHtml = visibleNav.map(item => `<a href="${item.href}" class="flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium transition-colors ${item.key === page ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}"><span class="material-symbols-outlined text-[20px]">${item.icon}</span><span>${item.label}</span></a>`).join('');
-  document.getElementById('app-shell').innerHTML = `<aside class="fixed left-0 top-0 h-full w-64 hidden lg:flex bg-white border-r border-slate-200 z-40 flex flex-col justify-between py-6"><div class="flex flex-col px-4"><div class="flex items-center gap-2 px-2 mb-8"><div class="h-8 w-8 rounded-lg bg-indigo-600 flex items-center justify-center"><span class="material-symbols-outlined text-white text-[18px]">check</span></div><span class="text-lg font-bold text-slate-900 tracking-tight">Staffivo</span></div><nav class="flex flex-col gap-1">${navHtml}</nav></div><div class="px-4"><button id="logout-btn" class="w-full flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium text-slate-500 hover:bg-slate-100 hover:text-red-600 transition-colors"><span class="material-symbols-outlined text-[20px]">logout</span><span>Log out</span></button></div></aside><header class="fixed top-0 left-0 lg:left-64 right-0 h-16 bg-white/90 backdrop-blur border-b border-slate-200 z-30 px-8 flex items-center justify-between"><button id="mobile-menu-btn" class="lg:hidden h-9 w-9 rounded-lg border border-slate-200 bg-white text-slate-600" aria-label="Open navigation"><span class="material-symbols-outlined">menu</span></button><div class="flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-medium"><span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span> Devices Connected</div><div class="flex items-center gap-3"><div id="user-initials" class="h-8 w-8 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center text-xs font-semibold">${initials}</div><div class="text-left leading-tight"><div id="user-name" class="text-sm font-semibold text-slate-900">${safe(activeUser.name)}</div><div id="user-title" class="text-xs text-slate-500">${safe(activeUser.title || '')}</div></div></div></header><div id="mobile-nav" class="hidden lg:hidden fixed top-16 left-0 right-0 z-40 bg-white border-b border-slate-200 p-3 space-y-1">${navHtml}</div><main class="lg:pl-64 pt-16 min-h-screen bg-slate-50"><div id="page-content" class="p-4 sm:p-6 lg:p-8 max-w-[1400px] mx-auto"></div></main>`;
-  document.getElementById('mobile-menu-btn')?.addEventListener('click', () => document.getElementById('mobile-nav')?.classList.toggle('hidden'));
-  document.getElementById('logout-btn').addEventListener('click', async () => { await Api.logout(); window.location.href = 'login.html'; });
-}
+  const navHtml = visibleNav.map(item => `
+    <a href="${item.href}" class="${item.key === page ? 'sf-active' : ''}">
+      <span class="material-symbols-outlined">${item.icon}</span><span>${item.label === 'Attendance Records' ? 'Attendance' : item.label}</span>
+    </a>`).join('');
 
+  const shell = document.getElementById('app-shell');
+  shell.innerHTML = `
+    <aside class="sf-sidebar">
+      <div>
+        <div class="sf-brand">
+          <div class="sf-brand-mark">S</div>
+          <span class="sf-brand-name">Staffivo</span>
+        </div>
+        <nav class="sf-nav" aria-label="Main navigation">${navHtml}</nav>
+      </div>
+      <div class="sf-sidebar-footer">
+        <button id="logout-btn" class="sf-logout" type="button">
+          <span class="material-symbols-outlined">logout</span><span>Log out</span>
+        </button>
+      </div>
+    </aside>
+
+    <header class="sf-topbar">
+      <div class="sf-mobile-top">
+        <button id="mobile-menu-btn" class="sf-mobile-menu" type="button" aria-label="Open navigation">
+          <span class="material-symbols-outlined">menu</span>
+        </button>
+      </div>
+      <label class="sf-search" aria-label="Search Staffivo">
+        <span class="material-symbols-outlined text-[18px]">search</span>
+        <input id="global-search" type="search" placeholder="Search..." autocomplete="off" />
+      </label>
+      <div class="sf-top-actions">
+        <button class="sf-icon-btn" type="button" aria-label="Notifications">
+          <span class="material-symbols-outlined">notifications</span><span class="sf-dot"></span>
+        </button>
+        <div class="sf-profile">
+          <div id="user-initials" class="sf-avatar">${initials}</div>
+          <div>
+            <div id="user-name" class="sf-profile-name">${safe(activeUser.name)}</div>
+            <div id="user-title" class="sf-profile-role">${safe(activeUser.title || activeUser.role || '')}</div>
+          </div>
+          <span class="material-symbols-outlined text-[17px] text-slate-400">expand_more</span>
+        </div>
+      </div>
+    </header>
+
+    <div id="mobile-nav" class="hidden lg:hidden fixed top-16 left-0 right-0 z-40 bg-white border-b border-slate-200 p-3 space-y-1">${navHtml}</div>
+    <main class="sf-main">
+      <div id="page-content" class="sf-content"></div>
+    </main>`;
+
+  document.getElementById('mobile-menu-btn')?.addEventListener('click', () => document.getElementById('mobile-nav')?.classList.toggle('hidden'));
+  document.getElementById('logout-btn')?.addEventListener('click', async () => { await Api.logout(); window.location.href = 'login.html'; });
+
+  document.getElementById('global-search')?.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      const q = event.target.value.trim();
+      if (!q) return;
+      const map = { employee: 'employees.html', attendance: 'attendance.html', leave: 'leave.html', payroll: 'payroll.html', report: 'reports.html', device: 'devices.html', shift: 'shifts.html', branch: 'branches.html', setting: 'settings.html', dashboard: 'dashboard.html' };
+      const key = Object.keys(map).find(k => q.toLowerCase().includes(k));
+      if (key) window.location.href = map[key];
+    }
+  });
+}
 function updateUserHeader(user) {
   if (!user) return;
   const safe = (v) => window.UI ? UI.escapeHtml(v) : String(v ?? '');
