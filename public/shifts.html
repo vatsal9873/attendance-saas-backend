@@ -7,7 +7,7 @@
 <script src="https://cdn.tailwindcss.com"></script>
 <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<style>body{font-family:'Inter',sans-serif;}.material-symbols-outlined{font-family:'Material Symbols Outlined';font-weight:normal;font-style:normal;font-size:20px;line-height:1;display:inline-block;white-space:nowrap;}</style>
+<style>body{font-family:'Inter',sans-serif;}.day-selected{border-color:#818cf8!important;background:#eef2ff}.material-symbols-outlined{font-family:'Material Symbols Outlined';font-weight:normal;font-style:normal;font-size:20px;line-height:1;display:inline-block;white-space:nowrap;}</style>
 </head>
 <body data-page="shifts" class="bg-slate-50">
 <div id="app-shell"></div>
@@ -97,8 +97,8 @@ function dayRowHtml(key, cfg) {
   const start = (cfg && cfg.start) || '09:00';
   const end = (cfg && cfg.end) || '18:00';
   const isHalfDay = !!(cfg && cfg.isHalfDay);
-  return `<div class="flex flex-wrap items-center gap-3 p-2 rounded-lg border border-slate-200" data-day="${key}">
-    <label class="flex items-center gap-2 w-28 text-sm font-medium text-slate-700"><input type="checkbox" class="day-working" ${working ? 'checked' : ''} onchange="toggleDayRow('${key}')" /> ${DAY_LABELS[key]}</label>
+  return `<div class="day-row flex flex-wrap items-center gap-3 p-3 rounded-lg border border-slate-200 transition-colors" data-day="${key}">
+    <label class="flex items-center gap-2 w-32 text-sm font-medium text-slate-700 cursor-pointer"><input type="checkbox" class="day-working h-4 w-4 accent-indigo-600" ${working ? 'checked' : ''} onchange="toggleDayRow('${key}')" /> <span>${DAY_LABELS[key]}</span><span class="day-status text-[10px] px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-500">${working ? 'Working' : 'Off'}</span></label>
     <input type="time" class="day-start h-8 px-2 border border-slate-300 rounded text-xs" value="${start}" ${working ? '' : 'disabled'} />
     <span class="text-xs text-slate-400">to</span>
     <input type="time" class="day-end h-8 px-2 border border-slate-300 rounded text-xs" value="${end}" ${working ? '' : 'disabled'} />
@@ -109,7 +109,8 @@ function dayRowHtml(key, cfg) {
 
 function toggleDayRow(key) {
   const row = document.querySelector(`[data-day="${key}"]`); const working = row.querySelector('.day-working').checked;
-  row.querySelector('.day-start').disabled = !working; row.querySelector('.day-end').disabled = !working; row.querySelector('.day-halfday').disabled = !working; updateOvernightLabel(row);
+  row.querySelector('.day-start').disabled = !working; row.querySelector('.day-end').disabled = !working; row.querySelector('.day-halfday').disabled = !working;
+  row.classList.toggle('day-selected',working); const status=row.querySelector('.day-status'); if(status){status.textContent=working?'Working':'Off';status.className='day-status text-[10px] px-1.5 py-0.5 rounded-full '+(working?'bg-indigo-100 text-indigo-700':'bg-slate-100 text-slate-500');} updateOvernightLabel(row);
 }
 function updateOvernightLabel(row) {
   const start = row.querySelector('.day-start').value, end = row.querySelector('.day-end').value;
@@ -119,7 +120,7 @@ function updateOvernightLabel(row) {
 function renderDaysBuilder(existingDays) {
   document.getElementById('days-builder').innerHTML = DAY_ORDER.map(k => dayRowHtml(k, existingDays ? existingDays[k] : null)).join('');
   document.querySelectorAll('.day-start,.day-end').forEach(input => input.addEventListener('input', () => updateOvernightLabel(input.closest('[data-day]'))));
-  document.querySelectorAll('[data-day]').forEach(updateOvernightLabel);
+  document.querySelectorAll('[data-day]').forEach(row => { toggleDayRow(row.dataset.day); updateOvernightLabel(row); });
 }
 function collectDaysFromForm() {
   const days = {};
@@ -127,7 +128,7 @@ function collectDaysFromForm() {
   return days;
 }
 function openCreateModal() { editingShiftId=null; document.getElementById('modal-title').textContent='Create Shift'; document.getElementById('shift-name').value=''; document.getElementById('shift-error').classList.add('hidden'); renderDaysBuilder(null); document.getElementById('shift-modal').classList.remove('hidden'); }
-async function openEditModal(id) { try { const data=await Api.get('/api/v1/shifts'); const shift=data.shifts.find(s=>s.id===id); if(!shift)return; editingShiftId=id; document.getElementById('modal-title').textContent='Edit Shift'; document.getElementById('shift-name').value=shift.name; document.getElementById('shift-error').classList.add('hidden'); renderDaysBuilder(shift.days); document.getElementById('shift-modal').classList.remove('hidden'); } catch(err) { UI.toast(err.message,'error'); } }
+async function openEditModal(id) { const button=document.querySelector(`[onclick="openEditModal('${id}')"]`);if(button)UI.setBusy(button,true,'Loading…');try { const data=await Api.get('/api/v1/shifts'); const shift=data.shifts.find(s=>s.id===id); if(!shift)return; editingShiftId=id; document.getElementById('modal-title').textContent='Edit Shift'; document.getElementById('shift-name').value=shift.name; document.getElementById('shift-error').classList.add('hidden'); renderDaysBuilder(shift.days); document.getElementById('shift-modal').classList.remove('hidden'); } catch(err) { UI.toast(err.message,'error'); } finally { if(button)UI.setBusy(button,false); } }
 function closeModal() { document.getElementById('shift-modal').classList.add('hidden'); }
 
 async function submitShift(e) {
