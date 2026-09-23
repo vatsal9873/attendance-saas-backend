@@ -37,9 +37,7 @@
       </button>
     </form>
 
-    <div class="mt-6 pt-6 border-t border-slate-100 text-center text-xs text-slate-400">
-      Demo login — <span class="font-medium text-slate-500">elena@staffivo.demo</span> / <span class="font-medium text-slate-500">demo1234</span>
-    </div>
+    <div class="mt-6 pt-6 border-t border-slate-100 grid grid-cols-2 gap-2 text-center text-xs"><button type="button" id="forgot-password" class="text-indigo-600 font-medium">Forgot password?</button><button type="button" id="request-access" class="text-indigo-600 font-medium">Request access</button></div><p id="login-help" class="hidden mt-3 text-xs text-slate-500 text-center"></p>
   </div>
 
   <script src="js/api.js"></script>
@@ -47,6 +45,9 @@
     // Cookie sessions are not readable from JavaScript. Probe the current user
     // endpoint instead of checking localStorage for an authentication token.
     Api.loadCurrentUser().then(() => { window.location.href = 'dashboard.html'; }).catch(() => {});
+
+    document.getElementById('forgot-password').addEventListener('click', () => { const el=document.getElementById('login-help'); el.textContent='For security, password reset is handled by your company Owner/Admin. Ask them to create a new password for your Staffivo login.'; el.classList.remove('hidden'); });
+    document.getElementById('request-access').addEventListener('click', () => { const el=document.getElementById('login-help'); el.textContent='Ask your company Owner/Admin to create a Staffivo login from Settings → Team & Access. No public self-signup is enabled yet.'; el.classList.remove('hidden'); });
 
     document.getElementById('login-form').addEventListener('submit', async (e) => {
       e.preventDefault();
