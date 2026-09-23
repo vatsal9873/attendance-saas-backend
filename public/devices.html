@@ -107,8 +107,9 @@ async function submitAdd(e) {
   try {
     const result = await Api.post('/api/v1/devices', body);
     closeAddModal();
-    alert(`Device created. Save this API key now — it is shown only once:\n\n${result.apiKey}`);
-    load();
+    UI.toast('Device created successfully. The API key is shown in the dialog below.');
+    window.prompt('Save this API key now — it is shown only once:', result.apiKey);
+    await load();
   } catch (err) { UI.toast(err.message, 'error'); } finally { UI.setBusy(button, false); }
 }
 
@@ -116,9 +117,7 @@ async function rotateKey(id, name) {
   if (!confirm(`Rotate the API key for ${name}? The current key will stop working immediately.`)) return;
   try {
     const result = await Api.post(`/api/v1/devices/${id}/rotate-key`, {});
-    alert(`New API key for ${name}. Save it now — it is shown only once:
-
-${result.apiKey}`);
+    window.prompt(`New API key for ${name}. Save it now — it is shown only once:`, result.apiKey); UI.toast('Device API key rotated.');
   } catch (err) { UI.toast(err.message, 'error'); }
 }
 
@@ -138,8 +137,7 @@ async function simulatePunch(deviceId) {
   UI.setBusy(btn, true, 'Punching…');
   try {
   const res = await Api.post(`/api/v1/devices/${deviceId}/punch`, { employeeId });
-  alert(`Punch recorded: ${res.attendance.status} — in: ${formatTime(res.attendance.firstIn)}, out: ${res.attendance.lastOut ? formatTime(res.attendance.lastOut) : 'still active'}`);
-  load();
+  UI.toast(`Punch recorded: ${res.attendance.status} — in: ${formatTime(res.attendance.firstIn)}, out: ${res.attendance.lastOut ? formatTime(res.attendance.lastOut) : 'still active'}`); await load();
   } catch (err) { UI.toast(err.message, 'error'); } finally { UI.setBusy(btn, false); }
 }
 
