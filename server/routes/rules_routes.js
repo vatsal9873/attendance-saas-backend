@@ -112,4 +112,4 @@ router.put('/:key', requireRoles('owner'), async (req,res)=>{
   }catch(e){console.error('[Rule Update Error]',e);res.status(500).json({error:'Failed to save rule.'});}
 });
 
-module.exports={router,RULES,defaults};
+module.exports=router;
