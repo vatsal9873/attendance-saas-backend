@@ -1,3 +1,8 @@
+@view-transition { navigation: auto; }
+::view-transition-old(root){animation:sf-fade-out .15s ease both}
+::view-transition-new(root){animation:sf-fade-in .2s ease both}
+@keyframes sf-fade-in{from{opacity:.65;transform:translateY(4px)}to{opacity:1;transform:none}}
+@keyframes sf-fade-out{from{opacity:1}to{opacity:.92}}
 /* Staffivo Modern UI — shared visual system */
 :root{
   --sf-bg:#f5f8fc;
