@@ -9,6 +9,7 @@ const NAV_ITEMS = [
   { key: 'branches', label: 'Branches', icon: 'business', href: 'branches.html' },
   { key: 'leave', label: 'Leave Management', icon: 'event_busy', href: 'leave.html' },
   { key: 'leave-settings', label: 'Leave Settings', icon: 'tune', href: 'leave-settings.html', ownerOnly: true },
+  { key: 'rules', label: 'Rules', icon: 'rule', href: 'rules.html', ownerOnly: true },
   { key: 'reports', label: 'Reports', icon: 'assessment', href: 'reports.html' },
   { key: 'payroll', label: 'Payroll', icon: 'payments', href: 'payroll.html' },
   { key: 'settings', label: 'Settings', icon: 'settings', href: 'settings.html' },
@@ -79,7 +80,7 @@ function renderShell(user = null) {
     if (event.key === 'Enter') {
       const q = event.target.value.trim();
       if (!q) return;
-      const map = { employee: 'employees.html', attendance: 'attendance.html', leave: 'leave.html', payroll: 'payroll.html', report: 'reports.html', device: 'devices.html', shift: 'shifts.html', branch: 'branches.html', setting: 'settings.html', dashboard: 'dashboard.html' };
+      const map = { employee: 'employees.html', attendance: 'attendance.html', leave: 'leave.html', payroll: 'payroll.html', report: 'reports.html', device: 'devices.html', shift: 'shifts.html', branch: 'branches.html', setting: 'settings.html', rule: 'rules.html', dashboard: 'dashboard.html' };
       const key = Object.keys(map).find(k => q.toLowerCase().includes(k));
       if (key) window.location.href = map[key];
     }
