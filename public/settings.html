@@ -184,17 +184,18 @@ function closeAddModal() { document.getElementById('add-modal').classList.add('h
 
 async function submitAdd(e) {
   e.preventDefault();
-  const body = Object.fromEntries(new FormData(e.target).entries());
+  const body = Object.fromEntries(new FormData(e.target).entries()); const button=e.submitter; UI.setBusy(button,true,'Creating…');
   const errEl = document.getElementById('add-error');
   errEl.classList.add('hidden');
   try {
     await Api.post('/api/v1/users', body);
     closeAddModal();
-    load();
+    UI.toast('Login created successfully.'); await load();
   } catch (err) {
     errEl.textContent = err.message;
     errEl.classList.remove('hidden');
-  }
+    UI.toast(err.message,'error');
+  } finally { UI.setBusy(button,false); }
 }
 
 async function revokeAccess(id) {
