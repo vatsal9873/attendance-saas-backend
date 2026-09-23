@@ -33,7 +33,16 @@ const Api = (() => {
     return true;
   }
 
+  let sessionPromise = null;
+
+  async function ensureSession() {
+    if (currentUser || user()) { currentUser = currentUser || user(); return currentUser; }
+    if (!sessionPromise) sessionPromise = loadCurrentUser().catch(err => { sessionPromise = null; throw err; });
+    return sessionPromise;
+  }
+
   async function req(path, opts = {}) {
+    await ensureSession();
     const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
     const res = await fetch(path, Object.assign({}, opts, {
       headers,
@@ -102,5 +111,5 @@ const Api = (() => {
     setTimeout(() => URL.revokeObjectURL(url), 0);
   }
 
-  return { token, user, setSession, clearSession, requireAuth, get, post, put, del, loadCurrentUser, logout, downloadFile };
+  return { token, user, setSession, clearSession, requireAuth, ensureSession, get, post, put, del, loadCurrentUser, logout, downloadFile };
 })();
