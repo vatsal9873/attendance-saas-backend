@@ -95,14 +95,13 @@ async function setApproval(employeeIds, status) {
 }
 
 async function toggleOne(checkbox) {
-  const empId = checkbox.dataset.emp;
-  try { await setApproval([empId], checkbox.checked ? 'Ready' : 'Pending'); await load(); } catch (err) { checkbox.checked = !checkbox.checked; UI.toast(err.message, 'error'); }
+  const empId = checkbox.dataset.emp; checkbox.disabled=true;
+  try { await setApproval([empId], checkbox.checked ? 'Ready' : 'Pending'); UI.toast(checkbox.checked?'Payroll row marked Ready.':'Payroll row returned to Pending.'); await load(); } catch (err) { checkbox.checked = !checkbox.checked; UI.toast(err.message, 'error'); } finally { checkbox.disabled=false; }
 }
 
 async function toggleAll(checkbox) {
-  const allIds = currentRows.map(r => r.employeeId);
-  if (!allIds.length) return;
-  try { await setApproval(allIds, checkbox.checked ? 'Ready' : 'Pending'); await load(); } catch (err) { UI.toast(err.message, 'error'); await load(); }
+  const allIds = currentRows.map(r => r.employeeId); if (!allIds.length) return; checkbox.disabled=true;
+  try { await setApproval(allIds, checkbox.checked ? 'Ready' : 'Pending'); UI.toast(`${allIds.length} payroll row(s) updated.`); await load(); } catch (err) { UI.toast(err.message, 'error'); await load(); } finally { checkbox.disabled=false; }
 }
 
 function exportPayrollCsv(){const btn=document.getElementById('export-payroll');UI.setBusy(btn,true,'Exporting…');try{const header=['Employee','Employee Code','Department','Base Salary','Present Days','Absent Days','Leave Days','Deductions','Overtime','Final Salary','Approval'];const lines=currentRows.map(r=>[r.employeeName,r.empCode,r.department,r.baseSalary,r.daysPresent,r.daysAbsent,r.daysLeave,r.deductions,r.overtimePay,r.finalSalary,r.approvalStatus].map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(','));const blob=new Blob([[header.join(','),'\n',lines.join('\n')].join('')],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='staffivo-payroll-'+selectedMonth+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),500);UI.toast('Payroll CSV exported.');}finally{UI.setBusy(btn,false)}}
