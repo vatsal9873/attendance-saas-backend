@@ -80,17 +80,22 @@ function currentParams() {
 }
 
 async function generate() {
-  const start = document.getElementById('start-date').value; const end = document.getElementById('end-date').value;
+  const start = document.getElementById('start-date').value;
+  const end = document.getElementById('end-date').value;
   if (!start || !end || end < start) { UI.toast('Choose a valid start and end date.', 'error'); return; }
+  const btn = document.getElementById('generate-btn');
+  UI.setBusy(btn, true, 'Generating…');
   try {
-  const btn=document.getElementById('generate-btn'); UI.setBusy(btn,true,'Generating…');
-  try { const data = await Api.get('/api/v1/reports/summary?' + currentParams().toString());
-  const preview=document.getElementById('report-preview');
-  const rows=(data.rows||[]).map(r=>`<tr class="border-b border-slate-100"><td class="py-2 px-4 text-sm text-slate-800">${esc(r.employeeName)} <span class="text-xs text-slate-400">${esc(r.empCode)}</span></td><td class="py-2 px-4 text-sm text-slate-600">${esc(r.department)}</td><td class="py-2 px-4 text-sm text-emerald-600">${r.daysPresent}</td><td class="py-2 px-4 text-sm text-red-600">${r.daysAbsent}</td><td class="py-2 px-4 text-sm text-amber-600">${r.daysLate}</td><td class="py-2 px-4 text-sm font-semibold text-slate-900">${r.totalHours}h</td></tr>`).join('');
-  preview.querySelector('tbody').innerHTML=rows||'<tr><td colspan="6" class="py-6 text-center text-slate-400">No attendance data matched these filters.</td></tr>';
-  UI.toast(`${data.total||0} employee report row(s) generated.`);
-  } catch (err) { UI.toast(err.message, 'error'); } finally { UI.setBusy(btn,false); }
-  } catch (err) { UI.toast(err.message, 'error'); }
+    const data = await Api.get('/api/v1/reports/summary?' + currentParams().toString());
+    const preview = document.getElementById('report-preview');
+    const rows = (data.rows || []).map(r => `<tr class="border-b border-slate-100"><td class="py-2 px-4 text-sm text-slate-800">${esc(r.employeeName)} <span class="text-xs text-slate-400">${esc(r.empCode)}</span></td><td class="py-2 px-4 text-sm text-slate-600">${esc(r.department)}</td><td class="py-2 px-4 text-sm text-emerald-600">${r.daysPresent}</td><td class="py-2 px-4 text-sm text-red-600">${r.daysAbsent}</td><td class="py-2 px-4 text-sm text-amber-600">${r.daysLate}</td><td class="py-2 px-4 text-sm font-semibold text-slate-900">${r.totalHours}h</td></tr>`).join('');
+    preview.querySelector('tbody').innerHTML = rows || '<tr><td colspan="6" class="py-6 text-center text-slate-400">No attendance data matched these filters.</td></tr>';
+    UI.toast(`${data.total || 0} employee report row(s) generated.`);
+  } catch (err) {
+    UI.toast(err.message, 'error');
+  } finally {
+    UI.setBusy(btn, false);
+  }
 }
 
 async function downloadCsv() {
