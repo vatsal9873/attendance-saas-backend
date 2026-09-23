@@ -77,6 +77,7 @@ const Api = (() => {
   const get = (path) => req(path);
   const post = (path, body) => req(path, { method: 'POST', body: JSON.stringify(addEmployeeDateJoined(path, body || {})) });
   const put = (path, body) => req(path, { method: 'PUT', body: JSON.stringify(addEmployeeDateJoined(path, body || {})) });
+  const patch = (path, body) => req(path, { method: 'PATCH', body: JSON.stringify(body || {}) });
   const del = (path) => req(path, { method: 'DELETE' });
 
   async function loadCurrentUser() {
@@ -111,5 +112,5 @@ const Api = (() => {
     setTimeout(() => URL.revokeObjectURL(url), 0);
   }
 
-  return { token, user, setSession, clearSession, requireAuth, ensureSession, get, post, put, del, loadCurrentUser, logout, downloadFile };
+  return { token, user, setSession, clearSession, requireAuth, ensureSession, get, post, put, patch, del, loadCurrentUser, logout, downloadFile };
 })();
