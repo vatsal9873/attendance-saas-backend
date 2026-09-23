@@ -74,7 +74,7 @@ async function load() {
             <th class="py-3 px-4">Employee</th><th class="py-3 px-4">Base Salary</th><th class="py-3 px-4">Days Present</th><th class="py-3 px-4">Deductions</th><th class="py-3 px-4">Overtime</th><th class="py-3 px-4">Final Salary</th><th class="py-3 px-4">Status</th><th class="py-3 px-4">Actions</th>
           </tr>
         </thead>
-        <tbody>${rows || '<tr><td colspan="8" class="py-8 px-4 text-center text-sm text-slate-500">No active employees found for this payroll period.</td></tr>'}</tbody>
+        <tbody>${rows || '<tr><td colspan="9" class="py-8 px-4 text-center text-sm text-slate-500">No active employees found for this payroll period.</td></tr>'}</tbody>
       </table>
     </div>
     ${!canApprove ? '<p class="text-xs text-slate-400 mt-2">Only an Owner or Admin can mark payroll rows Ready.</p>' : ''}
