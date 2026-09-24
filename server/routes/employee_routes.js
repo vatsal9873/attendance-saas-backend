@@ -305,10 +305,8 @@ async function saveBasicProfile(req, res, allowSensitive) {
       };
     }
     let protectedDateJoined = null;
-    if (!allowSensitive) {
-      const currentEmployee = await query('SELECT date_joined FROM employees WHERE id=$1 AND tenant_id=$2', [employeeId, req.tenantId]);
-      if (currentEmployee.rows.length) protectedDateJoined = currentEmployee.rows[0].date_joined;
-    }
+    const currentEmployee = await query('SELECT date_joined FROM employees WHERE id=$1 AND tenant_id=$2', [employeeId, req.tenantId]);
+    if (currentEmployee.rows.length) protectedDateJoined = currentEmployee.rows[0].date_joined;
     const nomineeDob = validateDate(body.nomineeDateOfBirth, 'Nominee date of birth');
     const profile = {
       dateOfBirth,
@@ -373,7 +371,9 @@ async function saveBasicProfile(req, res, allowSensitive) {
       personalEmail: cleanString(body.personalEmail, 255),
       gender: cleanString(body.gender, 30),
       employmentType: cleanString(body.employmentType, 50) || 'full_time',
-      dateJoined: allowSensitive ? validateDate(body.dateJoined, 'Joining date') : protectedDateJoined,
+      dateJoined: allowSensitive
+        ? (body.dateJoined ? validateDate(body.dateJoined, 'Joining date') : protectedDateJoined)
+        : protectedDateJoined,
       reportingManagerId: body.reportingManagerId || null,
       rfidCard: cleanString(body.rfidCard, 100),
       fingerprintEnrollmentStatus: cleanString(body.fingerprintEnrollmentStatus, 30) || 'not_enrolled',
