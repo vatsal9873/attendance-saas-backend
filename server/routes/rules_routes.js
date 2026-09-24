@@ -13,10 +13,6 @@ const RULES=[
   ['enabled','Enable overtime','toggle'],['rateMultiplier','Overtime pay multiplier','number'],['minimumMinutes','Minimum overtime minutes','number'],['roundingMinutes','Round overtime to minutes','number'],['normalDay','Overtime on normal working days','toggle'],['weeklyOff','Overtime on weekly-off days','toggle'],['holiday','Overtime on holidays','toggle'],['requiresApproval','Overtime requires approval','toggle']]},
  {key:'salary',name:'Salary & Payroll Policy',icon:'payments',description:'Configure the salary-day basis and payroll deductions.',fields:[
   ['salaryBasis','Salary calculation basis','select',['scheduled_days','fixed_days','calendar_days']],['fixedDays','Fixed salary days when selected','number'],['hoursPerDay','Base hours/day (0 = use Shift hours)','number'],['unpaidLeaveDeduction','Deduct unpaid leave','toggle'],['absenceDeduction','Deduct absence','toggle'],['halfDayDeduction','Deduct half day','toggle']]},
- {key:'holiday',name:'Holiday Policy',icon:'event',description:'Company holiday defaults. Individual holiday dates are managed below.',fields:[
-  ['defaultPaid','New holidays are paid by default','toggle'],['defaultOvertime','Working on holidays counts as overtime','toggle']]},
- {key:'leave',name:'Leave Policy',icon:'event_busy',description:'Rules for leave without request and negative balances.',fields:[
-  ['deductWithoutRequest','Deduct leave without an approved request','toggle'],['deductRejectedRequest','Deduct leave when request is rejected','toggle'],['allowNegativeBalance','Allow negative leave balance','toggle']]},
  {key:'break',name:'Break Policy',icon:'free_breakfast',description:'Break duration and excess-break handling.',fields:[
   ['breakMinutes','Included break minutes per day','number'],['multipleBreaks','Allow multiple breaks','toggle'],['excessBreakDeduction','Deduct excess break time','toggle']]},
  {key:'compliance',name:'Compliance Policy',icon:'verified_user',description:'Company compliance and payroll controls.',fields:[
@@ -26,7 +22,7 @@ const defaults={
  attendance:{lateGraceMinutes:10,earlyLeaveGraceMinutes:0,halfDayAfterMinutes:240,absentAfterMinutes:120,missingPunchDeduction:true},
  overtime:{enabled:true,rateMultiplier:1.5,minimumMinutes:0,roundingMinutes:1,normalDay:true,weeklyOff:true,holiday:true,requiresApproval:false},
  salary:{salaryBasis:'scheduled_days',fixedDays:26,hoursPerDay:0,unpaidLeaveDeduction:true,absenceDeduction:true,halfDayDeduction:true},
- holiday:{defaultPaid:true,defaultOvertime:true},leave:{deductWithoutRequest:false,deductRejectedRequest:false,allowNegativeBalance:false},
+ 
  break:{breakMinutes:60,multipleBreaks:true,excessBreakDeduction:true},compliance:{pfEnabled:false,esiEnabled:false,ptEnabled:false}
 };
 function cleanRule(def,body){const settings=body?.settings&&typeof body.settings==='object'?body.settings:{};const allowed=new Map(def.fields.map(x=>[x[0],x[2]]));const clean={};for(const [k,t] of allowed){if(settings[k]===undefined)continue;if(t==='toggle')clean[k]=Boolean(settings[k]);else if(t==='number')clean[k]=Math.max(0,Number(settings[k])||0);else clean[k]=String(settings[k])}return clean}
