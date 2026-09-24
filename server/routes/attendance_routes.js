@@ -57,6 +57,27 @@ router.get('/', async (req, res) => {
   } catch (err) { console.error('[List Attendance Error]', err); res.status(500).json({ error: 'Failed to fetch attendance.' }); }
 });
 
+router.get('/:id/history', async (req,res)=>{try{const r=await query(`SELECT a.id,a.action,a.metadata,a.created_at,u.name AS changed_by_name FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id WHERE a.tenant_id=$1 AND a.entity_type='attendance' AND a.entity_id=$2 ORDER BY a.created_at DESC`,[req.tenantId,req.params.id]);res.json({history:r.rows})}catch(err){console.error('[Attendance History Error]',err);res.status(500).json({error:'Failed to load attendance history.'})}});
+router.post('/:id/manual-correction', requireRoles('owner','admin','manager'), async (req,res)=>{
+  const { firstIn, lastOut, reason }=req.body||{};
+  if(!String(reason||'').trim())return res.status(400).json({error:'A correction reason is required.'});
+  if(firstIn!==undefined&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(firstIn)))return res.status(400).json({error:'firstIn must be HH:MM.'});
+  if(lastOut!==undefined&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(lastOut)))return res.status(400).json({error:'lastOut must be HH:MM.'});
+  try{
+    const existing=await query('SELECT a.*,s.schedule,s.grace_period_minutes,e.branch_id FROM daily_attendance a JOIN employees e ON e.id=a.employee_id LEFT JOIN shifts s ON s.id=a.shift_id WHERE a.id=$1 AND a.tenant_id=$2',[req.params.id,req.tenantId]);
+    if(!existing.rows.length)return res.status(404).json({error:'Attendance record not found.'});
+    const record=existing.rows[0];const workDate=record.work_date instanceof Date?record.work_date.toISOString().slice(0,10):String(record.work_date).slice(0,10);
+    const toDateTime=(value,base)=>{if(!value)return null;const dt=new Date(base+'T'+value+':00+05:30');if(Number.isNaN(dt.getTime()))throw new Error('Invalid correction time.');return dt.toISOString()};
+    const newIn=firstIn===undefined?record.first_in:toDateTime(firstIn,workDate);const newOut=lastOut===undefined?record.last_out:toDateTime(lastOut,workDate);
+    if(newIn&&newOut&&new Date(newOut)<=new Date(newIn))return res.status(400).json({error:'Punch Out must be after Punch In.'});
+    const schedule=typeof record.schedule==='string'?JSON.parse(record.schedule):(record.schedule||{});const holidayRes=await query('SELECT id,name,paid,overtime_enabled FROM company_holidays WHERE tenant_id=$1 AND holiday_date=$2::date AND (branch_id IS NULL OR branch_id=$3) ORDER BY branch_id NULLS LAST LIMIT 1',[req.tenantId,workDate,record.branch_id||null]);const attendanceRuleRes=await query("SELECT settings FROM company_rules WHERE tenant_id=$1 AND rule_key='attendance' LIMIT 1",[req.tenantId]);const settings=attendanceRuleRes.rows[0]?.settings||{};
+    const evaluated=require('../services/attendance_service').evaluateDayAttendance({schedule,grace_period_minutes:record.grace_period_minutes||10,early_leave_grace_minutes:Number(settings.earlyLeaveGraceMinutes||0)},[{punch_time:newIn,punch_type:'in'},{punch_time:newOut,punch_type:'out'}].filter(x=>x.punch_time),workDate,{holiday:holidayRes.rows[0]||null});
+    const upd=await query(`UPDATE daily_attendance SET first_in=$1,last_out=$2,status=$3,effective_minutes=$4,expected_minutes=$5,overtime_minutes=$6,late_minutes=$7,early_leave_minutes=$8,is_half_day=$9,is_weekly_off=$10,is_holiday=$11,holiday_name=$12,holiday_paid=$13,week_of_month=$14,correction_requested=FALSE,correction_reviewed_by=$15,correction_reviewed_at=NOW(),correction_reason=$16,updated_at=NOW() WHERE id=$17 AND tenant_id=$18 RETURNING *`,[newIn,newOut,evaluated.status,evaluated.effectiveMinutes,evaluated.expectedMinutes,evaluated.overtimeMinutes,evaluated.lateMinutes,evaluated.earlyLeaveMinutes,evaluated.isHalfDay,evaluated.isWeeklyOff,evaluated.isHoliday,evaluated.holidayName,evaluated.holidayPaid,evaluated.weekOfMonth,req.user.id,String(reason).trim(),req.params.id,req.tenantId]);
+    await audit({tenantId:req.tenantId,userId:req.user.id,action:'attendance.manual_correction',entityType:'attendance',entityId:req.params.id,metadata:{originalFirstIn:record.first_in,originalLastOut:record.last_out,newFirstIn:newIn,newLastOut:newOut,reason:String(reason).trim(),changedBy:req.user.id,changedAt:new Date().toISOString()},ipAddress:req.ip});
+    res.json({attendance:upd.rows[0]});
+  }catch(err){console.error('[Manual Attendance Correction Error]',err);res.status(400).json({error:err.message||'Failed to correct attendance.'})}
+});
+
 router.post('/:id/correction', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
   const { reason, proposedOut } = req.body || {};
   if (reason !== undefined && String(reason).length > 1000) return res.status(400).json({ error: 'Correction reason is too long.' });
@@ -69,7 +90,7 @@ router.post('/:id/correction', requireRoles('owner', 'admin', 'manager'), async 
     const proposedDateTime = proposedOutDate(workDate, existing.rows[0].first_in, proposedOut);
     const result = await query(`UPDATE daily_attendance SET correction_requested = TRUE, correction_reason = $1, proposed_out = $2, correction_requested_by = $3, correction_reviewed_by = NULL, correction_reviewed_at = NULL, updated_at = NOW() WHERE id = $4 AND tenant_id = $5 AND correction_requested = FALSE RETURNING *`, [String(reason || '').trim() || null, proposedDateTime, req.user.id, req.params.id, req.tenantId]);
     if (!result.rows.length) return res.status(409).json({ error: 'Correction was already requested. Refresh and try again.' });
-    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'attendance.correction_requested', entityType: 'attendance', entityId: req.params.id, metadata: { proposedOut: proposedDateTime.toISOString(), reason: String(reason || '').trim() || null }, ipAddress: req.ip });
+    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'attendance.correction_requested', entityType: 'attendance', entityId: req.params.id, metadata: { originalOut: existing.rows[0].last_out, proposedOut: proposedDateTime.toISOString(), reason: String(reason || '').trim() || null, changedAt: new Date().toISOString() }, ipAddress: req.ip });
     res.json({ attendance: result.rows[0] });
   } catch (err) { console.error('[Request Correction Error]', err); res.status(400).json({ error: err.message || 'Failed to request correction.' }); }
 });
@@ -103,17 +124,17 @@ router.post('/:id/approve-correction', requireRoles('owner', 'admin', 'manager')
     const result = await query(
       `UPDATE daily_attendance SET
         status = $1, first_in = COALESCE(first_in,$2), last_out = $3,
-        effective_minutes = $4, expected_minutes = $5, overtime_minutes = $6, late_minutes = $7,
-        is_half_day = $8, correction_requested = FALSE, correction_reviewed_by = $9,
+        effective_minutes = $4, expected_minutes = $5, overtime_minutes = $6, late_minutes = $7, early_leave_minutes = $8,
+        is_half_day = $9, correction_requested = FALSE, correction_reviewed_by = $10,
         correction_reviewed_at = NOW(), updated_at = NOW()
-       WHERE id = $10 AND tenant_id = $11 AND correction_requested = TRUE RETURNING *`,
+       WHERE id = $11 AND tenant_id = $12 AND correction_requested = TRUE RETURNING *`,
       [
         evaluated.status, record.first_in || null, proposedOut, evaluated.effectiveMinutes, evaluated.expectedMinutes,
-        evaluated.overtimeMinutes, evaluated.lateMinutes, evaluated.isHalfDay, req.user.id, req.params.id, req.tenantId
+        evaluated.overtimeMinutes, evaluated.lateMinutes, evaluated.earlyLeaveMinutes, evaluated.isHalfDay, req.user.id, req.params.id, req.tenantId
       ]
     );
     if (!result.rows.length) return res.status(409).json({ error: 'Correction was already processed. Refresh and try again.' });
-    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'attendance.correction_approved', entityType: 'attendance', entityId: req.params.id, metadata: { requestedBy: record.correction_requested_by || null, effectiveMinutes: evaluated.effectiveMinutes, overtimeMinutes: evaluated.overtimeMinutes, status: evaluated.status }, ipAddress: req.ip });
+    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'attendance.correction_approved', entityType: 'attendance', entityId: req.params.id, metadata: { requestedBy: record.correction_requested_by || null, originalOut: record.last_out, newOut: proposedOut.toISOString(), reason: record.correction_reason || null, effectiveMinutes: evaluated.effectiveMinutes, overtimeMinutes: evaluated.overtimeMinutes, status: evaluated.status, changedAt: new Date().toISOString() }, ipAddress: req.ip });
     res.json({ attendance: result.rows[0] });
   } catch (err) { console.error('[Approve Correction Error]', err); res.status(500).json({ error: 'Failed to approve correction.' }); }
 });

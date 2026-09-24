@@ -23,7 +23,7 @@ async function ingestPunch({ tenantId, deviceId, biometricPin, punchTime, punchT
 
   // 1. Resolve employee by biometricPin or emp_code within this tenant
   const empRes = await query(
-    `SELECT e.id, e.name, e.emp_code, e.shift_id, e.status,
+    `SELECT e.id, e.name, e.emp_code, e.shift_id, e.branch_id, e.status,
             s.schedule, s.grace_period_minutes, s.name AS shift_name
      FROM employees e
      LEFT JOIN shifts s ON e.shift_id = s.id
@@ -36,6 +36,11 @@ async function ingestPunch({ tenantId, deviceId, biometricPin, punchTime, punchT
   }
 
   const employee = empRes.rows[0];
+
+  const attendanceRuleRes = await query("SELECT settings FROM company_rules WHERE tenant_id=$1 AND rule_key='attendance' LIMIT 1", [tenantId]);
+  const attendanceSettings = attendanceRuleRes.rows[0]?.settings || {};
+  const holidayRes = await query('SELECT id,name,paid,overtime_enabled FROM company_holidays WHERE tenant_id=$1 AND holiday_date=$2::date AND (branch_id IS NULL OR branch_id=$3) ORDER BY branch_id NULLS LAST LIMIT 1',[tenantId,dateStr,employee.branch_id||null]);
+  const holiday = holidayRes.rows[0] || null;
 
   if (deviceId) {
     const deviceRes = await query('SELECT id FROM devices WHERE id=$1 AND tenant_id=$2', [deviceId, tenantId]);
@@ -137,17 +142,18 @@ async function ingestPunch({ tenantId, deviceId, biometricPin, punchTime, punchT
 
       const shift = {
         schedule: typeof employee.schedule === 'string' ? JSON.parse(employee.schedule) : employee.schedule,
-        grace_period_minutes: employee.grace_period_minutes || 10
+        grace_period_minutes: employee.grace_period_minutes || 10,
+        early_leave_grace_minutes: Number(attendanceSettings.earlyLeaveGraceMinutes || 0)
       };
-      const evalResult = evaluateDayAttendance(shift, dayPunchesRes.rows, dateStr);
+      const evalResult = evaluateDayAttendance(shift, dayPunchesRes.rows, dateStr, { holiday });
 
       const attendanceUpsert = await client.query(
         `INSERT INTO daily_attendance (
            tenant_id, employee_id, work_date, shift_id, status,
            first_in, last_out, effective_minutes, expected_minutes,
-           overtime_minutes, late_minutes, is_half_day, updated_at
+           overtime_minutes, late_minutes, early_leave_minutes, is_half_day, is_weekly_off, is_holiday, holiday_name, holiday_paid, week_of_month, updated_at
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW())
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, NOW())
          ON CONFLICT (tenant_id, employee_id, work_date)
          DO UPDATE SET
            shift_id = EXCLUDED.shift_id,
@@ -159,10 +165,16 @@ async function ingestPunch({ tenantId, deviceId, biometricPin, punchTime, punchT
            overtime_minutes = EXCLUDED.overtime_minutes,
            late_minutes = EXCLUDED.late_minutes,
            is_half_day = EXCLUDED.is_half_day,
+           is_weekly_off = EXCLUDED.is_weekly_off,
+           is_holiday = EXCLUDED.is_holiday,
+           holiday_name = EXCLUDED.holiday_name,
+           holiday_paid = EXCLUDED.holiday_paid,
+           week_of_month = EXCLUDED.week_of_month,
+           early_leave_minutes = EXCLUDED.early_leave_minutes,
            updated_at = NOW()
          RETURNING *`,
         [tenantId, employee.id, dateStr, employee.shift_id, evalResult.status, evalResult.firstIn, evalResult.lastOut,
-          evalResult.effectiveMinutes, evalResult.expectedMinutes, evalResult.overtimeMinutes, evalResult.lateMinutes, evalResult.isHalfDay]
+          evalResult.effectiveMinutes, evalResult.expectedMinutes, evalResult.overtimeMinutes, evalResult.lateMinutes, evalResult.earlyLeaveMinutes, evalResult.isHalfDay, evalResult.isWeeklyOff, evalResult.isHoliday, evalResult.holidayName, evalResult.holidayPaid, evalResult.weekOfMonth]
       );
       dailyRecord = attendanceUpsert.rows[0];
 

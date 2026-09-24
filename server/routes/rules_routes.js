@@ -1,115 +1,42 @@
-const express = require('express');
-const { query } = require('../config/database');
-const { verifyToken, requireRoles } = require('../middleware/auth');
-const { tenantContext } = require('../middleware/tenant_context');
-const { audit } = require('../services/audit_service');
+const express=require('express');
+const {query}=require('../config/database');
+const {verifyToken,requireRoles}=require('../middleware/auth');
+const {tenantContext}=require('../middleware/tenant_context');
+const {audit}=require('../services/audit_service');
+const router=express.Router();
+router.use(verifyToken,tenantContext);
 
-const router = express.Router();
-router.use(verifyToken, tenantContext);
-
-const RULES = [
-  { key:'holiday', name:'Holiday Policy', icon:'event', description:'Weekly off, paid holidays and public holiday handling.', fields:[
-    ['weeklyOff','Weekly off days','multiselect',['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday']],
-    ['paidHolidays','Paid public holidays','number',null],
-    ['sandwichRule','Sandwich rule','select',['Off','On']]
-  ]},
-  { key:'management', name:'Management Policy', icon:'admin_panel_settings', description:'Management-level employee rules and salary handling.', fields:[
-    ['managementNoDeduction','No salary deduction for management','toggle'],
-    ['managementAttendanceRequired','Attendance required for management','toggle']
-  ]},
-  { key:'break', name:'Break Policy', icon:'free_breakfast', description:'Break duration, multiple breaks and excess-break deductions.', fields:[
-    ['breakMinutes','Included break minutes per day','number'],
-    ['multipleBreaks','Allow multiple breaks','toggle'],
-    ['excessBreakDeduction','Deduct excess break time','toggle']
-  ]},
-  { key:'lateFine', name:'Hourly Pay / Late Coming / Early Going Fine', icon:'schedule', description:'Rules for late arrivals, early departures and time-based deductions.', fields:[
-    ['lateGraceMinutes','Late grace period (minutes)','number'],
-    ['lateFinePerHour','Late fine per hour (₹)','number'],
-    ['earlyFinePerHour','Early-going fine per hour (₹)','number'],
-    ['roundingMinutes','Time rounding (minutes)','number']
-  ]},
-  { key:'basic', name:'Basic Policy', icon:'rule', description:'Half-day, absent and attendance time-rounding rules.', fields:[
-    ['halfDayAfterMinutes','Half day after (effective minutes)','number'],
-    ['absentAfterMinutes','Absent after (effective minutes)','number'],
-    ['roundAttendance','Round attendance time','toggle']
-  ]},
-  { key:'overtime', name:'Overtime Policy', icon:'more_time', description:'Overtime eligibility, maximum hours and interval rules.', fields:[
-    ['enabled','Enable overtime','toggle'],
-    ['afterMinutes','Overtime starts after (minutes)','number'],
-    ['maxHours','Maximum overtime hours/day','number'],
-    ['rateMultiplier','Overtime pay multiplier','number']
-  ]},
-  { key:'leave', name:'Leave Policy', icon:'event_busy', description:'Rules for leave without request, rejected requests and deductions.', fields:[
-    ['deductWithoutRequest','Deduct leave without an approved request','toggle'],
-    ['deductRejectedRequest','Deduct leave when request is rejected','toggle'],
-    ['allowNegativeBalance','Allow negative leave balance','toggle']
-  ]},
-  { key:'compliance', name:'Compliance Policy', icon:'verified_user', description:'Company compliance and payroll-related controls.', fields:[
-    ['pfEnabled','PF enabled','toggle'],
-    ['esiEnabled','ESI enabled','toggle'],
-    ['ptEnabled','Professional tax enabled','toggle']
-  ]},
-  { key:'bonus', name:'Bonus Policy', icon:'payments', description:'Daily and monthly bonus rules.', fields:[
-    ['dailyBonus','Daily bonus (₹)','number'],
-    ['monthlyBonus','Monthly bonus (₹)','number'],
-    ['attendanceBonusRequired','Require full attendance','toggle']
-  ]},
-  { key:'marketWeek', name:'Market Week Day Policy', icon:'calendar_view_week', description:'Company working days and market week settings.', fields:[
-    ['workingDays','Working days/week','number'],
-    ['weekStart','Week starts on','select',['Sunday','Monday','Saturday']],
-    ['saturdayWorking','Saturday working','select',['Every Saturday','Alternate Saturday','Off']]
-  ]},
-  { key:'roster', name:'Roster / Shift Policy', icon:'calendar_month', description:'Shift rotation and roster rules.', fields:[
-    ['rotation','Shift rotation','select',['None','Weekly','15 Days','Monthly']],
-    ['autoAssign','Auto assign roster','toggle'],
-    ['advanceDays','Publish roster this many days ahead','number']
-  ]}
+const RULES=[
+ {key:'attendance',name:'Attendance Policy',icon:'schedule',description:'Late, early-leave, missing-punch and attendance thresholds.',fields:[
+  ['lateGraceMinutes','Late grace period (minutes)','number'],['earlyLeaveGraceMinutes','Early-leave grace period (minutes)','number'],['halfDayAfterMinutes','Half day after (effective minutes)','number'],['absentAfterMinutes','Absent after (effective minutes)','number'],['missingPunchDeduction','Deduct incomplete/missing punch day','toggle']]},
+ {key:'overtime',name:'Overtime Policy',icon:'more_time',description:'Configure overtime eligibility, rate and rounding.',fields:[
+  ['enabled','Enable overtime','toggle'],['rateMultiplier','Overtime pay multiplier','number'],['minimumMinutes','Minimum overtime minutes','number'],['roundingMinutes','Round overtime to minutes','number'],['normalDay','Overtime on normal working days','toggle'],['weeklyOff','Overtime on weekly-off days','toggle'],['holiday','Overtime on holidays','toggle'],['requiresApproval','Overtime requires approval','toggle']]},
+ {key:'salary',name:'Salary & Payroll Policy',icon:'payments',description:'Configure the salary-day basis and payroll deductions.',fields:[
+  ['salaryBasis','Salary calculation basis','select',['scheduled_days','fixed_days','calendar_days']],['fixedDays','Fixed salary days when selected','number'],['hoursPerDay','Base hours/day (0 = use Shift hours)','number'],['unpaidLeaveDeduction','Deduct unpaid leave','toggle'],['absenceDeduction','Deduct absence','toggle'],['halfDayDeduction','Deduct half day','toggle']]},
+ {key:'holiday',name:'Holiday Policy',icon:'event',description:'Company holiday defaults. Individual holiday dates are managed below.',fields:[
+  ['defaultPaid','New holidays are paid by default','toggle'],['defaultOvertime','Working on holidays counts as overtime','toggle']]},
+ {key:'leave',name:'Leave Policy',icon:'event_busy',description:'Rules for leave without request and negative balances.',fields:[
+  ['deductWithoutRequest','Deduct leave without an approved request','toggle'],['deductRejectedRequest','Deduct leave when request is rejected','toggle'],['allowNegativeBalance','Allow negative leave balance','toggle']]},
+ {key:'break',name:'Break Policy',icon:'free_breakfast',description:'Break duration and excess-break handling.',fields:[
+  ['breakMinutes','Included break minutes per day','number'],['multipleBreaks','Allow multiple breaks','toggle'],['excessBreakDeduction','Deduct excess break time','toggle']]},
+ {key:'compliance',name:'Compliance Policy',icon:'verified_user',description:'Company compliance and payroll controls.',fields:[
+  ['pfEnabled','PF enabled','toggle'],['esiEnabled','ESI enabled','toggle'],['ptEnabled','Professional tax enabled','toggle']]}
 ];
-
-const defaults = {
-  holiday:{weeklyOff:['Sunday'],paidHolidays:12,sandwichRule:'Off'},
-  management:{managementNoDeduction:false,managementAttendanceRequired:true},
-  break:{breakMinutes:60,multipleBreaks:true,excessBreakDeduction:true},
-  lateFine:{lateGraceMinutes:10,lateFinePerHour:0,earlyFinePerHour:0,roundingMinutes:15},
-  basic:{halfDayAfterMinutes:240,absentAfterMinutes:120,roundAttendance:false},
-  overtime:{enabled:true,afterMinutes:480,maxHours:4,rateMultiplier:1.5},
-  leave:{deductWithoutRequest:false,deductRejectedRequest:false,allowNegativeBalance:false},
-  compliance:{pfEnabled:false,esiEnabled:false,ptEnabled:false},
-  bonus:{dailyBonus:0,monthlyBonus:0,attendanceBonusRequired:false},
-  marketWeek:{workingDays:6,weekStart:'Monday',saturdayWorking:'Every Saturday'},
-  roster:{rotation:'None',autoAssign:false,advanceDays:7}
+const defaults={
+ attendance:{lateGraceMinutes:10,earlyLeaveGraceMinutes:0,halfDayAfterMinutes:240,absentAfterMinutes:120,missingPunchDeduction:true},
+ overtime:{enabled:true,rateMultiplier:1.5,minimumMinutes:0,roundingMinutes:1,normalDay:true,weeklyOff:true,holiday:true,requiresApproval:false},
+ salary:{salaryBasis:'scheduled_days',fixedDays:26,hoursPerDay:0,unpaidLeaveDeduction:true,absenceDeduction:true,halfDayDeduction:true},
+ holiday:{defaultPaid:true,defaultOvertime:true},leave:{deductWithoutRequest:false,deductRejectedRequest:false,allowNegativeBalance:false},
+ break:{breakMinutes:60,multipleBreaks:true,excessBreakDeduction:true},compliance:{pfEnabled:false,esiEnabled:false,ptEnabled:false}
 };
-
-router.get('/', async (req,res)=>{
-  try{
-    const rows=(await query('SELECT * FROM company_rules WHERE tenant_id=$1 ORDER BY rule_key',[req.tenantId])).rows;
-    const byKey=new Map(rows.map(r=>[r.rule_key,r]));
-    const rules=RULES.map(def=>({
-      key:def.key,name:def.name,icon:def.icon,description:def.description,
-      fields:def.fields.map(([key,label,type,options])=>({key,label,type,options})),
-      enabled:byKey.has(def.key)?byKey.get(def.key).enabled:true,
-      settings:{...defaults[def.key],...(byKey.get(def.key)?.settings||{})}
-    }));
-    res.json({rules});
-  }catch(e){console.error('[Rules List Error]',e);res.status(500).json({error:'Failed to load rules.'});}
-});
-
-router.put('/:key', requireRoles('owner'), async (req,res)=>{
-  const def=RULES.find(x=>x.key===req.params.key);
-  if(!def)return res.status(404).json({error:'Rule not found.'});
-  const settings=req.body?.settings && typeof req.body.settings==='object' ? req.body.settings : {};
-  const allowed=Object.fromEntries(def.fields.map(x=>[x[0],true]));
-  const clean={};
-  for(const [k,v] of Object.entries(settings)) if(allowed[k]) clean[k]=v;
-  const enabled=req.body?.enabled===undefined?true:Boolean(req.body.enabled);
-  try{
-    const r=await query(`INSERT INTO company_rules(tenant_id,rule_key,rule_name,description,enabled,settings)
-      VALUES($1,$2,$3,$4,$5,$6::jsonb)
-      ON CONFLICT(tenant_id,rule_key) DO UPDATE SET rule_name=EXCLUDED.rule_name,description=EXCLUDED.description,enabled=EXCLUDED.enabled,settings=EXCLUDED.settings,updated_at=NOW()
-      RETURNING *`,[req.tenantId,def.key,def.name,def.description,enabled,JSON.stringify(clean)]);
-    await audit({tenantId:req.tenantId,userId:req.user.id,action:'rule.updated',entityType:'company_rule',entityId:r.rows[0].id,metadata:{ruleKey:def.key},ipAddress:req.ip});
-    res.json({rule:{key:def.key,name:def.name,enabled:r.rows[0].enabled,settings:r.rows[0].settings}});
-  }catch(e){console.error('[Rule Update Error]',e);res.status(500).json({error:'Failed to save rule.'});}
-});
-
+function cleanRule(def,body){const settings=body?.settings&&typeof body.settings==='object'?body.settings:{};const allowed=new Map(def.fields.map(x=>[x[0],x[2]]));const clean={};for(const [k,t] of allowed){if(settings[k]===undefined)continue;if(t==='toggle')clean[k]=Boolean(settings[k]);else if(t==='number')clean[k]=Math.max(0,Number(settings[k])||0);else clean[k]=String(settings[k])}return clean}
+router.get('/',async(req,res)=>{try{const rows=(await query('SELECT * FROM company_rules WHERE tenant_id=$1 ORDER BY rule_key',[req.tenantId])).rows;const byKey=new Map(rows.map(r=>[r.rule_key,r]));const rules=RULES.map(d=>({key:d.key,name:d.name,icon:d.icon,description:d.description,fields:d.fields.map(([key,label,type,options])=>({key,label,type,options})),enabled:byKey.has(d.key)?byKey.get(d.key).enabled:true,settings:{...defaults[d.key],...(byKey.get(d.key)?.settings||{})}}));const shiftPolicies=(await query('SELECT id,name,schedule AS days,grace_period_minutes,created_at,updated_at FROM shifts WHERE tenant_id=$1 ORDER BY created_at ASC',[req.tenantId])).rows;const holidays=(await query('SELECT h.id,h.holiday_date,h.name,h.paid,h.overtime_enabled,h.branch_id,b.name AS branch_name FROM company_holidays h LEFT JOIN branches b ON b.id=h.branch_id WHERE h.tenant_id=$1 ORDER BY h.holiday_date ASC',[req.tenantId])).rows;res.json({rules,shiftPolicies,holidays})}catch(e){console.error('[Rules List Error]',e);res.status(500).json({error:'Failed to load rules.'})}});
+router.put('/:key',requireRoles('owner'),async(req,res,next)=>{if(req.params.key==='shift-policies')return next();const def=RULES.find(x=>x.key===req.params.key);if(!def)return res.status(404).json({error:'Rule not found.'});try{const clean=cleanRule(def,req.body);const enabled=req.body?.enabled===undefined?true:Boolean(req.body.enabled);const r=await query(`INSERT INTO company_rules(tenant_id,rule_key,rule_name,description,enabled,settings) VALUES($1,$2,$3,$4,$5,$6::jsonb) ON CONFLICT(tenant_id,rule_key) DO UPDATE SET rule_name=EXCLUDED.rule_name,description=EXCLUDED.description,enabled=EXCLUDED.enabled,settings=EXCLUDED.settings,updated_at=NOW() RETURNING *`,[req.tenantId,def.key,def.name,def.description,enabled,JSON.stringify(clean)]);await audit({tenantId:req.tenantId,userId:req.user.id,action:'rule.updated',entityType:'company_rule',entityId:r.rows[0].id,metadata:{ruleKey:def.key},ipAddress:req.ip});res.json({rule:{key:def.key,name:def.name,enabled:r.rows[0].enabled,settings:r.rows[0].settings}})}catch(e){console.error('[Rule Update Error]',e);res.status(500).json({error:'Failed to save rule.'})}});
+function validateDays(days){if(!days||typeof days!=='object'||Array.isArray(days))return 'Shift schedule is required.';const keys=['mon','tue','wed','thu','fri','sat','sun'];let working=0;for(const k of keys){const c=days[k]||{working:false};if(!c.working)continue;working++;if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(c.start||''))||!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(c.end||'')))return k+' needs valid HH:MM times.';if(c.start===c.end)return k+' start and end cannot be the same.';if(c.offWeeks!==undefined&&(!Array.isArray(c.offWeeks)||c.offWeeks.some(v=>![1,2,3,4].includes(Number(v)))))return k+' off weeks must be 1-4.'}return working?'': 'At least one working day is required.'}
+router.post('/shift-policies',requireRoles('owner'),async(req,res)=>{const name=String(req.body?.name||'').trim(),days=req.body?.days,grace=Number(req.body?.gracePeriodMinutes??10);if(!name)return res.status(400).json({error:'Shift Policy name is required.'});const err=validateDays(days);if(err)return res.status(400).json({error:err});if(!Number.isInteger(grace)||grace<0||grace>240)return res.status(400).json({error:'Grace period must be between 0 and 240 minutes.'});try{const d=await query('SELECT id FROM shifts WHERE tenant_id=$1 AND LOWER(name)=LOWER($2) LIMIT 1',[req.tenantId,name]);if(d.rows.length)return res.status(409).json({error:'A Shift Policy with this name already exists.'});const r=await query('INSERT INTO shifts(tenant_id,name,grace_period_minutes,schedule) VALUES($1,$2,$3,$4) RETURNING id,name,schedule AS days,grace_period_minutes',[req.tenantId,name,grace,JSON.stringify(days)]);await audit({tenantId:req.tenantId,userId:req.user.id,action:'shift_policy.created',entityType:'shift',entityId:r.rows[0].id,metadata:{name},ipAddress:req.ip});res.status(201).json({shiftPolicy:r.rows[0]})}catch(e){console.error('[Shift Policy Create Error]',e);res.status(500).json({error:'Failed to create Shift Policy.'})}});
+router.put('/shift-policies/:id',requireRoles('owner'),async(req,res)=>{const name=req.body?.name===undefined?null:String(req.body.name).trim(),days=req.body?.days,grace=req.body?.gracePeriodMinutes===undefined?null:Number(req.body.gracePeriodMinutes);if(name!==null&&!name)return res.status(400).json({error:'Shift name cannot be empty.'});if(days){const err=validateDays(days);if(err)return res.status(400).json({error:err})}if(grace!==null&&(!Number.isInteger(grace)||grace<0||grace>240))return res.status(400).json({error:'Grace period must be between 0 and 240 minutes.'});try{if(name){const d=await query('SELECT id FROM shifts WHERE tenant_id=$1 AND LOWER(name)=LOWER($2) AND id<>$3 LIMIT 1',[req.tenantId,name,req.params.id]);if(d.rows.length)return res.status(409).json({error:'A Shift Policy with this name already exists.'})}const r=await query('UPDATE shifts SET name=COALESCE($1,name),grace_period_minutes=COALESCE($2,grace_period_minutes),schedule=COALESCE($3,schedule),updated_at=NOW() WHERE id=$4 AND tenant_id=$5 RETURNING id,name,schedule AS days,grace_period_minutes',[name,grace,days?JSON.stringify(days):null,req.params.id,req.tenantId]);if(!r.rows.length)return res.status(404).json({error:'Shift Policy not found.'});await audit({tenantId:req.tenantId,userId:req.user.id,action:'shift_policy.updated',entityType:'shift',entityId:req.params.id,metadata:{name,daysChanged:Boolean(days)},ipAddress:req.ip});res.json({shiftPolicy:r.rows[0]})}catch(e){console.error('[Shift Policy Update Error]',e);res.status(500).json({error:'Failed to update Shift Policy.'})}});
+router.delete('/shift-policies/:id',requireRoles('owner'),async(req,res)=>{try{const u=await query('SELECT COUNT(*)::int AS count FROM employees WHERE tenant_id=$1 AND shift_id=$2',[req.tenantId,req.params.id]);if(Number(u.rows[0].count)>0)return res.status(400).json({error:String(u.rows[0].count)+' employee(s) are assigned to this Shift Policy. Reassign them first.'});const r=await query('DELETE FROM shifts WHERE tenant_id=$1 AND id=$2 RETURNING id',[req.tenantId,req.params.id]);if(!r.rows.length)return res.status(404).json({error:'Shift Policy not found.'});await audit({tenantId:req.tenantId,userId:req.user.id,action:'shift_policy.deleted',entityType:'shift',entityId:req.params.id,metadata:{},ipAddress:req.ip});res.status(204).end()}catch(e){console.error('[Shift Policy Delete Error]',e);res.status(500).json({error:'Failed to delete Shift Policy.'})}});
+router.post('/holidays',requireRoles('owner'),async(req,res)=>{const date=String(req.body?.holidayDate||'').trim(),name=String(req.body?.name||'').trim();if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!name)return res.status(400).json({error:'Valid holiday date and name are required.'});const paid=req.body?.paid===undefined?true:Boolean(req.body.paid),ot=req.body?.overtimeEnabled===undefined?true:Boolean(req.body.overtimeEnabled),branch=req.body?.branchId||null;try{const r=await query('INSERT INTO company_holidays(tenant_id,holiday_date,name,paid,overtime_enabled,branch_id,created_by) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *',[req.tenantId,date,name,paid,ot,branch,req.user.id]);await audit({tenantId:req.tenantId,userId:req.user.id,action:'holiday.created',entityType:'company_holiday',entityId:r.rows[0].id,metadata:{holidayDate:date,name,paid,overtimeEnabled:ot,branchId:branch},ipAddress:req.ip});res.status(201).json({holiday:r.rows[0]})}catch(e){if(e.code==='23505')return res.status(409).json({error:'A holiday already exists for this date and branch.'});res.status(500).json({error:'Failed to create holiday.'})}});
+router.put('/holidays/:id',requireRoles('owner'),async(req,res)=>{const date=req.body?.holidayDate===undefined?null:String(req.body.holidayDate),name=req.body?.name===undefined?null:String(req.body.name).trim(),paid=req.body?.paid===undefined?null:Boolean(req.body.paid),ot=req.body?.overtimeEnabled===undefined?null:Boolean(req.body.overtimeEnabled);try{const r=await query('UPDATE company_holidays SET holiday_date=COALESCE($1,holiday_date),name=COALESCE($2,name),paid=COALESCE($3,paid),overtime_enabled=COALESCE($4,overtime_enabled),updated_at=NOW() WHERE id=$5 AND tenant_id=$6 RETURNING *',[date,name,paid,ot,req.params.id,req.tenantId]);if(!r.rows.length)return res.status(404).json({error:'Holiday not found.'});res.json({holiday:r.rows[0]})}catch(e){if(e.code==='23505')return res.status(409).json({error:'A holiday already exists for this date and branch.'});res.status(500).json({error:'Failed to update holiday.'})}});
+router.delete('/holidays/:id',requireRoles('owner'),async(req,res)=>{try{const r=await query('DELETE FROM company_holidays WHERE id=$1 AND tenant_id=$2 RETURNING id',[req.params.id,req.tenantId]);if(!r.rows.length)return res.status(404).json({error:'Holiday not found.'});res.status(204).end()}catch(e){res.status(500).json({error:'Failed to delete holiday.'})}});
 module.exports=router;

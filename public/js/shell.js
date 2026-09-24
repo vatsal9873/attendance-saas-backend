@@ -4,7 +4,6 @@ const NAV_ITEMS = [
   { key: 'dashboard', label: 'Dashboard', icon: 'dashboard', href: 'dashboard.html' },
   { key: 'employees', label: 'Employees', icon: 'badge', href: 'employees.html' },
   { key: 'attendance', label: 'Attendance Records', icon: 'schedule', href: 'attendance.html' },
-  { key: 'shifts', label: 'Shifts', icon: 'calendar_month', href: 'shifts.html' },
   { key: 'devices', label: 'Devices', icon: 'fingerprint', href: 'devices.html' },
   { key: 'branches', label: 'Branches', icon: 'business', href: 'branches.html' },
   { key: 'leave', label: 'Leave Management', icon: 'event_busy', href: 'leave.html' },

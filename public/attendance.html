@@ -72,6 +72,8 @@ async function load(filter = 'all', date = selectedDate) {
     const activeBreak = activeBreakEmployees.has(employeeId);
     const firstIn = a.firstIn || a.first_in || '';
     const lastOut = a.lastOut || a.last_out || '';
+    const earlyLeave = Number(a.earlyLeaveMinutes ?? a.early_leave_minutes ?? 0);
+    const overtime = Number(a.overtimeMinutes ?? a.overtime_minutes ?? 0);
     const effectiveMinutes = Number(a.effectiveMinutes ?? a.effective_minutes ?? 0);
     const correctionRequested = Boolean(a.correctionRequested ?? a.correction_requested);
     const breakButton = showBreakControls && employeeId && firstIn && !lastOut && !['Absent','On Leave','Off'].includes(a.status)
@@ -88,11 +90,15 @@ async function load(filter = 'all', date = selectedDate) {
       <td class="py-3 px-4 text-sm text-slate-600">${esc(firstIn || '—')}</td>
       <td class="py-3 px-4 text-sm text-slate-600">${esc(lastOut || (a.note === 'Active shift' ? 'Active shift' : '—'))}</td>
       <td class="py-3 px-4 text-sm text-slate-600">${effectiveMinutes ? Math.floor(effectiveMinutes/60)+'h '+(effectiveMinutes%60)+'m' : '—'}</td>
+      <td class="py-3 px-4 text-sm text-orange-600">${earlyLeave ? earlyLeave+'m' : '—'}</td>
+      <td class="py-3 px-4 text-sm text-indigo-600">${overtime ? Math.floor(overtime/60)+'h '+(overtime%60)+'m' : '—'}</td>
       <td class="py-3 px-4"><span class="text-xs px-2 py-0.5 rounded-full ${statusColors[a.status] || 'bg-slate-100 text-slate-500'}">${esc(a.status)}</span>${(a.isHalfDay ?? a.is_half_day) ? ' <span class="text-[10px] text-amber-600 font-medium">½ day</span>' : ''}</td>
       <td class="py-3 px-4 text-right">
         ${breakButton}${breakButton && (correctionRequested || (!lastOut && a.status === 'Present')) ? '<span class="mx-2 text-slate-200">|</span>' : ''}${correctionRequested
           ? `<button onclick="approveCorrection('${a.id}')" class="text-xs text-indigo-600 font-medium">Approve Correction</button>`
           : (!lastOut && a.status === 'Present' ? `<button onclick="requestCorrection('${a.id}')" class="text-xs text-slate-500 font-medium">Fix missing out-punch</button>` : '')}
+        <button onclick="editAttendance('${a.id}','${esc(firstIn)}','${esc(lastOut)}')" class="text-xs text-indigo-600 font-medium ml-3">Edit</button>
+        <button onclick="showAttendanceHistory('${a.id}')" class="text-xs text-slate-500 font-medium ml-3">History</button>
       </td>
     </tr>`;
   }).join('');
@@ -117,9 +123,9 @@ async function load(filter = 'all', date = selectedDate) {
     <div class="bg-white border border-slate-200 rounded-xl overflow-hidden overflow-x-auto">
       <table class="w-full text-left">
         <thead class="bg-slate-50 text-xs uppercase text-slate-500">
-          <tr><th class="py-3 px-4">Employee</th><th class="py-3 px-4">Date</th><th class="py-3 px-4">First In</th><th class="py-3 px-4">Last Out</th><th class="py-3 px-4">Hours</th><th class="py-3 px-4">Status</th><th class="py-3 px-4">Actions</th></tr>
+          <tr><th class="py-3 px-4">Employee</th><th class="py-3 px-4">Date</th><th class="py-3 px-4">First In</th><th class="py-3 px-4">Last Out</th><th class="py-3 px-4">Hours</th><th class="py-3 px-4">Early Leave</th><th class="py-3 px-4">Overtime</th><th class="py-3 px-4">Status</th><th class="py-3 px-4">Actions</th></tr>
         </thead>
-        <tbody>${rows || '<tr><td colspan="7" class="py-6 text-center text-slate-400">No records match this filter.</td></tr>'}</tbody>
+        <tbody>${rows || '<tr><td colspan="9" class="py-6 text-center text-slate-400">No records match this filter.</td></tr>'}</tbody>
       </table>
     </div>
   `;
@@ -161,6 +167,8 @@ async function requestCorrection(id) {
 async function approveCorrection(id) { const btn=document.querySelector(`[onclick="approveCorrection('${id}')"]`);if(btn)UI.setBusy(btn,true,'Approving…');try { await Api.post(`/api/v1/attendance/${id}/approve-correction`, {}); UI.toast('Correction approved.'); load('all', selectedDate); } catch (err) { UI.toast(err.message, 'error'); }
 }
 
+async function editAttendance(id,currentIn,currentOut){const firstIn=prompt('Correct Punch In (HH:MM). Leave blank to keep current:',currentIn||'');if(firstIn===null)return;const lastOut=prompt('Correct Punch Out (HH:MM). Leave blank to keep current:',currentOut||'');if(lastOut===null)return;const reason=prompt('Reason for attendance correction:');if(!reason||!reason.trim()){UI.toast('Correction reason is required.','error');return}if((firstIn&&!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(firstIn))||(lastOut&&!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(lastOut))){UI.toast('Use HH:MM format.','error');return}try{await Api.post('/api/v1/attendance/'+id+'/manual-correction',{firstIn:firstIn||undefined,lastOut:lastOut||undefined,reason:reason.trim()});UI.toast('Attendance corrected and audit history saved.');await load('all',selectedDate)}catch(err){UI.toast(err.message,'error')}}
+async function showAttendanceHistory(id){try{const d=await Api.get('/api/v1/attendance/'+id+'/history');const items=(d.history||[]).map(h=>{const m=h.metadata||{};return '<div class="border-b border-slate-100 py-3"><div class="font-medium text-slate-800">'+esc(h.action)+'</div><div class="text-xs text-slate-500 mt-1">'+esc(h.changed_by_name||'System')+' · '+esc(new Date(h.created_at).toLocaleString('en-IN'))+'</div><div class="text-xs text-slate-600 mt-1">'+(m.originalFirstIn?'Punch In: '+esc(m.originalFirstIn)+' → '+esc(m.newFirstIn||'')+'<br>':'')+(m.originalOut?'Punch Out: '+esc(m.originalOut)+' → '+esc(m.newOut||m.proposedOut||'')+'<br>':'')+(m.reason?'Reason: '+esc(m.reason):'')+'</div></div>'}).join('');const root=document.createElement('div');root.className='fixed inset-0 bg-slate-950/45 z-50 p-4';root.innerHTML='<div class="bg-white rounded-2xl max-w-2xl mx-auto mt-8 max-h-[80vh] overflow-auto"><div class="p-5 border-b flex justify-between"><h2 class="text-lg font-bold">Attendance Change History</h2><button class="text-2xl" onclick="this.closest(\'.fixed\').remove()">×</button></div><div class="p-5">'+(items||'<p class="text-sm text-slate-400">No history.</p>')+'</div></div>';document.body.appendChild(root)}catch(err){UI.toast(err.message,'error')}}
 UI.run(() => load('all'));
 </script>
 </body>

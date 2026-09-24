@@ -16,6 +16,7 @@ function validateDays(days) {
   for (const key of keys) {
     const cfg = days[key];
     if (!cfg || cfg.working !== true) continue;
+    if (cfg.offWeeks !== undefined && (!Array.isArray(cfg.offWeeks) || cfg.offWeeks.some(v => ![1,2,3,4].includes(Number(v))))) return `${key} offWeeks must contain only 1, 2, 3 or 4.`;
     workingDays += 1;
     if (!TIME_RE.test(String(cfg.start || '')) || !TIME_RE.test(String(cfg.end || ''))) {
       return `${key} must have valid 24-hour start and end times (HH:MM).`;
@@ -66,7 +67,7 @@ router.get('/', async (req, res) => {
   }
 });
 
-router.post('/', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
+router.post('/', requireRoles('owner'), async (req, res) => {
   const { name, days, gracePeriodMinutes = 10 } = req.body || {};
   const cleanName = String(name || '').trim();
   if (!cleanName || !days) return res.status(400).json({ error: 'Shift name and schedule are required.' });
@@ -99,7 +100,7 @@ router.post('/', requireRoles('owner', 'admin', 'manager'), async (req, res) => 
   }
 });
 
-router.put('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
+router.put('/:id', requireRoles('owner'), async (req, res) => {
   const { name, days, gracePeriodMinutes } = req.body || {};
   const cleanName = name === undefined ? undefined : String(name).trim();
   if (cleanName !== undefined && !cleanName) return res.status(400).json({ error: 'Shift name cannot be empty.' });
@@ -137,7 +138,7 @@ router.put('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) =
   }
 });
 
-router.delete('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
+router.delete('/:id', requireRoles('owner'), async (req, res) => {
   try {
     const assignedRes = await query('SELECT COUNT(*)::int AS count FROM employees WHERE shift_id = $1 AND tenant_id = $2', [req.params.id, req.tenantId]);
     if (assignedRes.rows[0].count > 0) {

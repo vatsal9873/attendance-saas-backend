@@ -163,3 +163,28 @@ CREATE TABLE IF NOT EXISTS company_rules (
     CONSTRAINT unique_tenant_rule_key UNIQUE (tenant_id, rule_key)
 );
 CREATE INDEX IF NOT EXISTS idx_company_rules_tenant ON company_rules(tenant_id);
+
+
+-- Staffivo workforce rules upgrade: holiday calendar and richer attendance metrics.
+ALTER TABLE daily_attendance ADD COLUMN IF NOT EXISTS early_leave_minutes INT NOT NULL DEFAULT 0;
+ALTER TABLE daily_attendance ADD COLUMN IF NOT EXISTS is_weekly_off BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE daily_attendance ADD COLUMN IF NOT EXISTS is_holiday BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE daily_attendance ADD COLUMN IF NOT EXISTS holiday_name VARCHAR(255);
+ALTER TABLE daily_attendance ADD COLUMN IF NOT EXISTS holiday_paid BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE daily_attendance ADD COLUMN IF NOT EXISTS week_of_month INT;
+CREATE TABLE IF NOT EXISTS company_holidays (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    holiday_date DATE NOT NULL,
+    name VARCHAR(255) NOT NULL,
+    paid BOOLEAN NOT NULL DEFAULT TRUE,
+    overtime_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    branch_id UUID REFERENCES branches(id) ON DELETE CASCADE,
+    created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT unique_tenant_holiday_date_branch UNIQUE (tenant_id, holiday_date, branch_id)
+);
+CREATE INDEX IF NOT EXISTS idx_company_holidays_tenant_date ON company_holidays(tenant_id, holiday_date);
+CREATE UNIQUE INDEX IF NOT EXISTS unique_global_company_holiday_date ON company_holidays(tenant_id, holiday_date) WHERE branch_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS unique_branch_company_holiday_date ON company_holidays(tenant_id, branch_id, holiday_date) WHERE branch_id IS NOT NULL;

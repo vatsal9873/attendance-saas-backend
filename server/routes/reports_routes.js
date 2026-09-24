@@ -22,12 +22,18 @@ async function computeSummaryRows(tenantId, { start, end, department }) {
 
   return employeesRes.rows.map(emp => {
     const empAttendance = attendanceRes.rows.filter(a => a.employee_id === emp.id);
-    const totalMinutes = empAttendance.reduce((s, a) => s + (a.effective_minutes || 0), 0);
+    const totalMinutes = empAttendance.reduce((s, a) => s + Number(a.effective_minutes || 0), 0);
+    const totalOvertimeMinutes = empAttendance.reduce((s,a)=>s+Number(a.overtime_minutes||0),0);
+    const totalLateMinutes = empAttendance.reduce((s,a)=>s+Number(a.late_minutes||0),0);
+    const totalEarlyLeaveMinutes = empAttendance.reduce((s,a)=>s+Number(a.early_leave_minutes||0),0);
     return {
       employeeName: emp.name, empCode: emp.emp_code, department: emp.department,
       daysPresent: empAttendance.filter(a => a.status === 'Present' || a.status === 'Late' || a.status === 'Half Day').length,
       daysAbsent: empAttendance.filter(a => a.status === 'Absent').length,
       daysLate: empAttendance.filter(a => a.status === 'Late').length,
+      lateMinutes: totalLateMinutes,
+      earlyLeaveMinutes: totalEarlyLeaveMinutes,
+      overtimeHours: Math.round((totalOvertimeMinutes / 60) * 100) / 100,
       daysLeave: empAttendance.filter(a => a.status === 'On Leave').length,
       totalHours: Math.round((totalMinutes / 60) * 10) / 10,
     };
@@ -47,8 +53,8 @@ router.get('/summary', async (req, res) => {
 router.get('/export.csv', async (req, res) => {
   try {
     const rows = await computeSummaryRows(req.tenantId, req.query);
-    const header = 'Employee,Emp Code,Department,Days Present,Days Absent,Days Late,Total Hours\n';
-    const lines = rows.map(r => [r.employeeName, r.empCode, r.department, r.daysPresent, r.daysAbsent, r.daysLate, r.totalHours].join(','));
+    const header = 'Employee,Emp Code,Department,Days Present,Days Absent,Days Late,Late Minutes,Early Leave Minutes,Overtime Hours,Total Hours\n';
+    const lines = rows.map(r => [r.employeeName, r.empCode, r.department, r.daysPresent, r.daysAbsent, r.daysLate, r.lateMinutes, r.earlyLeaveMinutes, r.overtimeHours, r.totalHours].join(','));
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader('Content-Disposition', 'attachment; filename="attendance_report.csv"');
     res.send(header + lines.join('\n'));
