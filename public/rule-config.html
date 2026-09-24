@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Configure Rule — Staffivo</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/staffivo-modern.css">
+</head>
+<body data-page="rules" class="bg-slate-50">
+<div id="app-shell"></div>
+<script src="js/api.js"></script><script src="js/ui.js"></script><script src="js/shell.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const esc=v=>window.UI?UI.escapeHtml(v):String(v??'');
+let current=null;
+
+function fieldHtml(f,val){
+  const [key,label,type,opts]=f;
+  if(type==='toggle')return '<label class="flex items-center justify-between gap-4 p-4 rounded-xl border border-slate-200 bg-slate-50"><span><span class="block text-sm font-semibold text-slate-800">'+esc(label)+'</span><span class="block text-xs text-slate-500 mt-1">Enable this control for the company.</span></span><input name="'+esc(key)+'" type="checkbox" '+(val?'checked':'')+' class="w-5 h-5 accent-blue-600"></label>';
+  if(type==='multiselect')return '<div><label class="block text-sm font-semibold text-slate-800 mb-2">'+esc(label)+'</label><div class="grid grid-cols-2 sm:grid-cols-4 gap-2">'+opts.map(o=>'<label class="flex items-center gap-2 border border-slate-200 rounded-lg px-3 py-2 text-sm"><input name="'+esc(key)+'" type="checkbox" value="'+esc(o)+'" '+(Array.isArray(val)&&val.includes(o)?'checked':'')+' class="accent-blue-600">'+esc(o)+'</label>').join('')+'</div></div>';
+  if(type==='select')return '<label class="block"><span class="block text-sm font-semibold text-slate-800 mb-2">'+esc(label)+'</span><select name="'+esc(key)+'" class="w-full h-11 px-3 border border-slate-300 rounded-xl text-sm bg-white">'+opts.map(o=>'<option value="'+esc(o)+'" '+(String(val)===String(o)?'selected':'')+'>'+esc(o)+'</option>').join('')+'</select></label>';
+  if(type==='date')return '<label class="block"><span class="block text-sm font-semibold text-slate-800 mb-2">'+esc(label)+'</span><input name="'+esc(key)+'" type="date" value="'+esc(val||'')+'" class="w-full h-11 px-3 border border-slate-300 rounded-xl text-sm"></label>';
+  return '<label class="block"><span class="block text-sm font-semibold text-slate-800 mb-2">'+esc(label)+'</span><input name="'+esc(key)+'" type="number" min="0" step="0.5" value="'+esc(val??0)+'" class="w-full h-11 px-3 border border-slate-300 rounded-xl text-sm"></label>';
+}
+
+async function load(){
+  const me=Api.user()||await Api.ensureSession();
+  if(!me||me.role!=='Owner'){
+    $('page-content').innerHTML='<div class="bg-white border border-red-200 rounded-2xl p-7"><h1 class="text-xl font-bold">Owner access required</h1><p class="text-sm text-slate-500 mt-2">Company rules can only be changed by the Owner.</p></div>';
+    return;
+  }
+  const key=new URLSearchParams(location.search).get('rule');
+  if(!key){
+    location.replace('/rules.html');
+    return;
+  }
+  const data=await Api.get('/api/v1/rules');
+  current=(data.rules||[]).find(r=>r.key===key);
+  if(!current){
+    $('page-content').innerHTML='<div class="bg-white border border-red-200 rounded-2xl p-7"><h1 class="text-xl font-bold">Rule not found</h1><a class="sf-primary-btn mt-4" href="/rules.html">Back to Rules</a></div>';
+    return;
+  }
+  document.title='Configure '+current.name+' — Staffivo';
+  $('page-content').innerHTML='<div class="sf-titlebar"><div><a href="/rules.html" class="text-sm text-blue-600 inline-flex items-center gap-1 mb-2"><span class="material-symbols-outlined text-[16px]">arrow_back</span>Back to Rules</a><h1 class="sf-page-title">'+esc(current.name)+'</h1><p>'+esc(current.description)+'</p></div></div>'+
+    '<div class="bg-white border border-slate-200 rounded-2xl p-5 md:p-6 max-w-3xl"><form id="rule-config-form" class="space-y-5">'+
+    '<label class="flex items-center justify-between p-4 border border-slate-200 rounded-xl bg-slate-50"><span><span class="block font-semibold text-sm">Rule enabled</span><span class="text-xs text-slate-500">Turn this rule off without deleting its settings.</span></span><input name="__enabled" type="checkbox" '+(current.enabled?'checked':'')+' class="w-5 h-5 accent-blue-600"></label>'+
+    current.fields.map(x=>fieldHtml(x,current.settings[x[0]])).join('')+
+    '<div class="flex justify-end gap-2 pt-3 border-t border-slate-100"><a href="/rules.html" class="sf-secondary-btn">Cancel</a><button class="sf-primary-btn" type="submit">Save Rule</button></div></form></div>';
+  $('rule-config-form').onsubmit=save;
+}
+
+async function save(e){
+  e.preventDefault();
+  const f=e.target,settings={};
+  for(const x of current.fields){
+    const [k,,type]=x;
+    if(type==='toggle')settings[k]=f.elements[k].checked;
+    else if(type==='multiselect')settings[k]=[...f.querySelectorAll('input[name="'+k+'"]:checked')].map(i=>i.value);
+    else if(type==='number')settings[k]=Number(f.elements[k].value||0);
+    else settings[k]=f.elements[k].value;
+  }
+  const btn=e.submitter;UI.setBusy(btn,true,'Saving…');
+  try{
+    const reason=prompt('Optional change reason:','Policy updated');
+    await Api.put('/api/v1/rules/'+encodeURIComponent(current.key),{enabled:f.elements.__enabled.checked,settings,reason});
+    UI.toast(current.name+' saved.');
+    setTimeout(()=>location.href='/rules.html',300);
+  }catch(err){UI.toast(err.message,'error')}
+  finally{UI.setBusy(btn,false)}
+}
+
+load().catch(e=>$('page-content').innerHTML='<div class="bg-white border border-red-200 rounded-2xl p-6 text-red-600">'+esc(e.message)+'</div>');
+</script></body></html>
