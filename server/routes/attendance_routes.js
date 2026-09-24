@@ -6,6 +6,7 @@ const { ingestPunch } = require('../services/device_service');
 const { getISTDateStr, formatISTTime, getISTMinutesOfDay } = require('../utils/istTime');
 const { audit } = require('../services/audit_service');
 const { evaluateDayAttendance, ensureDailyAttendanceForDate } = require('../services/attendance_service');
+const { getRulesForDate } = require('../services/rules_service');
 
 function monthRange(month) {
   if (!/^\d{4}-\d{2}$/.test(String(month || ''))) throw new Error('Invalid month.');
@@ -51,7 +52,7 @@ router.get('/', async (req, res) => {
   if (filter === 'issues') { params.push(getISTDateStr()); conditions.push(`(a.status = 'Absent' OR (a.status IN ('Present','Late','Half Day') AND a.last_out IS NULL AND a.work_date < $${params.length}))`); }
 
   try {
-    const result = await query(`SELECT a.*, e.name AS employee_name, e.emp_code, e.department FROM daily_attendance a JOIN employees e ON e.id = a.employee_id WHERE ${conditions.join(' AND ')} ORDER BY a.work_date DESC LIMIT 500`, params);
+    const result = await query(`SELECT a.*, e.name AS employee_name, e.emp_code, e.department, COALESCE(oa.status,'Pending') AS overtime_approval_status FROM daily_attendance a JOIN employees e ON e.id = a.employee_id LEFT JOIN overtime_approvals oa ON oa.tenant_id=a.tenant_id AND oa.employee_id=a.employee_id AND oa.work_date=a.work_date WHERE ${conditions.join(' AND ')} ORDER BY a.work_date DESC LIMIT 500`, params);
     const attendance = result.rows.map(r => ({ ...r, first_in: formatISTTime(r.first_in), last_out: formatISTTime(r.last_out), date: r.work_date instanceof Date ? r.work_date.toISOString().slice(0, 10) : String(r.work_date).slice(0, 10), employee: { name: r.employee_name, empCode: r.emp_code, department: r.department } }));
     res.json({ attendance, total: attendance.length });
   } catch (err) { console.error('[List Attendance Error]', err); res.status(500).json({ error: 'Failed to fetch attendance.' }); }
@@ -70,9 +71,9 @@ router.post('/:id/manual-correction', requireRoles('owner','admin','manager'), a
     const toDateTime=(value,base)=>{if(!value)return null;const dt=new Date(base+'T'+value+':00+05:30');if(Number.isNaN(dt.getTime()))throw new Error('Invalid correction time.');return dt.toISOString()};
     const newIn=firstIn===undefined?record.first_in:toDateTime(firstIn,workDate);const newOut=lastOut===undefined?record.last_out:toDateTime(lastOut,workDate);
     if(newIn&&newOut&&new Date(newOut)<=new Date(newIn))return res.status(400).json({error:'Punch Out must be after Punch In.'});
-    const schedule=typeof record.schedule==='string'?JSON.parse(record.schedule):(record.schedule||{});const holidayRes=await query('SELECT id,name,paid,overtime_enabled FROM company_holidays WHERE tenant_id=$1 AND holiday_date=$2::date AND (branch_id IS NULL OR branch_id=$3) ORDER BY branch_id NULLS LAST LIMIT 1',[req.tenantId,workDate,record.branch_id||null]);const attendanceRuleRes=await query("SELECT settings FROM company_rules WHERE tenant_id=$1 AND rule_key='attendance' LIMIT 1",[req.tenantId]);const settings=attendanceRuleRes.rows[0]?.settings||{};
-    const evaluated=require('../services/attendance_service').evaluateDayAttendance({schedule,grace_period_minutes:record.grace_period_minutes||10,early_leave_grace_minutes:Number(settings.earlyLeaveGraceMinutes||0)},[{punch_time:newIn,punch_type:'in'},{punch_time:newOut,punch_type:'out'}].filter(x=>x.punch_time),workDate,{holiday:holidayRes.rows[0]||null});
-    const upd=await query(`UPDATE daily_attendance SET first_in=$1,last_out=$2,status=$3,effective_minutes=$4,expected_minutes=$5,overtime_minutes=$6,late_minutes=$7,early_leave_minutes=$8,is_half_day=$9,is_weekly_off=$10,is_holiday=$11,holiday_name=$12,holiday_paid=$13,week_of_month=$14,correction_requested=FALSE,correction_reviewed_by=$15,correction_reviewed_at=NOW(),correction_reason=$16,updated_at=NOW() WHERE id=$17 AND tenant_id=$18 RETURNING *`,[newIn,newOut,evaluated.status,evaluated.effectiveMinutes,evaluated.expectedMinutes,evaluated.overtimeMinutes,evaluated.lateMinutes,evaluated.earlyLeaveMinutes,evaluated.isHalfDay,evaluated.isWeeklyOff,evaluated.isHoliday,evaluated.holidayName,evaluated.holidayPaid,evaluated.weekOfMonth,req.user.id,String(reason).trim(),req.params.id,req.tenantId]);
+    const schedule=typeof record.schedule==='string'?JSON.parse(record.schedule):(record.schedule||{});const holidayRes=await query('SELECT id,name,paid,overtime_enabled FROM company_holidays WHERE tenant_id=$1 AND holiday_date=$2::date AND (branch_id IS NULL OR branch_id=$3) ORDER BY branch_id NULLS LAST LIMIT 1',[req.tenantId,workDate,record.branch_id||null]);const rules=await getRulesForDate(req.tenantId,['attendance','break'],workDate);const settings=rules.attendance?.settings||{};const breakSettings=rules.break?.settings||{};
+    const breakRes=await query('SELECT started_at,ended_at FROM attendance_breaks WHERE tenant_id=$1 AND employee_id=$2 AND work_date=$3::date ORDER BY started_at ASC',[req.tenantId,record.employee_id,workDate]);const breakSummary=require('../services/attendance_service').summarizeBreaks(breakRes.rows,breakSettings);const evaluated=require('../services/attendance_service').evaluateDayAttendance({schedule,grace_period_minutes:record.grace_period_minutes||10,early_leave_grace_minutes:Number(settings.earlyLeaveGraceMinutes||10)},[{punch_time:newIn,punch_type:'in'},{punch_time:newOut,punch_type:'out'}].filter(x=>x.punch_time),workDate,{holiday:holidayRes.rows[0]||null,breakSummary,breakRows:breakRes.rows},settings,breakSettings);
+    const upd=await query(`UPDATE daily_attendance SET first_in=$1,last_out=$2,status=$3,effective_minutes=$4,expected_minutes=$5,overtime_minutes=$6,late_minutes=$7,early_leave_minutes=$8,is_half_day=$9,is_weekly_off=$10,is_holiday=$11,holiday_name=$12,holiday_paid=$13,week_of_month=$14,correction_requested=FALSE,correction_reviewed_by=$15,correction_reviewed_at=NOW(),correction_reason=$16,break_minutes=$17,excess_break_minutes=$18,open_break=$19,updated_at=NOW() WHERE id=$20 AND tenant_id=$21 RETURNING *`,[newIn,newOut,evaluated.status,evaluated.effectiveMinutes,evaluated.expectedMinutes,evaluated.overtimeMinutes,evaluated.lateMinutes,evaluated.earlyLeaveMinutes,evaluated.isHalfDay,evaluated.isWeeklyOff,evaluated.isHoliday,evaluated.holidayName,evaluated.holidayPaid,evaluated.weekOfMonth,req.user.id,String(reason).trim(),evaluated.breakMinutes,evaluated.excessBreakMinutes,evaluated.openBreak,req.params.id,req.tenantId]);
     await audit({tenantId:req.tenantId,userId:req.user.id,action:'attendance.manual_correction',entityType:'attendance',entityId:req.params.id,metadata:{originalFirstIn:record.first_in,originalLastOut:record.last_out,newFirstIn:newIn,newLastOut:newOut,reason:String(reason).trim(),changedBy:req.user.id,changedAt:new Date().toISOString()},ipAddress:req.ip});
     res.json({attendance:upd.rows[0]});
   }catch(err){console.error('[Manual Attendance Correction Error]',err);res.status(400).json({error:err.message||'Failed to correct attendance.'})}
@@ -98,8 +99,8 @@ router.post('/:id/correction', requireRoles('owner', 'admin', 'manager'), async 
 router.post('/:id/approve-correction', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
   try {
     const existing = await query(
-      `SELECT a.*,s.schedule,s.grace_period_minutes
-       FROM daily_attendance a LEFT JOIN shifts s ON s.id=a.shift_id
+      `SELECT a.*,s.schedule,s.grace_period_minutes,e.branch_id
+       FROM daily_attendance a LEFT JOIN shifts s ON s.id=a.shift_id JOIN employees e ON e.id=a.employee_id
        WHERE a.id = $1 AND a.tenant_id = $2`,
       [req.params.id, req.tenantId]
     );
@@ -112,25 +113,26 @@ router.post('/:id/approve-correction', requireRoles('owner', 'admin', 'manager')
     if (record.first_in && proposedOut <= new Date(record.first_in)) return res.status(400).json({ error: 'Proposed checkout must be after check-in.' });
 
     const schedule = typeof record.schedule === 'string' ? JSON.parse(record.schedule) : (record.schedule || {});
-    const evaluated = evaluateDayAttendance(
+    const rules=await getRulesForDate(req.tenantId,['attendance','break'],record.work_date);const attendanceSettings=rules.attendance?.settings||{};const breakSettings=rules.break?.settings||{};const breakRes=await query('SELECT started_at,ended_at FROM attendance_breaks WHERE tenant_id=$1 AND employee_id=$2 AND work_date=$3::date ORDER BY started_at ASC',[req.tenantId,record.employee_id,record.work_date]);const breakSummary=require('../services/attendance_service').summarizeBreaks(breakRes.rows,breakSettings);const holidayRes=await query('SELECT id,name,paid,overtime_enabled FROM company_holidays WHERE tenant_id=$1 AND holiday_date=$2::date AND (branch_id IS NULL OR branch_id=$3) ORDER BY branch_id NULLS LAST LIMIT 1',[req.tenantId,record.work_date,record.branch_id||null]);const evaluated = evaluateDayAttendance(
       { schedule, grace_period_minutes: record.grace_period_minutes || 10 },
       [
         { punch_time: record.first_in, punch_type: 'in' },
         { punch_time: proposedOut.toISOString(), punch_type: 'out' }
       ].filter(p => p.punch_time),
-      record.work_date instanceof Date ? record.work_date.toISOString().slice(0, 10) : String(record.work_date).slice(0, 10)
+      record.work_date instanceof Date ? record.work_date.toISOString().slice(0, 10) : String(record.work_date).slice(0, 10),
+      {holiday:holidayRes.rows[0]||null,breakSummary,breakRows:breakRes.rows},attendanceSettings,breakSettings
     );
 
     const result = await query(
       `UPDATE daily_attendance SET
         status = $1, first_in = COALESCE(first_in,$2), last_out = $3,
         effective_minutes = $4, expected_minutes = $5, overtime_minutes = $6, late_minutes = $7, early_leave_minutes = $8,
-        is_half_day = $9, correction_requested = FALSE, correction_reviewed_by = $10,
+        is_half_day = $9, break_minutes=$10, excess_break_minutes=$11, open_break=$12, correction_requested = FALSE, correction_reviewed_by = $13,
         correction_reviewed_at = NOW(), updated_at = NOW()
-       WHERE id = $11 AND tenant_id = $12 AND correction_requested = TRUE RETURNING *`,
+       WHERE id = $14 AND tenant_id = $15 AND correction_requested = TRUE RETURNING *`,
       [
         evaluated.status, record.first_in || null, proposedOut, evaluated.effectiveMinutes, evaluated.expectedMinutes,
-        evaluated.overtimeMinutes, evaluated.lateMinutes, evaluated.earlyLeaveMinutes, evaluated.isHalfDay, req.user.id, req.params.id, req.tenantId
+        evaluated.overtimeMinutes, evaluated.lateMinutes, evaluated.earlyLeaveMinutes, evaluated.isHalfDay, evaluated.breakMinutes, evaluated.excessBreakMinutes, evaluated.openBreak, req.user.id, req.params.id, req.tenantId
       ]
     );
     if (!result.rows.length) return res.status(409).json({ error: 'Correction was already processed. Refresh and try again.' });
@@ -231,11 +233,17 @@ router.post('/break/start', requireRoles('owner', 'admin', 'manager'), async (re
     if (!employee.first_in || employee.last_out) return res.status(400).json({ error: 'Employee must have an active attendance session before starting a break.' });
     if (['Absent', 'On Leave', 'Off'].includes(employee.attendance_status)) return res.status(400).json({ error: 'Employee is not currently present.' });
 
+    const ruleRow=await query("SELECT settings FROM company_rules WHERE tenant_id=$1 AND rule_key='break' LIMIT 1",[req.tenantId]);
+    const breakSettings=ruleRow.rows[0]?.settings||{};
     const existing = await query(
       'SELECT id FROM attendance_breaks WHERE tenant_id = $1 AND employee_id = $2 AND ended_at IS NULL LIMIT 1',
       [req.tenantId, employeeId]
     );
     if (existing.rows.length) return res.status(409).json({ error: 'Employee is already on break.' });
+    if(breakSettings.multipleBreaks===false){
+      const used=await query('SELECT id FROM attendance_breaks WHERE tenant_id=$1 AND employee_id=$2 AND work_date=$3::date LIMIT 1',[req.tenantId,employeeId,dateStr]);
+      if(used.rows.length)return res.status(409).json({error:'Multiple breaks are disabled by the Break Policy.'});
+    }
 
     const result = await query(
       `INSERT INTO attendance_breaks (tenant_id, employee_id, work_date, started_at, started_by)
@@ -290,6 +298,52 @@ router.post('/break/end', requireRoles('owner', 'admin', 'manager'), async (req,
     console.error('[End Break Error]', err);
     res.status(500).json({ error: 'Failed to end break.' });
   }
+});
+
+
+router.get('/breaks', async (req,res)=>{
+  const dateStr=String(req.query.date||getISTDateStr());
+  const employeeId=req.query.employeeId?String(req.query.employeeId):null;
+  if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(dateStr))return res.status(400).json({error:'Invalid date.'});
+  try{
+    const params=[req.tenantId,dateStr];let where='b.tenant_id=$1 AND b.work_date=$2::date';
+    if(employeeId){params.push(employeeId);where+=' AND b.employee_id=$3';}
+    const r=await query(`SELECT b.*,e.name AS employee_name,e.emp_code
+      FROM attendance_breaks b JOIN employees e ON e.id=b.employee_id
+      WHERE ${where} ORDER BY b.work_date DESC,b.started_at ASC`,params);
+    res.json({breaks:r.rows});
+  }catch(err){console.error('[Break History Error]',err);res.status(500).json({error:'Failed to fetch break history.'})}
+});
+
+router.put('/breaks/:id', requireRoles('owner','admin','manager'), async(req,res)=>{
+  const endedAt=String(req.body?.endedAt||'').trim(),reason=String(req.body?.reason||'').trim();
+  if(!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(endedAt))return res.status(400).json({error:'endedAt must be HH:MM.'});
+  if(!reason)return res.status(400).json({error:'A correction reason is required.'});
+  try{
+    const r=await query('SELECT * FROM attendance_breaks WHERE id=$1 AND tenant_id=$2',[req.params.id,req.tenantId]);
+    if(!r.rows.length)return res.status(404).json({error:'Break not found.'});
+    const row=r.rows[0],workDate=row.work_date instanceof Date?row.work_date.toISOString().slice(0,10):String(row.work_date).slice(0,10);
+    const ended=new Date(workDate+'T'+endedAt+':00+05:30');
+    if(Number.isNaN(ended.getTime())||ended<=new Date(row.started_at))return res.status(400).json({error:'Break end must be after its start.'});
+    const upd=await query('UPDATE attendance_breaks SET ended_at=$1,ended_by=$2 WHERE id=$3 AND tenant_id=$4 RETURNING *',[ended.toISOString(),req.user.id,req.params.id,req.tenantId]);
+    await audit({tenantId:req.tenantId,userId:req.user.id,action:'attendance.break_corrected',entityType:'attendance_break',entityId:req.params.id,metadata:{originalEndedAt:row.ended_at,newEndedAt:ended.toISOString(),reason,changedAt:new Date().toISOString()},ipAddress:req.ip});
+    await ensureDailyAttendanceForDate(req.tenantId,workDate);
+    res.json({break:upd.rows[0]});
+  }catch(err){console.error('[Break Correction Error]',err);res.status(400).json({error:err.message||'Failed to correct break.'})}
+});
+
+router.post('/overtime/:id/approve', requireRoles('owner','admin','manager'), async(req,res)=>{
+  try{
+    const r=await query('SELECT a.*,e.name AS employee_name FROM daily_attendance a JOIN employees e ON e.id=a.employee_id WHERE a.id=$1 AND a.tenant_id=$2',[req.params.id,req.tenantId]);
+    if(!r.rows.length)return res.status(404).json({error:'Attendance record not found.'});
+    const row=r.rows[0];const minutes=Number(row.overtime_minutes||0);
+    const updated=await query(`INSERT INTO overtime_approvals(tenant_id,employee_id,work_date,overtime_minutes,status,reason,approved_by,approved_at,updated_at)
+      VALUES($1,$2,$3,$4,'Approved',$5,$6,NOW(),NOW())
+      ON CONFLICT(tenant_id,employee_id,work_date) DO UPDATE SET overtime_minutes=$4,status='Approved',reason=$5,approved_by=$6,approved_at=NOW(),updated_at=NOW()
+      RETURNING *`,[req.tenantId,row.employee_id,row.work_date,minutes,String(req.body?.reason||'Approved by manager').slice(0,500),req.user.id]);
+    await audit({tenantId:req.tenantId,userId:req.user.id,action:'overtime.approved',entityType:'attendance',entityId:row.id,metadata:{workDate:row.work_date,overtimeMinutes:minutes},ipAddress:req.ip});
+    res.json({approval:updated.rows[0]});
+  }catch(err){console.error('[Overtime Approval Error]',err);res.status(500).json({error:'Failed to approve overtime.'})}
 });
 
 module.exports = router;
