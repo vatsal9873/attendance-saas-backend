@@ -7,7 +7,6 @@ const NAV_ITEMS = [
   { key: 'devices', label: 'Devices', icon: 'fingerprint', href: 'devices.html' },
   { key: 'branches', label: 'Branches', icon: 'business', href: 'branches.html' },
   { key: 'leave', label: 'Leave Management', icon: 'event_busy', href: 'leave.html' },
-  { key: 'leave-settings', label: 'Leave Settings', icon: 'tune', href: 'leave-settings.html', ownerOnly: true },
   { key: 'rules', label: 'Rules', icon: 'rule', href: 'rules.html', ownerOnly: true },
   { key: 'reports', label: 'Reports', icon: 'assessment', href: 'reports.html' },
   { key: 'payroll', label: 'Payroll', icon: 'payments', href: 'payroll.html' },
