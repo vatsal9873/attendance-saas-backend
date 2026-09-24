@@ -186,3 +186,5 @@ CREATE TABLE IF NOT EXISTS company_holidays (
     CONSTRAINT unique_tenant_holiday_date_branch UNIQUE (tenant_id, holiday_date, branch_id)
 );
 CREATE INDEX IF NOT EXISTS idx_company_holidays_tenant_date ON company_holidays(tenant_id, holiday_date);
+CREATE UNIQUE INDEX IF NOT EXISTS unique_global_company_holiday_date ON company_holidays(tenant_id, holiday_date) WHERE branch_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS unique_branch_company_holiday_date ON company_holidays(tenant_id, branch_id, holiday_date) WHERE branch_id IS NOT NULL;
