@@ -125,9 +125,9 @@ router.post('/:id/approve-correction', requireRoles('owner', 'admin', 'manager')
       `UPDATE daily_attendance SET
         status = $1, first_in = COALESCE(first_in,$2), last_out = $3,
         effective_minutes = $4, expected_minutes = $5, overtime_minutes = $6, late_minutes = $7, early_leave_minutes = $8,
-        is_half_day = $9, correction_requested = FALSE, correction_reviewed_by = $9,
+        is_half_day = $9, correction_requested = FALSE, correction_reviewed_by = $10,
         correction_reviewed_at = NOW(), updated_at = NOW()
-       WHERE id = $10 AND tenant_id = $11 AND correction_requested = TRUE RETURNING *`,
+       WHERE id = $11 AND tenant_id = $12 AND correction_requested = TRUE RETURNING *`,
       [
         evaluated.status, record.first_in || null, proposedOut, evaluated.effectiveMinutes, evaluated.expectedMinutes,
         evaluated.overtimeMinutes, evaluated.lateMinutes, evaluated.earlyLeaveMinutes, evaluated.isHalfDay, req.user.id, req.params.id, req.tenantId
