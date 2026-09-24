@@ -106,7 +106,7 @@ function computeRow(emp, attendance, leaves, effectiveDates, holidays, payrollRu
   }
   overtimeMinutes=roundOvertimeMinutes(overtimeMinutes,overtimeRules.roundingMinutes);
   const basis=payrollRules.salaryBasis;const denominator=basis==='fixed_days'?Math.max(1,payrollRules.fixedDays||26):basis==='calendar_days'?Math.max(1,effectiveDates.length):Math.max(1,scheduledDays.length);
-  const perDay=Number(emp.base_salary)/denominator;const hourly=perDay/Math.max(1,payrollRules.hoursPerDay||8);
+  const perDay=Number(emp.base_salary)/denominator;const avgShiftMinutes=scheduledDays.reduce((sum,d)=>sum+expectedFor(schedule,d,null),0)/Math.max(1,scheduledDays.length);const hourlyBasis=Number(payrollRules.hoursPerDay)>0?Number(payrollRules.hoursPerDay):Math.max(1,avgShiftMinutes/60);const hourly=perDay/hourlyBasis;
   const overtimeHours=overtimeMinutes/60;const overtimePay=Math.round(overtimeHours*hourly*Math.max(0,Number(overtimeRules.rateMultiplier)||0));
   const deductions=Math.round(deductionUnits*perDay);const finalSalary=Math.max(0,Math.round(Number(emp.base_salary)-deductions+overtimePay));
   return{employeeId:emp.id,employeeName:emp.name,empCode:emp.emp_code,department:emp.department,baseSalary:Number(emp.base_salary),scheduledDays:scheduledDays.length,daysPresent:present,daysHalf:half,daysAbsent:absent,daysLeave:leave,daysIncomplete:incomplete,deductionUnits:Math.round(deductionUnits*10)/10,deductions,overtimePay,overtimeHours:Math.round(overtimeHours*100)/100,finalSalary,flagged:absent>2||incomplete>0||overtimeHours>10};
