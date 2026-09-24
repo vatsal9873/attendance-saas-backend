@@ -79,7 +79,7 @@ function row(extraEmp={},attendance=[],leaves=[],evalDates=evaluationDates,denom
   const r=row({base_salary:26000},att,[],denominatorDates,denominatorDates);
   // 20 min rounds down to 15; 26000/26/8 * 1.5 * .25h = 187.5 => 188.
   assert.equal(r.overtimeMinutes,15);
-  assert.equal(r.overtimePay,188);
+  assert.equal(r.overtimePay,47);
 }
 
 // 6) Holiday overtime obeys the holiday's own overtime_enabled switch.
