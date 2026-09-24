@@ -188,3 +188,59 @@ CREATE TABLE IF NOT EXISTS company_holidays (
 CREATE INDEX IF NOT EXISTS idx_company_holidays_tenant_date ON company_holidays(tenant_id, holiday_date);
 CREATE UNIQUE INDEX IF NOT EXISTS unique_global_company_holiday_date ON company_holidays(tenant_id, holiday_date) WHERE branch_id IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS unique_branch_company_holiday_date ON company_holidays(tenant_id, branch_id, holiday_date) WHERE branch_id IS NOT NULL;
+
+
+-- Finalized Staffivo policy engine extensions.
+ALTER TABLE daily_attendance ADD COLUMN IF NOT EXISTS break_minutes INT NOT NULL DEFAULT 0;
+ALTER TABLE daily_attendance ADD COLUMN IF NOT EXISTS excess_break_minutes INT NOT NULL DEFAULT 0;
+ALTER TABLE daily_attendance ADD COLUMN IF NOT EXISTS open_break BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE TABLE IF NOT EXISTS company_rule_versions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    rule_key VARCHAR(80) NOT NULL,
+    version_no INT NOT NULL,
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    settings JSONB NOT NULL DEFAULT '{}'::jsonb,
+    effective_from DATE NOT NULL DEFAULT CURRENT_DATE,
+    changed_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    reason TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT unique_company_rule_version UNIQUE (tenant_id, rule_key, version_no)
+);
+CREATE INDEX IF NOT EXISTS idx_company_rule_versions_tenant_key_date
+  ON company_rule_versions(tenant_id, rule_key, effective_from DESC, version_no DESC);
+
+CREATE TABLE IF NOT EXISTS salary_advances (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    employee_id UUID NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    original_amount NUMERIC(12,2) NOT NULL,
+    remaining_balance NUMERIC(12,2) NOT NULL,
+    monthly_deduction NUMERIC(12,2) NOT NULL,
+    start_month VARCHAR(7) NOT NULL,
+    notes TEXT,
+    status VARCHAR(30) NOT NULL DEFAULT 'Active',
+    created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_salary_advances_tenant_employee_status
+  ON salary_advances(tenant_id, employee_id, status);
+
+CREATE TABLE IF NOT EXISTS overtime_approvals (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    employee_id UUID NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    work_date DATE NOT NULL,
+    overtime_minutes INT NOT NULL DEFAULT 0,
+    status VARCHAR(20) NOT NULL DEFAULT 'Pending',
+    reason TEXT,
+    approved_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    approved_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT unique_overtime_approval UNIQUE (tenant_id, employee_id, work_date)
+);
+CREATE INDEX IF NOT EXISTS idx_overtime_approvals_tenant_period
+  ON overtime_approvals(tenant_id, work_date, status);
