@@ -85,9 +85,13 @@ function renderShell(user = null) {
   const globalSearch = document.getElementById('global-search');
   if (globalSearch) {
     globalSearch.addEventListener('input', event => {
-      document.dispatchEvent(new CustomEvent('staffivo:search', {
-        detail: { query: String(event.target.value || '').trim() }
-      }));
+      clearTimeout(globalSearch._searchTimer);
+      const query = String(event.target.value || '').trim();
+      globalSearch._searchTimer = setTimeout(() => {
+        document.dispatchEvent(new CustomEvent('staffivo:search', {
+          detail: { query }
+        }));
+      }, 220);
     });
     globalSearch.addEventListener('keydown', event => {
       if (event.key === 'Escape') {
