@@ -100,6 +100,20 @@ function expectedWorkingMinutes(shift,breakSettings){
   const span=minutesBetweenSchedule(dayRule.start||'09:00',dayRule.end||'18:00');
   return Math.max(0,span-Math.max(0,Number(breakSettings?.breakMinutes)||0));
 }
+function overtimeAfterShiftEnd(lastOut,workDate,expectedEndMinutes,breakRows){
+  if(!lastOut)return 0;
+  const outRel=relativeMinutes(new Date(lastOut),workDate);
+  if(outRel<=expectedEndMinutes)return 0;
+  let breakAfterShift=0;
+  for(const b of (breakRows||[])){
+    const s=new Date(b.started_at),e=b.ended_at?new Date(b.ended_at):null;
+    if(Number.isNaN(s.getTime())||!e||Number.isNaN(e.getTime()))continue;
+    const start=Math.max(expectedEndMinutes,relativeMinutes(s,workDate));
+    const end=Math.min(outRel,relativeMinutes(e,workDate));
+    if(end>start)breakAfterShift+=end-start;
+  }
+  return Math.max(0,Math.round(outRel-expectedEndMinutes-breakAfterShift));
+}
 function evaluateDayAttendance(shift,punches,dateStr,calendar={},attendanceRules={},breakSettings={}){
   const schedule=shift?.schedule||{};
   const key=getDayKeyFromDateStr(dateStr);
@@ -107,7 +121,7 @@ function evaluateDayAttendance(shift,punches,dateStr,calendar={},attendanceRules
   const weeklyOff=!configured.working||isWeeklyOff(configured,dateStr);
   const holiday=calendar?.holiday||null;
   const isHoliday=Boolean(holiday);
-  const breakSummary=calendar?.breakSummary||summarizeBreaks([],breakSettings);
+  const breakSummary=calendar?.breakSummary||summarizeBreaks([],breakSettings);const breakRows=calendar?.breakRows||[];
   const dayRule={...configured,working:Boolean(configured.working&&!isWeeklyOff(configured,dateStr)&&!isHoliday)};
   const grace=Math.max(0,Number(attendanceRules?.lateGraceMinutes ?? shift?.attendance_late_grace_minutes ?? shift?.grace_period_minutes ?? 10));
   const earlyGrace=Math.max(0,Number(attendanceRules?.earlyLeaveGraceMinutes ?? shift?.early_leave_grace_minutes ?? 10));
@@ -130,7 +144,7 @@ function evaluateDayAttendance(shift,punches,dateStr,calendar={},attendanceRules
   if(isHoliday||weeklyOffFlag){
     return{
       status:missingPunch?'Incomplete / Missing Punch':'Present',
-      firstIn:win.firstIn,lastOut:win.lastOut,effectiveMinutes,expectedMinutes:0,overtimeMinutes:missingPunch?0:effectiveMinutes,
+      firstIn:win.firstIn,lastOut:win.lastOut,effectiveMinutes,expectedMinutes:0,overtimeMinutes:missingPunch?0:Math.max(0,effectiveMinutes),
       lateMinutes:0,earlyLeaveMinutes:0,isHalfDay:false,isWeeklyOff:weeklyOffFlag,isHoliday,holidayName:holiday?.name||null,
       holidayPaid:holiday?.paid!==false,weekOfMonth:getWeekOfMonth(dateStr),
       breakMinutes:breakSummary.deductedMinutes,excessBreakMinutes:breakSummary.excessMinutes,openBreak:Boolean(breakSummary.openBreak)
@@ -158,7 +172,7 @@ function evaluateDayAttendance(shift,punches,dateStr,calendar={},attendanceRules
   }else if(earlyLeaveMinutes>0){
     status='Early Leave';
   }
-  const overtimeMinutes=missingPunch?0:Math.max(0,effectiveMinutes-expectedMinutes);
+  const overtimeMinutes=missingPunch?0:overtimeAfterShiftEnd(win.lastOut,dateStr,expectedEnd,calendar?.breakRows||[]);
   return{
     status,firstIn:win.firstIn,lastOut:win.lastOut,effectiveMinutes,expectedMinutes,overtimeMinutes,lateMinutes,earlyLeaveMinutes,
     isHalfDay:status==='Half Day',isWeeklyOff:false,isHoliday:false,holidayName:null,holidayPaid:true,weekOfMonth:getWeekOfMonth(dateStr),
@@ -195,7 +209,7 @@ async function ensureDailyAttendanceForDate(tenantId,dateStr){
     ]);
     const punches=punchRes.rows;
     const breakSummary=summarizeBreaks(breakRes.rows,breakSettings);
-    const evaluated=evaluateDayAttendance(shift,punches,dateStr,{holiday,breakSummary},attendanceSettings,breakSettings);
+    const evaluated=evaluateDayAttendance(shift,punches,dateStr,{holiday,breakSummary,breakRows:breakRes.rows},attendanceSettings,breakSettings);
     const status=(onLeave.has(String(emp.id))&&!punches.length)?'On Leave':evaluated.status;
     const ex=existingBy.get(String(emp.id));
     if(!ex){
