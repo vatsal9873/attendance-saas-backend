@@ -184,7 +184,7 @@ async function getCalendarForDate(db,tenantId,dateStr,branchId){
   return r.rows[0]||null;
 }
 async function ensureDailyAttendanceForDate(tenantId,dateStr){
-  if(!tenantId||!/^(d{4})-(d{2})-(d{2})$/.test(String(dateStr||'')))throw new Error('tenantId and a valid YYYY-MM-DD date are required.');
+  if(!tenantId||!/^\d{4}-\d{2}-\d{2}$/.test(String(dateStr||'')))throw new Error('tenantId and a valid YYYY-MM-DD date are required.');
   const db=require('../config/database');
   const {getRulesForDate}=require('./rules_service');
   const ruleMap=await getRulesForDate(tenantId,['attendance','break'],dateStr);
