@@ -35,7 +35,7 @@ async function disableLeavePolicy(id){const p=(state.leavePolicies||[]).find(x=>
 function render(){const el=$('page-content'),me=Api.user();if(!me||me.role!=='Owner'){el.innerHTML='<div class="bg-white border border-red-200 rounded-2xl p-7"><h1 class="text-xl font-bold">Owner access required</h1><p class="text-sm text-slate-500 mt-2">Company rules can only be changed by the Owner.</p></div>';return}
 el.innerHTML=`<div class="sf-titlebar"><div><h1 class="sf-page-title">Rules</h1><p>Set attendance, leave, payroll and workforce rules for your company.</p></div><div class="flex items-center gap-2"><span class="sf-status-pill"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>${state.rules.length} rules</span></div></div>
 <div class="bg-white border border-slate-200 rounded-2xl p-4 md:p-5 mb-5"><div class="flex gap-3 items-start"><div class="rule-icon shrink-0"><span class="material-symbols-outlined">tune</span></div><div><h2 class="font-bold text-slate-900">Company rulebook</h2><p class="text-sm text-slate-500 mt-1">Configure each rule once. Staffivo uses these settings across attendance, leave and payroll workflows.</p></div></div></div>
-<div class="grid grid-cols-1 xl:grid-cols-2 gap-4">${state.rules.map(r=>`<article class="rule-card bg-white border border-slate-200 rounded-2xl p-5"><div class="flex items-start gap-4"><div class="rule-icon shrink-0"><span class="material-symbols-outlined">${esc(r.icon)}</span></div><div class="min-w-0 flex-1"><div class="flex items-start justify-between gap-3"><div><h3 class="font-bold text-slate-900">${esc(r.name)}</h3><p class="text-sm text-slate-500 mt-1 leading-5">${esc(r.description)}</p></div><span class="text-xs px-2.5 py-1 rounded-full ${r.enabled?'bg-emerald-50 text-emerald-700':'bg-slate-100 text-slate-500'}">${r.enabled?'Active':'Off'}</span></div><div class="mt-4 flex items-center justify-between gap-3"><div class="text-xs text-slate-400">${summary(r)}</div><button type="button" class="sf-primary-btn h-9 px-3 text-xs rule-configure-btn" data-rule-config-key="${esc(r.key)}" data-rule-key="${esc(r.key)}"><span class="material-symbols-outlined text-[16px]">settings</span>Configure</button></div></div></div></article>`).join('')}</div>
+<div class="grid grid-cols-1 xl:grid-cols-2 gap-4">${state.rules.map(r=>`<article class="rule-card bg-white border border-slate-200 rounded-2xl p-5"><div class="flex items-start gap-4"><div class="rule-icon shrink-0"><span class="material-symbols-outlined">${esc(r.icon)}</span></div><div class="min-w-0 flex-1"><div class="flex items-start justify-between gap-3"><div><h3 class="font-bold text-slate-900">${esc(r.name)}</h3><p class="text-sm text-slate-500 mt-1 leading-5">${esc(r.description)}</p></div><span class="text-xs px-2.5 py-1 rounded-full ${r.enabled?'bg-emerald-50 text-emerald-700':'bg-slate-100 text-slate-500'}">${r.enabled?'Active':'Off'}</span></div><div class="mt-4 flex items-center justify-between gap-3"><div class="text-xs text-slate-400">${summary(r)}</div><a href="/rule-config.html?rule=${encodeURIComponent(r.key)}" class="sf-primary-btn h-9 px-3 text-xs inline-flex items-center gap-1.5" aria-label="Configure ${esc(r.name)}"><span class="material-symbols-outlined text-[16px]">settings</span>Configure</a></div></div></div></article>`).join('')}</div>
 <div class="grid grid-cols-1 xl:grid-cols-2 gap-4 mt-5">
 <article class="rule-card bg-white border border-slate-200 rounded-2xl p-5"><div class="flex items-start gap-4"><div class="rule-icon shrink-0"><span class="material-symbols-outlined">schedule</span></div><div class="min-w-0 flex-1"><div class="flex items-start justify-between gap-3"><div><h3 class="font-bold text-slate-900">Shift Policy</h3><p class="text-sm text-slate-500 mt-1 leading-5">Manage employee work schedules, weekly-off occurrences and late grace periods.</p></div><span class="text-xs px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700">Active</span></div><div class="mt-4 flex items-center justify-between gap-3"><div class="text-xs text-slate-400">${state.shiftPolicies.length} configured</div><a href="/shift-policies.html" class="sf-primary-btn h-9 px-3 text-xs inline-flex items-center gap-1.5" style="position:relative;z-index:5;pointer-events:auto" aria-label="Configure Shift Policy"><span class="material-symbols-outlined text-[16px]">settings</span>Configure</a></div></div></div></article>
 <article class="rule-card bg-white border border-slate-200 rounded-2xl p-5"><div class="flex items-start gap-4"><div class="rule-icon shrink-0"><span class="material-symbols-outlined">event</span></div><div class="min-w-0 flex-1"><div class="flex items-start justify-between gap-3"><div><h3 class="font-bold text-slate-900">Holiday Policy</h3><p class="text-sm text-slate-500 mt-1 leading-5">Manage company holidays, paid/unpaid days and holiday overtime.</p></div><span class="text-xs px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700">Active</span></div><div class="mt-4 flex items-center justify-between gap-3"><div class="text-xs text-slate-400">${state.holidays.length} configured</div><a href="/holiday-calendar.html" class="sf-primary-btn h-9 px-3 text-xs inline-flex items-center gap-1.5" style="position:relative;z-index:5;pointer-events:auto" aria-label="Configure Holiday Policy"><span class="material-symbols-outlined text-[16px]">settings</span>Configure</a></div></div></div></article>
@@ -43,39 +43,7 @@ el.innerHTML=`<div class="sf-titlebar"><div><h1 class="sf-page-title">Rules</h1>
 </div>
 <div id="workforce-modal-root"></div>
 <div id="rule-modal" class="hidden fixed inset-0 bg-slate-950/45 z-50 p-4 md:p-8" style="display:none;pointer-events:none;"><div class="bg-white rounded-2xl w-full max-w-2xl mx-auto mt-2 md:mt-6 shadow-2xl rule-config"><div class="sticky top-0 bg-white border-b border-slate-100 px-6 py-5 flex items-center justify-between z-10"><div><h2 id="rule-title" class="text-xl font-bold text-slate-900"></h2><p id="rule-description" class="text-sm text-slate-500 mt-1"></p></div><button onclick="closeRule()" class="sf-icon-btn" aria-label="Close"><span class="material-symbols-outlined">close</span></button></div><form id="rule-form" class="p-6 space-y-5"></form></div></div>`;
-  bindConfigureButtons();
-  bindRulesPointerFallback();
-}
-function bindRulesPointerFallback(){
-  if(window.__staffivoRulesPointerFallback)return;
-  window.__staffivoRulesPointerFallback=true;
-  document.addEventListener('pointerup',event=>{
-    const x=event.clientX,y=event.clientY;
-    if(!Number.isFinite(x)||!Number.isFinite(y))return;
-    const controls=[...document.querySelectorAll('[data-rule-config-key],[data-rules-page]')];
-    for(const el of controls){
-      if(el.contains(event.target))continue;
-      const rect=el.getBoundingClientRect();
-      if(!rect.width||!rect.height)continue;
-      if(x<rect.left||x>rect.right||y<rect.top||y>rect.bottom)continue;
-      event.preventDefault();
-      event.stopPropagation();
-      const page=el.dataset.rulesPage;
-      if(page){window.location.href=new URL(page,window.location.href).href;return;}
-      const key=el.dataset.ruleConfigKey;
-      if(key){openRule(key);return;}
-    }
-  },true);
-}
-function bindConfigureButtons(){
-  document.querySelectorAll('.rule-configure-btn').forEach(btn=>{
-    btn.addEventListener('click',event=>{
-      event.preventDefault();
-      event.stopPropagation();
-      const key=btn.dataset.ruleKey;
-      if(key) openRule(key);
-    });
-  });
+bindRulesPointerFallback();
 }
 function summary(r){const vals=r.settings||{};const entries=r.fields.slice(0,2).map(f=>f[0]).filter(k=>vals[k]!==undefined);return entries.map(k=>{let v=vals[k];if(Array.isArray(v))v=v.join(', ');return esc(String(v))}).join(' · ')||'Configured automatically'}
 function fieldHtml(f,val){const [key,label,type,opts]=f;if(type==='toggle')return `<label class="flex items-center justify-between gap-4 p-4 rounded-xl border border-slate-200 bg-slate-50 cursor-pointer"><span><span class="block text-sm font-semibold text-slate-800">${esc(label)}</span><span class="block text-xs text-slate-500 mt-1">Enable this control for the company.</span></span><input name="${esc(key)}" type="checkbox" ${val?'checked':''} class="w-5 h-5 accent-blue-600"></label>`;if(type==='multiselect')return `<div><label class="block text-sm font-semibold text-slate-800 mb-2">${esc(label)}</label><div class="grid grid-cols-2 sm:grid-cols-4 gap-2">${opts.map(o=>`<label class="flex items-center gap-2 border border-slate-200 rounded-lg px-3 py-2 text-sm"><input name="${esc(key)}" type="checkbox" value="${esc(o)}" ${Array.isArray(val)&&val.includes(o)?'checked':''} class="accent-blue-600">${esc(o)}</label>`).join('')}</div></div>`;if(type==='select')return `<label class="block"><span class="block text-sm font-semibold text-slate-800 mb-2">${esc(label)}</span><select name="${esc(key)}" class="w-full h-11 px-3 border border-slate-300 rounded-xl text-sm bg-white">${opts.map(o=>`<option value="${esc(o)}" ${String(val)===String(o)?'selected':''}>${esc(o)}</option>`).join('')}</select></label>`;if(type==='date')return `<label class="block"><span class="block text-sm font-semibold text-slate-800 mb-2">${esc(label)}</span><input name="${esc(key)}" type="date" value="${esc(val||'')}" class="w-full h-11 px-3 border border-slate-300 rounded-xl text-sm"></label>`;return `<label class="block"><span class="block text-sm font-semibold text-slate-800 mb-2">${esc(label)}</span><input name="${esc(key)}" type="number" min="0" step="0.5" value="${esc(val??0)}" class="w-full h-11 px-3 border border-slate-300 rounded-xl text-sm"></label>`}
