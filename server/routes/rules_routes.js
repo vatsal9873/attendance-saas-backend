@@ -94,7 +94,8 @@ router.get('/', async (req,res)=>{
   }catch(e){console.error('[Rules List Error]',e);res.status(500).json({error:'Failed to load rules.'});}
 });
 
-router.put('/:key(attendance|overtime|salary|holiday|leave|break|compliance)', requireRoles('owner'), async (req,res)=>{
+router.put('/:key', requireRoles('owner'), async (req,res,next)=>{
+  if (req.params.key === 'shift-policies') return next();
   const def=RULES.find(x=>x.key===req.params.key);
   if(!def)return res.status(404).json({error:'Rule not found.'});
   const settings=req.body?.settings && typeof req.body.settings==='object' ? req.body.settings : {};
