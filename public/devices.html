@@ -18,13 +18,16 @@
 <script src="js/shell.js"></script>
 <script>
 let employeesCache = [];
+let deviceSearch = '';
 
 async function load() {
   const el = document.getElementById('page-content');
   const [devData, empData] = await Promise.all([Api.get('/api/v1/devices'), Api.get('/api/v1/employees')]);
   employeesCache = empData.employees;
 
-  const cards = devData.devices.map(d => `
+  const search = deviceSearch.toLowerCase();
+  const visibleDevices = (devData.devices || []).filter(d => !search || [d.name, d.location, d.type, d.serial, d.status].some(v => String(v || '').toLowerCase().includes(search)));
+  const cards = visibleDevices.map(d => `
     <div class="bg-white border ${d.status === 'offline' ? 'border-red-200 bg-red-50/30' : 'border-slate-200'} rounded-xl p-5">
       <div class="flex items-center justify-between mb-2">
         <h3 class="font-semibold text-slate-900">${esc(d.name)}</h3>
@@ -50,7 +53,7 @@ async function load() {
     <div class="flex items-center justify-between mb-6">
       <div>
         <h1 class="text-2xl font-bold text-slate-900">Devices</h1>
-        <p class="text-sm text-slate-500">${devData.devices.length} biometric terminals connected across your locations</p>
+        <p class="text-sm text-slate-500">${visibleDevices.length} biometric terminal(s) matching the current search</p>
       </div>
       <button onclick="openAddModal()" class="h-10 px-4 inline-flex items-center bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg">+ Add Device</button>
     </div>
@@ -82,7 +85,7 @@ async function load() {
 
   // Set each device's button to reflect whether its currently-selected employee is
   // already clocked in (Punch Out) or not (Punch In).
-  devData.devices.forEach(d => {
+  visibleDevices.forEach(d => {
     const select = document.getElementById(`emp-select-${d.id}`);
     if (select && select.value) updatePunchButtonLabel(d.id, select.value);
   });
@@ -151,6 +154,12 @@ async function removeDevice(id) {
   try { await Api.del(`/api/v1/devices/${id}`); UI.toast('Device removed.'); load(); } catch (err) { UI.toast(err.message, 'error'); }
 }
 
+document.addEventListener('staffivo:search', event => {
+  deviceSearch = String(event.detail?.query || '').trim();
+  const global = document.getElementById('global-search');
+  if (global && global.value !== deviceSearch) global.value = deviceSearch;
+  UI.run(() => load());
+});
 UI.run(() => load());
 </script>
 </body>

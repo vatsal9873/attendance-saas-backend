@@ -1,5 +1,13 @@
 (function(){const href='css/staffivo-modern.css';if(!document.querySelector('link[href="'+href+'"]')){const l=document.createElement('link');l.rel='stylesheet';l.href=href;document.head.appendChild(l);}})();
 // Renders the sidebar + topbar into #app-shell on every authenticated page.
+const SEARCH_CONTEXT = {
+  employees: { placeholder: 'Search employees...', aria: 'Search employees' },
+  attendance: { placeholder: 'Search employee...', aria: 'Search attendance records' },
+  devices: { placeholder: 'Search devices...', aria: 'Search devices' },
+  branches: { placeholder: 'Search branches...', aria: 'Search branches' },
+  leave: { placeholder: 'Search employee or leave...', aria: 'Search leave management' }
+};
+
 const NAV_ITEMS = [
   { key: 'dashboard', label: 'Dashboard', icon: 'dashboard', href: 'dashboard.html' },
   { key: 'employees', label: 'Employees', icon: 'badge', href: 'employees.html' },
@@ -47,10 +55,10 @@ function renderShell(user = null) {
           <span class="material-symbols-outlined">menu</span>
         </button>
       </div>
-      <label class="sf-search" aria-label="Search Staffivo">
+      ${SEARCH_CONTEXT[page] ? `<label class="sf-search" aria-label="${SEARCH_CONTEXT[page].aria}">
         <span class="material-symbols-outlined text-[18px]">search</span>
-        <input id="global-search" type="search" placeholder="Search..." autocomplete="off" />
-      </label>
+        <input id="global-search" type="search" placeholder="${SEARCH_CONTEXT[page].placeholder}" autocomplete="off" />
+      </label>` : '<div class="sf-topbar-spacer" aria-hidden="true"></div>'}
       <div class="sf-top-actions">
         <button class="sf-icon-btn" type="button" aria-label="Notifications">
           <span class="material-symbols-outlined">notifications</span><span class="sf-dot"></span>
@@ -74,15 +82,25 @@ function renderShell(user = null) {
   document.getElementById('mobile-menu-btn')?.addEventListener('click', () => document.getElementById('mobile-nav')?.classList.toggle('hidden'));
   document.getElementById('logout-btn')?.addEventListener('click', async () => { await Api.logout(); window.location.href = 'login.html'; });
 
-  document.getElementById('global-search')?.addEventListener('keydown', event => {
-    if (event.key === 'Enter') {
-      const q = event.target.value.trim();
-      if (!q) return;
-      const map = { employee: 'employees.html', attendance: 'attendance.html', leave: 'leave.html', payroll: 'payroll.html', report: 'reports.html', device: 'devices.html', shift: 'shifts.html', branch: 'branches.html', setting: 'settings.html', rule: 'rules.html', dashboard: 'dashboard.html' };
-      const key = Object.keys(map).find(k => q.toLowerCase().includes(k));
-      if (key) window.location.href = map[key];
-    }
-  });
+  const globalSearch = document.getElementById('global-search');
+  if (globalSearch) {
+    globalSearch.addEventListener('input', event => {
+      clearTimeout(globalSearch._searchTimer);
+      const query = String(event.target.value || '').trim();
+      globalSearch._searchTimer = setTimeout(() => {
+        document.dispatchEvent(new CustomEvent('staffivo:search', {
+          detail: { query }
+        }));
+      }, 220);
+    });
+    globalSearch.addEventListener('keydown', event => {
+      if (event.key === 'Escape') {
+        event.target.value = '';
+        event.target.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      if (event.key === 'Enter') event.preventDefault();
+    });
+  }
 }
 function updateUserHeader(user) {
   if (!user) return;
