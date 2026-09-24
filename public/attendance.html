@@ -33,6 +33,8 @@ const statusColors = {
 };
 
 let selectedDate = '';
+let attendanceFilter = 'all';
+let attendanceSearch = '';
 function istToday() {
   // Build YYYY-MM-DD explicitly from IST parts. Do not depend on browser locale
   // formatting, because some Chromium/Windows locale combinations return
@@ -48,7 +50,8 @@ function istToday() {
 }
 function canManageBreaks() { return ['owner','admin','manager'].includes(String(Api.user()?.role || '').toLowerCase()); }
 
-async function load(filter = 'all', date = selectedDate) {
+async function load(filter = attendanceFilter, date = selectedDate) {
+  attendanceFilter = filter || 'all';
   const el = document.getElementById('page-content');
   const candidateDate = String(date || istToday()).trim();
   const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(candidateDate) ? candidateDate : istToday();
@@ -72,7 +75,14 @@ async function load(filter = 'all', date = selectedDate) {
   }
   const showBreakControls = breakServiceAvailable && canManageBreaks() && targetDate === istToday();
 
-  const rows = data.attendance.slice(0, 60).map(a => {
+  const q = attendanceSearch.toLowerCase();
+  const matchingAttendance = (data.attendance || []).filter(a => {
+    if (!q) return true;
+    const employee = a.employee || {};
+    return [employee.name, employee.empCode, employee.department, a.status, a.date]
+      .some(v => String(v ?? '').toLowerCase().includes(q));
+  });
+  const rows = matchingAttendance.slice(0, 60).map(a => {
     const employeeId = String(a.employeeId || a.employee_id || a.employee?.id || '');
     const activeBreak = activeBreakEmployees.has(employeeId);
     const firstIn = a.firstIn || a.first_in || '';
@@ -114,7 +124,7 @@ async function load(filter = 'all', date = selectedDate) {
     <div class="flex items-center justify-between mb-6">
       <div>
         <h1 class="text-2xl font-bold text-slate-900">Attendance Records &amp; Corrections</h1>
-        <p class="text-sm text-slate-500">${data.total} record(s) matching current filter</p>
+        <p class="text-sm text-slate-500">${matchingAttendance.length} record(s) matching current filter/search</p>
       </div>
       <input id="attendance-date" type="date" value="${targetDate}" onchange="selectedDate=this.value;load('all', this.value)" onclick="this.showPicker?.()" class="h-10 px-3 border border-slate-300 text-sm rounded-lg" />
       <button id="attendance-csv-btn" onclick="exportAttendanceCsv()" class="h-10 px-4 inline-flex items-center border border-slate-300 text-sm font-medium rounded-lg">⬇ Export CSV</button>
@@ -137,6 +147,8 @@ async function load(filter = 'all', date = selectedDate) {
     </div>
   `;
 
+  const globalSearch = document.getElementById('global-search');
+  if (globalSearch) globalSearch.value = attendanceSearch || '';
   document.querySelectorAll('.filter-btn').forEach(b => {
     if (b.dataset.f === (filter || 'all')) { b.classList.add('bg-indigo-600','text-white'); b.classList.remove('bg-white','border','border-slate-300','text-slate-600'); }
   });
@@ -177,6 +189,10 @@ async function approveCorrection(id) { const btn=document.querySelector(`[onclic
 
 async function editAttendance(id,currentIn,currentOut){const firstIn=prompt('Correct Punch In (HH:MM). Leave blank to keep current:',currentIn||'');if(firstIn===null)return;const lastOut=prompt('Correct Punch Out (HH:MM). Leave blank to keep current:',currentOut||'');if(lastOut===null)return;const reason=prompt('Reason for attendance correction:');if(!reason||!reason.trim()){UI.toast('Correction reason is required.','error');return}if((firstIn&&!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(firstIn))||(lastOut&&!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(lastOut))){UI.toast('Use HH:MM format.','error');return}try{await Api.post('/api/v1/attendance/'+id+'/manual-correction',{firstIn:firstIn||undefined,lastOut:lastOut||undefined,reason:reason.trim()});UI.toast('Attendance corrected and audit history saved.');await load('all',selectedDate)}catch(err){UI.toast(err.message,'error')}}
 async function showAttendanceHistory(id){try{const d=await Api.get('/api/v1/attendance/'+id+'/history');const items=(d.history||[]).map(h=>{const m=h.metadata||{};return '<div class="border-b border-slate-100 py-3"><div class="font-medium text-slate-800">'+esc(h.action)+'</div><div class="text-xs text-slate-500 mt-1">'+esc(h.changed_by_name||'System')+' · '+esc(new Date(h.created_at).toLocaleString('en-IN'))+'</div><div class="text-xs text-slate-600 mt-1">'+(m.originalFirstIn?'Punch In: '+esc(m.originalFirstIn)+' → '+esc(m.newFirstIn||'')+'<br>':'')+(m.originalOut?'Punch Out: '+esc(m.originalOut)+' → '+esc(m.newOut||m.proposedOut||'')+'<br>':'')+(m.reason?'Reason: '+esc(m.reason):'')+'</div></div>'}).join('');const root=document.createElement('div');root.className='fixed inset-0 bg-slate-950/45 z-50 p-4';root.innerHTML='<div class="bg-white rounded-2xl max-w-2xl mx-auto mt-8 max-h-[80vh] overflow-auto"><div class="p-5 border-b flex justify-between"><h2 class="text-lg font-bold">Attendance Change History</h2><button class="text-2xl" onclick="this.closest(\'.fixed\').remove()">×</button></div><div class="p-5">'+(items||'<p class="text-sm text-slate-400">No history.</p>')+'</div></div>';document.body.appendChild(root)}catch(err){UI.toast(err.message,'error')}}
+document.addEventListener('staffivo:search', event => {
+  attendanceSearch = String(event.detail?.query || '').trim();
+  UI.run(() => load(attendanceFilter, selectedDate));
+});
 UI.run(() => load('all'));
 </script>
 </body>
