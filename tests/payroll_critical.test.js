@@ -1,0 +1,144 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const payroll = require('../server/routes/payroll_routes');
+const { computeRow } = payroll;
+
+const schedule = {
+  mon:{working:true,start:'09:00',end:'18:00',offWeeks:[]},
+  tue:{working:true,start:'09:00',end:'18:00',offWeeks:[]},
+  wed:{working:true,start:'09:00',end:'18:00',offWeeks:[]},
+  thu:{working:true,start:'09:00',end:'18:00',offWeeks:[]},
+  fri:{working:true,start:'09:00',end:'18:00',offWeeks:[]},
+  sat:{working:true,start:'09:00',end:'18:00',offWeeks:[]},
+  sun:{working:false,offWeeks:[]},
+};
+const allDays = date => new Date(date + 'T12:00:00Z');
+function monthDates(month){
+  const [y,m]=month.split('-').map(Number);
+  const out=[];
+  const d=new Date(Date.UTC(y,m-1,1,12));
+  while(d.getUTCMonth()===m-1){out.push(d.toISOString().slice(0,10));d.setUTCDate(d.getUTCDate()+1);}
+  return out;
+}
+const denominatorDates = monthDates('2026-09');
+const evaluationDates = denominatorDates.slice(0,20);
+const baseRules = {
+  month:'2026-09',
+  salary:{salaryBasis:'scheduled_days',fixedDays:26,hoursPerDay:0,halfDayDeductionUnits:0.5,unpaidLeaveDeduction:true,absenceDeduction:true,halfDayDeduction:true,missingPunchDeduction:false,finalRounding:'1'},
+  overtime:{enabled:true,rateMultiplier:1.5,weeklyOffMultiplier:1.5,holidayMultiplier:2,minimumMinutes:15,roundingMinutes:15,maximumMinutesPerDay:240,normalDay:true,weeklyOff:true,holiday:true,requiresApproval:false,autoApprove:true},
+  break:{breakMinutes:60},
+  compliance:{pfEnabled:false,pfEmployeeRate:0,pfEmployerRate:0,pfBasePercent:100,esiEnabled:false,esiEmployeeRate:0,esiEmployerRate:0,esiBasePercent:100,ptEnabled:false,ptFixedAmount:0,tdsEnabled:false,tdsMode:'percent',tdsRate:0,tdsFixedAmount:0}
+};
+function emp(extra={}){return Object.assign({id:'e1',name:'Test',emp_code:'E001',department:'IT',base_salary:30000,date_joined:'2026-01-01',schedule},extra);}
+function row(extraEmp={},attendance=[],leaves=[],evalDates=evaluationDates,denomDates=denominatorDates,holidays=[],rules=baseRules,advances=[],otApprovals=new Map()){
+  return computeRow(emp(extraEmp),attendance,leaves,evalDates,denomDates,holidays,rules,advances,otApprovals);
+}
+
+// 1) Core monthly salary + allowances.
+{
+  const r=row({base_salary:30000,hra:5000,special_allowance:2000,variable_pay:1000});
+  assert.equal(r.grossSalary,38000);
+  assert.equal(r.finalSalary,38000);
+}
+
+// 2) Full-month denominator stays stable for a partial/current-month preview.
+{
+  const r=row({base_salary:30000},[],[],evaluationDates.slice(0,10));
+  assert.equal(r.scheduledDays,26);
+  assert.equal(r.grossSalary,30000);
+  assert.equal(r.attendanceDeductions,0);
+}
+
+// 3) One absence deducts exactly one daily unit under scheduled-day basis.
+{
+  const att=evaluationDates.slice(0,19).map((d,i)=>({work_date:d,status:'Present',last_out:new Date(d+'T12:00:00Z')}));
+  const r=row({base_salary:26000},att,[],denominatorDates.slice(0,19),denominatorDates);
+  // September 2026 has 26 Mon-Sat workdays with Sunday off; daily rate = 26000/26.
+  assert.equal(r.daysAbsent,0);
+  const oneAbsentDate='2026-09-30';
+  const att2=denominatorDates.slice(0,21).map(d=>({work_date:d,status:'Present',last_out:new Date(d+'T12:00:00Z')}));
+  const r2=row({base_salary:26000},att2,[],denominatorDates,denominatorDates);
+  assert.ok(r2.daysAbsent>=1);
+  assert.equal(r2.attendanceDeductions,1000);
+}
+
+// 4) Half-day = 0.5 daily deduction.
+{
+  const d='2026-09-01';
+  const att=denominatorDates.filter(x=>x!==d).map(x=>({work_date:x,status:'Present',last_out:new Date(x+'T12:00:00Z')}));
+  att.push({work_date:d,status:'Half Day',last_out:new Date(d+'T12:00:00Z')});
+  const r=row({base_salary:26000},att,[],denominatorDates,denominatorDates);
+  assert.equal(r.daysHalf,1);
+  assert.equal(r.attendanceDeductions,500);
+}
+
+// 5) Normal overtime uses base hourly salary, 1.5x, 15-minute floor rounding.
+{
+  const d='2026-09-01';
+  const att=denominatorDates.filter(x=>x!==d).map(x=>({work_date:x,status:'Present',last_out:new Date(x+'T12:00:00Z')}));
+  att.push({work_date:d,status:'Present',last_out:new Date(d+'T18:20:00Z'),overtime_minutes:20});
+  const r=row({base_salary:26000},att,[],denominatorDates,denominatorDates);
+  // 20 min rounds down to 15; 26000/26/8 * 1.5 * .25h = 187.5 => 188.
+  assert.equal(r.overtimeMinutes,15);
+  assert.equal(r.overtimePay,188);
+}
+
+// 6) Holiday overtime obeys the holiday's own overtime_enabled switch.
+{
+  const d='2026-09-02';
+  const att=[{work_date:d,status:'Present',last_out:new Date(d+'T18:30:00Z'),overtime_minutes:30}];
+  const holidayOff=[{holiday_date:d,paid:true,overtime_enabled:false}];
+  const noOt=row({base_salary:26000},att,[],[d],[d],holidayOff);
+  assert.equal(noOt.overtimeMinutes,0);
+  const holidayOn=[{holiday_date:d,paid:true,overtime_enabled:true}];
+  const yesOt=row({base_salary:26000},att,[],[d],[d],holidayOn);
+  assert.equal(yesOt.overtimeMinutes,30-15); // minimum/rounding behavior is 15 minutes.
+}
+
+// 7) Weekly-off overtime is paid separately from normal overtime.
+{
+  const d='2026-09-06'; // Sunday
+  const att=[{work_date:d,status:'Present',last_out:new Date(d+'T11:00:00Z'),overtime_minutes:120,is_weekly_off:true}];
+  const r=row({base_salary:26000},att,[],[d],[d]);
+  assert.equal(r.overtimeByType.weeklyOffHours,2);
+  assert.ok(r.overtimePay>0);
+}
+
+// 8) Salary advance is capped by remaining balance and respects start month.
+{
+  const advances=[{status:'Active',start_month:'2026-08',monthly_deduction:2500,remaining_balance:1500}];
+  const r=row({},[],[],[],denominatorDates,[],baseRules,advances);
+  assert.equal(r.advanceDeduction,1500);
+}
+
+// 9) Joining date excludes pre-joining workdays from payable salary and from absence counts.
+{
+  const join='2026-09-15';
+  const evalAfter=denominatorDates.filter(d=>d>=join);
+  const r=row({base_salary:30000,date_joined:join},[],[],evalAfter,denominatorDates);
+  assert.equal(r.daysAbsent,0);
+  assert.equal(r.deductionUnits,10); // 10 Mon-Sat scheduled days before 15 Sep in this schedule.
+}
+
+// 10) Employee statutory applicability gates deductions.
+{
+  const rules=JSON.parse(JSON.stringify(baseRules));
+  rules.compliance={pfEnabled:true,pfEmployeeRate:12,pfEmployerRate:12,pfBasePercent:100,esiEnabled:false,esiEmployeeRate:0,esiEmployerRate:0,esiBasePercent:100,ptEnabled:false,ptFixedAmount:0,tdsEnabled:false,tdsMode:'percent',tdsRate:0,tdsFixedAmount:0};
+  const r=row({base_salary:30000,basic_salary:20000,pf_applicable:true});
+  assert.equal(r.statutoryDeductions,2400);
+  assert.equal(r.finalSalary,27600);
+}
+
+// Static regression checks for the bugs shown in the UI.
+{
+  const payrollSource=fs.readFileSync(path.join(__dirname,'../server/routes/payroll_routes.js'),'utf8');
+  const payrollHtml=fs.readFileSync(path.join(__dirname,'../public/payroll.html'),'utf8');
+  assert.equal(payrollSource.includes('rulesRes.rows.map'),false);
+  assert.equal(payrollSource.includes("const ruleMap=rulesRes && typeof rulesRes==='object' ? rulesRes : {};"),true);
+  const scripts=[...payrollHtml.matchAll(/<script(?: [^>]*)?>([\\s\\S]*?)<\\/script>/gi)].map(m=>m[1]);
+  const inline=scripts[scripts.length-1];
+  assert.doesNotThrow(()=>new Function(inline));
+}
+
+console.log('Payroll critical formula tests: PASS');
