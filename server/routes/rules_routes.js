@@ -11,7 +11,7 @@ const RULES=[
   ['lateGraceMinutes','Late grace period (minutes)','number'],['earlyLeaveGraceMinutes','Early-leave grace period (minutes)','number'],
   ['halfDayAfterMinutes','Half day after (effective minutes)','number'],['absentAfterMinutes','Absent threshold (effective minutes, 0 = no threshold)','number'],
   ['missingPunchAction','Missing-punch handling','select',['exception','manual_correction_required']],
-  ['missingPunchDeduction','Deduct incomplete/missing punch before correction','toggle'],['correctionRequireReason','Require correction reason','toggle']
+  ['missingPunchDeduction','Deduct incomplete/missing punch before correction','toggle'],['correctionRequireReason','Require correction reason','toggle'],['effectiveFrom','Rule effective from','date']
  ]},
  {key:'overtime',name:'Overtime Policy',icon:'more_time',description:'Configure overtime eligibility, approval, rate, rounding and daily limits.',fields:[
   ['enabled','Enable overtime','toggle'],['rateMultiplier','Normal overtime pay multiplier','number'],
@@ -19,18 +19,18 @@ const RULES=[
   ['minimumMinutes','Minimum overtime minutes','number'],['roundingMinutes','Round overtime to minutes','number'],
   ['maximumMinutesPerDay','Maximum overtime per day (minutes, 0 = unlimited)','number'],
   ['normalDay','Overtime on normal working days','toggle'],['weeklyOff','Overtime on weekly-off days','toggle'],['holiday','Overtime on holidays','toggle'],
-  ['requiresApproval','Overtime requires approval','toggle'],['autoApprove','Automatically approve eligible overtime','toggle']
+  ['requiresApproval','Overtime requires approval','toggle'],['autoApprove','Automatically approve eligible overtime','toggle'],['effectiveFrom','Rule effective from','date']
  ]},
  {key:'salary',name:'Salary & Payroll Policy',icon:'payments',description:'Configure salary-day basis, deductions, rounding and payroll treatment.',fields:[
   ['salaryBasis','Salary calculation basis','select',['scheduled_days','fixed_days','calendar_days']],['fixedDays','Fixed salary days when selected','number'],
   ['hoursPerDay','Base hours/day (0 = use Shift hours)','number'],['halfDayDeductionUnits','Half-day deduction units','number'],
   ['unpaidLeaveDeduction','Deduct unpaid leave','toggle'],['absenceDeduction','Deduct absence','toggle'],['halfDayDeduction','Deduct half day','toggle'],
-  ['finalRounding','Final salary rounding','select',['1','5','10','0']]
+  ['finalRounding','Final salary rounding','select',['1','5','10','0']],['effectiveFrom','Rule effective from','date']
  ]},
  {key:'break',name:'Break Policy',icon:'free_breakfast',description:'Included breaks, multiple breaks, excess-break treatment and open-break handling.',fields:[
   ['breakMinutes','Included break minutes per day','number'],['multipleBreaks','Allow multiple breaks','toggle'],
   ['excessBreakAction','Excess break handling','select',['deduct','record_only']],['openBreakAction','Open break handling','select',['exception','auto_close_at_shift_end']],
-  ['correctionRequireReason','Require reason for break correction','toggle']
+  ['correctionRequireReason','Require reason for break correction','toggle'],['effectiveFrom','Rule effective from','date']
  ]},
  {key:'compliance',name:'Compliance Policy',icon:'verified_user',description:'Owner-configured statutory deduction rules and employer contributions.',fields:[
   ['pfEnabled','PF enabled','toggle'],['pfEmployeeRate','PF employee rate (%)','number'],['pfEmployerRate','PF employer rate (%)','number'],['pfBasePercent','PF salary base (%)','number'],
@@ -41,10 +41,10 @@ const RULES=[
  ]},
 ];
 const defaults={
- attendance:{lateGraceMinutes:10,earlyLeaveGraceMinutes:10,halfDayAfterMinutes:240,absentAfterMinutes:0,missingPunchAction:'exception',missingPunchDeduction:false,correctionRequireReason:true},
- overtime:{enabled:true,rateMultiplier:1.5,weeklyOffMultiplier:1.5,holidayMultiplier:2,minimumMinutes:15,roundingMinutes:15,maximumMinutesPerDay:240,normalDay:true,weeklyOff:true,holiday:true,requiresApproval:false,autoApprove:true},
- salary:{salaryBasis:'scheduled_days',fixedDays:26,hoursPerDay:0,halfDayDeductionUnits:0.5,unpaidLeaveDeduction:true,absenceDeduction:true,halfDayDeduction:true,finalRounding:'1'},
- break:{breakMinutes:60,multipleBreaks:true,excessBreakAction:'deduct',openBreakAction:'exception',correctionRequireReason:true},
+ attendance:{lateGraceMinutes:10,earlyLeaveGraceMinutes:10,halfDayAfterMinutes:240,absentAfterMinutes:0,missingPunchAction:'exception',missingPunchDeduction:false,correctionRequireReason:true,effectiveFrom:new Date().toISOString().slice(0,10)},
+ overtime:{enabled:true,rateMultiplier:1.5,weeklyOffMultiplier:1.5,holidayMultiplier:2,minimumMinutes:15,roundingMinutes:15,maximumMinutesPerDay:240,normalDay:true,weeklyOff:true,holiday:true,requiresApproval:false,autoApprove:true,effectiveFrom:new Date().toISOString().slice(0,10)},
+ salary:{salaryBasis:'scheduled_days',fixedDays:26,hoursPerDay:0,halfDayDeductionUnits:0.5,unpaidLeaveDeduction:true,absenceDeduction:true,halfDayDeduction:true,finalRounding:'1',effectiveFrom:new Date().toISOString().slice(0,10)},
+ break:{breakMinutes:60,multipleBreaks:true,excessBreakAction:'deduct',openBreakAction:'exception',correctionRequireReason:true,effectiveFrom:new Date().toISOString().slice(0,10)},
  compliance:{pfEnabled:false,pfEmployeeRate:0,pfEmployerRate:0,pfBasePercent:100,esiEnabled:false,esiEmployeeRate:0,esiEmployerRate:0,esiBasePercent:100,ptEnabled:false,ptFixedAmount:0,tdsEnabled:false,tdsMode:'percent',tdsRate:0,tdsFixedAmount:0,effectiveFrom:new Date().toISOString().slice(0,10)}
 };
 function cleanRule(def,body){const settings=body?.settings&&typeof body.settings==='object'?body.settings:{};const allowed=new Map(def.fields.map(x=>[x[0],x[2]]));const clean={};for(const [k,t] of allowed){if(settings[k]===undefined)continue;if(t==='toggle')clean[k]=Boolean(settings[k]);else if(t==='number')clean[k]=Math.max(0,Number(settings[k])||0);else if(t==='date'){if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(String(settings[k]||'')))throw new Error('Invalid effective date.');clean[k]=String(settings[k])}else clean[k]=String(settings[k])}return clean}
