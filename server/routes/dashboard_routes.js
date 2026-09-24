@@ -126,6 +126,11 @@ router.get('/summary', async (req, res) => {
       });
     }
 
+    const monthStart = `${today.slice(0, 7)}-01`;
+    const payrollBaseRes = await query("SELECT COALESCE(SUM(base_salary),0)::numeric AS total, COUNT(*)::int AS employees FROM employees WHERE tenant_id = $1 AND status = 'Active'", [tenantId]);
+    const payrollAttendanceRes = await query(`SELECT COALESCE(SUM(overtime_minutes),0)::int AS overtime_minutes, COUNT(*) FILTER (WHERE status IN ('Absent','Late') OR (first_in IS NOT NULL AND last_out IS NULL))::int AS exceptions FROM daily_attendance WHERE tenant_id = $1 AND work_date >= $2::date AND work_date <= $3::date`, [tenantId, monthStart, today]);
+    const payrollApprovalRes = await query(`SELECT COUNT(*) FILTER (WHERE status = 'Pending')::int AS pending, COUNT(*) FILTER (WHERE status = 'Ready')::int AS ready FROM payroll_approvals WHERE tenant_id = $1 AND period_month = $2`, [tenantId, today.slice(0, 7)]);
+
     const pendingLeaveRes = await query("SELECT COUNT(*)::int AS count FROM leave_requests WHERE tenant_id = $1 AND status = 'Pending'", [tenantId]);
     const devicesRes = await query('SELECT id, name, status, last_heartbeat AS last_synced_at FROM devices WHERE tenant_id = $1', [tenantId]);
     const offlineDevices = devicesRes.rows.filter(d => String(d.status).toLowerCase() === 'offline');
@@ -169,6 +174,14 @@ router.get('/summary', async (req, res) => {
         offlineDevices: offlineDevices.map(d => d.name),
       },
       devices: devicesRes.rows,
+      workforceSnapshot: {
+        payrollBase: Number(payrollBaseRes.rows[0]?.total || 0),
+        payrollEmployees: Number(payrollBaseRes.rows[0]?.employees || 0),
+        overtimeHours: Math.round((Number(payrollAttendanceRes.rows[0]?.overtime_minutes || 0) / 60) * 10) / 10,
+        attendanceExceptions: Number(payrollAttendanceRes.rows[0]?.exceptions || 0),
+        pendingPayroll: Number(payrollApprovalRes.rows[0]?.pending || 0),
+        readyPayroll: Number(payrollApprovalRes.rows[0]?.ready || 0)
+      },
       recentActivity: recentRes.rows.map(r => ({
         employee: r.employee_name, status: r.status,
         firstIn: formatISTTime(r.first_in),
