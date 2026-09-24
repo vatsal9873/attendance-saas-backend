@@ -110,7 +110,21 @@ function row(extraEmp={},attendance=[],leaves=[],evalDates=evaluationDates,denom
   assert.equal(r.advanceDeduction,1500);
 }
 
-// 9) Joining date excludes pre-joining workdays from payable salary and from absence counts.
+// 9) Salary-basis denominators are correct for fixed-day and calendar-day policies.
+{
+  const fixed=JSON.parse(JSON.stringify(baseRules));
+  fixed.salary.salaryBasis='fixed_days';
+  fixed.salary.fixedDays=26;
+  const r=row({base_salary:26000},[],[],[],denominatorDates,[],fixed,[]);
+  assert.equal(r.finalSalary,26000);
+
+  const calendar=JSON.parse(JSON.stringify(baseRules));
+  calendar.salary.salaryBasis='calendar_days';
+  const c=row({base_salary:30000},[],[],[],denominatorDates,[],calendar,[]);
+  assert.equal(c.finalSalary,30000);
+}
+
+// 10) Joining date excludes pre-joining workdays from payable salary and from absence counts.
 {
   const join='2026-09-15';
   const evalAfter=denominatorDates.filter(d=>d>=join);
@@ -119,13 +133,23 @@ function row(extraEmp={},attendance=[],leaves=[],evalDates=evaluationDates,denom
   assert.equal(r.deductionUnits,12); // 12 Mon-Sat scheduled days occur before 15 Sep in this schedule.
 }
 
-// 10) Employee statutory applicability gates deductions.
+// 11) Employee statutory applicability gates deductions.
 {
   const rules=JSON.parse(JSON.stringify(baseRules));
   rules.compliance={pfEnabled:true,pfEmployeeRate:12,pfEmployerRate:12,pfBasePercent:100,esiEnabled:false,esiEmployeeRate:0,esiEmployerRate:0,esiBasePercent:100,ptEnabled:false,ptFixedAmount:0,tdsEnabled:false,tdsMode:'percent',tdsRate:0,tdsFixedAmount:0};
   const r=row({base_salary:30000,basic_salary:20000,pf_applicable:true},[],[],[],denominatorDates);
   assert.equal(r.statutoryDeductions,2400);
   assert.equal(r.finalSalary,27600);
+}
+
+// 10) Multiple salary advances are modeled independently and total only their own capped deductions.
+{
+  const advances=[
+    {status:'Active',start_month:'2026-08',monthly_deduction:1000,remaining_balance:600},
+    {status:'Active',start_month:'2026-08',monthly_deduction:1500,remaining_balance:2000}
+  ];
+  const r=row({},[],[],[],denominatorDates,[],baseRules,advances);
+  assert.equal(r.advanceDeduction,2100);
 }
 
 // Static regression checks for the bugs shown in the UI.
