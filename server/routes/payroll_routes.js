@@ -42,7 +42,7 @@ function expectedFor(schedule,dateStr,holiday,breakRules){
   const start=minutes(row.start||'09:00'),end=minutes(row.end||'18:00');const span=end>=start?end-start:1440-start+end;
   return Math.max(0,span-Math.max(0,Number(breakRules?.breakMinutes)||0));
 }
-function workDays(schedule,dates,holidayDates,breakRules){return dates.filter(d=>expectedFor(schedule,d,!holidayDates.has(d),breakRules)>0)}
+function workDays(schedule,dates,holidayDates,breakRules){return dates.filter(d=>expectedFor(schedule,d,holidayDates.has(d),breakRules)>0)}
 function roundDown(value,step){const n=Math.max(0,Number(value)||0),s=Math.max(1,Number(step)||1);return Math.floor(n/s)*s}
 function roundMoney(value,mode){
   const n=Math.max(0,Number(value)||0),step=Math.max(0,Number(mode)||0);return step?Math.round(n/step)*step:Math.round(n);
