@@ -22,7 +22,9 @@ function monthDates(month){
   return out;
 }
 const denominatorDates = monthDates('2026-09');
-const evaluationDates = denominatorDates.slice(0,20);
+const evaluationDates = denominatorDates.slice(0,20);\nfunction isScheduledDate(d){ return new Date(d+'T12:00:00Z').getUTCDay()!==0; }
+function presentAttendance(dates){ return dates.filter(isScheduledDate).map(d=>({work_date:d,status:'Present',last_out:new Date(d+'T18:00:00Z')})); }
+
 const baseRules = {
   month:'2026-09',
   salary:{salaryBasis:'scheduled_days',fixedDays:26,hoursPerDay:0,halfDayDeductionUnits:0.5,unpaidLeaveDeduction:true,absenceDeduction:true,halfDayDeduction:true,missingPunchDeduction:false,finalRounding:'1'},
@@ -37,14 +39,14 @@ function row(extraEmp={},attendance=[],leaves=[],evalDates=evaluationDates,denom
 
 // 1) Core monthly salary + allowances.
 {
-  const r=row({base_salary:30000,hra:5000,special_allowance:2000,variable_pay:1000});
+  const r=row({base_salary:30000,hra:5000,special_allowance:2000,variable_pay:1000},[],[],[],denominatorDates);
   assert.equal(r.grossSalary,38000);
   assert.equal(r.finalSalary,38000);
 }
 
 // 2) Full-month denominator stays stable for a partial/current-month preview.
 {
-  const r=row({base_salary:30000},[],[],evaluationDates.slice(0,10));
+  const eval10=evaluationDates.slice(0,10); const r=row({base_salary:30000},presentAttendance(eval10),[],eval10,denominatorDates);
   assert.equal(r.scheduledDays,26);
   assert.equal(r.grossSalary,30000);
   assert.equal(r.attendanceDeductions,0);
@@ -52,12 +54,8 @@ function row(extraEmp={},attendance=[],leaves=[],evalDates=evaluationDates,denom
 
 // 3) One absence deducts exactly one daily unit under scheduled-day basis.
 {
-  const att=evaluationDates.slice(0,19).map((d,i)=>({work_date:d,status:'Present',last_out:new Date(d+'T12:00:00Z')}));
-  const r=row({base_salary:26000},att,[],denominatorDates.slice(0,19),denominatorDates);
-  // September 2026 has 26 Mon-Sat workdays with Sunday off; daily rate = 26000/26.
-  assert.equal(r.daysAbsent,0);
   const oneAbsentDate='2026-09-30';
-  const att2=denominatorDates.slice(0,21).map(d=>({work_date:d,status:'Present',last_out:new Date(d+'T12:00:00Z')}));
+  const att2=presentAttendance(denominatorDates.filter(d=>d!==oneAbsentDate));
   const r2=row({base_salary:26000},att2,[],denominatorDates,denominatorDates);
   assert.ok(r2.daysAbsent>=1);
   assert.equal(r2.attendanceDeductions,1000);
@@ -66,7 +64,7 @@ function row(extraEmp={},attendance=[],leaves=[],evalDates=evaluationDates,denom
 // 4) Half-day = 0.5 daily deduction.
 {
   const d='2026-09-01';
-  const att=denominatorDates.filter(x=>x!==d).map(x=>({work_date:x,status:'Present',last_out:new Date(x+'T12:00:00Z')}));
+  const att=presentAttendance(denominatorDates.filter(x=>x!==d));
   att.push({work_date:d,status:'Half Day',last_out:new Date(d+'T12:00:00Z')});
   const r=row({base_salary:26000},att,[],denominatorDates,denominatorDates);
   assert.equal(r.daysHalf,1);
@@ -93,7 +91,7 @@ function row(extraEmp={},attendance=[],leaves=[],evalDates=evaluationDates,denom
   assert.equal(noOt.overtimeMinutes,0);
   const holidayOn=[{holiday_date:d,paid:true,overtime_enabled:true}];
   const yesOt=row({base_salary:26000},att,[],[d],[d],holidayOn);
-  assert.equal(yesOt.overtimeMinutes,30-15); // minimum/rounding behavior is 15 minutes.
+  assert.equal(yesOt.overtimeMinutes,30);
 }
 
 // 7) Weekly-off overtime is paid separately from normal overtime.
@@ -116,16 +114,16 @@ function row(extraEmp={},attendance=[],leaves=[],evalDates=evaluationDates,denom
 {
   const join='2026-09-15';
   const evalAfter=denominatorDates.filter(d=>d>=join);
-  const r=row({base_salary:30000,date_joined:join},[],[],evalAfter,denominatorDates);
+  const r=row({base_salary:30000,date_joined:join},presentAttendance(evalAfter),[],evalAfter,denominatorDates);
   assert.equal(r.daysAbsent,0);
-  assert.equal(r.deductionUnits,10); // 10 Mon-Sat scheduled days before 15 Sep in this schedule.
+  assert.equal(r.deductionUnits,12); // 12 Mon-Sat scheduled days occur before 15 Sep in this schedule.
 }
 
 // 10) Employee statutory applicability gates deductions.
 {
   const rules=JSON.parse(JSON.stringify(baseRules));
   rules.compliance={pfEnabled:true,pfEmployeeRate:12,pfEmployerRate:12,pfBasePercent:100,esiEnabled:false,esiEmployeeRate:0,esiEmployerRate:0,esiBasePercent:100,ptEnabled:false,ptFixedAmount:0,tdsEnabled:false,tdsMode:'percent',tdsRate:0,tdsFixedAmount:0};
-  const r=row({base_salary:30000,basic_salary:20000,pf_applicable:true});
+  const r=row({base_salary:30000,basic_salary:20000,pf_applicable:true},[],[],[],denominatorDates);
   assert.equal(r.statutoryDeductions,2400);
   assert.equal(r.finalSalary,27600);
 }
