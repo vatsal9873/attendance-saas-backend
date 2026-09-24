@@ -6,6 +6,7 @@ const {tenantContext}=require('../middleware/tenant_context');
 const {isUuid}=require('../middleware/security');
 const {getISTMonthStr,getISTDateStr}=require('../utils/istTime');
 const {audit}=require('../services/audit_service');
+const {getRulesForDate}=require('../services/rules_service');
 
 const router=express.Router();
 router.use(verifyToken,tenantContext);
@@ -130,7 +131,7 @@ async function computeAllRows(tenantId,month){
     query('SELECT * FROM daily_attendance WHERE tenant_id=$1 AND work_date >= $2 AND work_date < $3',[tenantId,start,end]),
     query(`SELECT employee_id,start_date,end_date,days_count,status,leave_type,is_paid FROM leave_requests WHERE tenant_id=$1 AND status='Approved' AND start_date < $3 AND end_date >= $2`,[tenantId,start,end]),
     query('SELECT holiday_date,name,paid,overtime_enabled,branch_id FROM company_holidays WHERE tenant_id=$1 AND holiday_date >= $2 AND holiday_date < $3',[tenantId,start,end]),
-    query(`SELECT rule_key,enabled,settings FROM company_rules WHERE tenant_id=$1 AND rule_key IN ('salary','overtime','attendance','break','compliance')`,[tenantId]),
+    getRulesForDate(tenantId,['salary','overtime','attendance','break','compliance'],start),
     query('SELECT * FROM salary_advances WHERE tenant_id=$1 AND status=\'Active\' AND remaining_balance>0 ORDER BY created_at ASC',[tenantId]),
     query('SELECT employee_id,work_date,status,overtime_minutes FROM overtime_approvals WHERE tenant_id=$1 AND work_date >= $2 AND work_date < $3',[tenantId,start,end]),
     query('SELECT employee_id,status FROM payroll_approvals WHERE tenant_id=$1 AND period_month=$2',[tenantId,month])
