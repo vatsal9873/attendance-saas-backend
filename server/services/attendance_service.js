@@ -186,12 +186,10 @@ async function getCalendarForDate(db,tenantId,dateStr,branchId){
 async function ensureDailyAttendanceForDate(tenantId,dateStr){
   if(!tenantId||!/^(d{4})-(d{2})-(d{2})$/.test(String(dateStr||'')))throw new Error('tenantId and a valid YYYY-MM-DD date are required.');
   const db=require('../config/database');
-  const [attendanceRuleRes,breakRuleRes]=await Promise.all([
-    db.query("SELECT enabled,settings FROM company_rules WHERE tenant_id=$1 AND rule_key='attendance' LIMIT 1",[tenantId]),
-    db.query("SELECT enabled,settings FROM company_rules WHERE tenant_id=$1 AND rule_key='break' LIMIT 1",[tenantId])
-  ]);
-  const attendanceSettings=attendanceRuleRes.rows[0]?.settings||{};
-  const breakSettings=breakRuleRes.rows[0]?.settings||{};
+  const {getRulesForDate}=require('./rules_service');
+  const ruleMap=await getRulesForDate(tenantId,['attendance','break'],dateStr);
+  const attendanceSettings=ruleMap.attendance?.settings||{};
+  const breakSettings=ruleMap.break?.settings||{};
   const employees=(await db.query("SELECT e.id,e.shift_id,e.branch_id,s.schedule,s.grace_period_minutes FROM employees e LEFT JOIN shifts s ON s.id=e.shift_id WHERE e.tenant_id=$1 AND e.status='Active'",[tenantId])).rows;
   const existing=(await db.query('SELECT employee_id,status,correction_requested,correction_reviewed_at FROM daily_attendance WHERE tenant_id=$1 AND work_date=$2::date',[tenantId,dateStr])).rows;
   const existingBy=new Map(existing.map(r=>[String(r.employee_id),r]));
