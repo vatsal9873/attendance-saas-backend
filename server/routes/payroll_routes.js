@@ -148,7 +148,7 @@ async function computeAllRows(tenantId,month){
     query('SELECT employee_id,work_date,status,overtime_minutes FROM overtime_approvals WHERE tenant_id=$1 AND work_date >= $2 AND work_date < $3',[tenantId,start,end]),
     query('SELECT employee_id,status FROM payroll_approvals WHERE tenant_id=$1 AND period_month=$2',[tenantId,month])
   ]);
-  const ruleMap=Object.fromEntries(rulesRes.rows.map(r=>[r.rule_key,{enabled:r.enabled,settings:r.settings||{}}]));
+  const ruleMap=rulesRes && typeof rulesRes==='object' ? rulesRes : {};
   const merge=(key,defaults)=>({...defaults,...(ruleMap[key]?.settings||{})});
   const rules={
     salary:merge('salary',{salaryBasis:'scheduled_days',fixedDays:26,hoursPerDay:0,halfDayDeductionUnits:0.5,unpaidLeaveDeduction:true,absenceDeduction:true,halfDayDeduction:true,missingPunchDeduction:false,finalRounding:'1'}),
@@ -242,3 +242,7 @@ router.delete('/advances/:id',requireRoles('owner','admin'),async(req,res)=>{
 });
 
 module.exports=router;
+module.exports.computeRow=computeRow;
+module.exports.normalizedOvertime=normalizedOvertime;
+module.exports.roundMoney=roundMoney;
+module.exports.monthRange=monthRange;
