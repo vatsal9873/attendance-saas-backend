@@ -143,7 +143,8 @@ async function ingestPunch({ tenantId, deviceId, biometricPin, punchTime, punchT
       const shift = {
         schedule: typeof employee.schedule === 'string' ? JSON.parse(employee.schedule) : employee.schedule,
         grace_period_minutes: employee.grace_period_minutes || 10,
-        early_leave_grace_minutes: Number(attendanceSettings.earlyLeaveGraceMinutes || 0)
+        early_leave_grace_minutes: Number(attendanceSettings.earlyLeaveGraceMinutes || 0),
+        attendance_late_grace_minutes: Number(attendanceSettings.lateGraceMinutes || 10)
       };
       const evalResult = evaluateDayAttendance(shift, dayPunchesRes.rows, dateStr, { holiday });
 
