@@ -78,7 +78,7 @@ async function load(search = '', statusFilter = window.employeeStatusFilter || '
 
     <div class="bg-white border border-slate-200 rounded-xl overflow-hidden overflow-x-auto">
       <div class="p-4 border-b border-slate-100 flex flex-wrap gap-2 items-center">
-        <input id="search-input" type="text" placeholder="Search by name, ID, or department..." value="${escHtml(search)}" class="w-full sm:max-w-sm h-9 px-3 border border-slate-300 rounded-lg text-sm" />
+        <input id="search-input" type="hidden" value="${escHtml(search)}" />
         <select id="status-filter" class="h-9 px-3 border border-slate-300 rounded-lg text-sm"><option value="All" ${statusFilter==='All'?'selected':''}>All statuses</option><option value="Active" ${statusFilter==='Active'?'selected':''}>Active</option><option value="Inactive" ${statusFilter==='Inactive'?'selected':''}>Inactive</option><option value="Resigned" ${statusFilter==='Resigned'?'selected':''}>Resigned</option></select>
         <label class="flex items-center gap-2 text-sm text-slate-600"><input id="select-all-employees" type="checkbox" /> Select all</label>
         <button type="button" id="bulk-status-btn" class="h-9 px-3 border border-slate-300 rounded-lg text-sm">Bulk edit status</button>
@@ -253,6 +253,8 @@ async function load(search = '', statusFilter = window.employeeStatusFilter || '
   document.getElementById('select-all-employees').addEventListener('change', e => document.querySelectorAll('.employee-check').forEach(cb => cb.checked = e.target.checked));
   document.getElementById('bulk-status-btn').addEventListener('click', bulkEditStatus);
   document.getElementById('bulk-delete-btn').addEventListener('click', bulkArchiveEmployees);
+  const globalSearch = document.getElementById('global-search');
+  if (globalSearch) globalSearch.value = search || '';
   document.getElementById('employee-form').addEventListener('submit', submitEmployee);
   renderStepTabs();
 }
@@ -469,6 +471,14 @@ async function assignShift(id, shiftId) { const select=document.querySelector(`s
 async function toggleStatus(id, currentStatus) { const next = currentStatus === 'Active' ? 'Inactive' : 'Active'; if(!confirm(`${next==='Inactive'?'Deactivate':'Activate'} this employee?`))return; try { await Api.put(`/api/v1/employees/${id}`, { status: next }); UI.toast(next === 'Active' ? 'Employee activated.' : 'Employee deactivated.'); await load(document.getElementById('search-input')?.value||'',document.getElementById('status-filter')?.value||'All'); } catch (err) { UI.toast(err.message, 'error'); } }
 async function removeEmployee(id, name) { if (!confirm(`Archive ${name}? Their account will be deactivated and attendance history will be preserved.`)) return; try { await UI.action(() => Api.del(`/api/v1/employees/${id}`), 'Employee archived.'); await load(document.getElementById('search-input')?.value||'',document.getElementById('status-filter')?.value||'All'); } catch {} }
 
+document.addEventListener('staffivo:search', event => {
+  const q = String(event.detail?.query || '').trim();
+  const input = document.getElementById('search-input');
+  const status = document.getElementById('status-filter');
+  if (!input || !status) return;
+  if (input.value === q) return;
+  load(q, status.value);
+});
 UI.run(() => load());
 </script>
 </body>
