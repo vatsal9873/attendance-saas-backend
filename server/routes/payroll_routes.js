@@ -89,10 +89,14 @@ function computeRow(emp,attendance,leaves,evaluationDates,denominatorDates,holid
       if(holiday){
         const holidayRules={...rules.overtime,holiday:Boolean(rules.overtime.holiday&&holiday.overtime_enabled!==false)};
         const ot=normalizedOvertime(a||{},'holiday',holidayRules,otApprovals.get(d));
-        if(a&&a.last_out)overtimeHoliday+=ot;
-        else if(!a&&!holiday.paid&&rules.salary.absenceDeduction)deductionUnits+=1;
+        if(a&&a.last_out){
+          overtimeHoliday+=ot;
+          if(rules.overtime.requiresApproval&&!rules.overtime.autoApprove&&ot===0&&Number(a.overtime_minutes||0)>0)pendingOvertimeMinutes+=Number(a.overtime_minutes||0);
+        }else if(!a&&!holiday.paid&&rules.salary.absenceDeduction)deductionUnits+=1;
       }else if(weeklyOff&&a&&a.last_out){
-        overtimeWeeklyOff+=normalizedOvertime(a,'weeklyOff',rules.overtime,otApprovals.get(d));
+        const ot=normalizedOvertime(a,'weeklyOff',rules.overtime,otApprovals.get(d));
+        if(rules.overtime.requiresApproval&&!rules.overtime.autoApprove&&ot===0&&Number(a.overtime_minutes||0)>0)pendingOvertimeMinutes+=Number(a.overtime_minutes||0);
+        overtimeWeeklyOff+=ot;
       }
       continue;
     }
@@ -207,10 +211,23 @@ router.post('/run',requireRoles('owner','admin'),async(req,res)=>{
     const total=ready.reduce((s,r)=>s+r.finalSalary,0);
     const result=await client.query(`INSERT INTO payroll_runs(tenant_id,period_month,total_payout,status,summary,finalized_at) VALUES($1,$2,$3,'Finalized',$4,NOW())
       ON CONFLICT(tenant_id,period_month) DO UPDATE SET total_payout=$3,summary=$4,status='Finalized',finalized_at=NOW() RETURNING *`,[req.tenantId,month,total,JSON.stringify({rows:ready,ruleSnapshot:data.ruleSnapshot})]);
-    // Apply salary advances only after the payroll period is locked so previews never mutate balances.
+    // Apply each active salary advance's own capped monthly deduction only after finalization.
     for(const row of ready){
       if(Number(row.advanceDeduction||0)<=0)continue;
-      await client.query(`UPDATE salary_advances SET remaining_balance=GREATEST(0,remaining_balance-$1),updated_at=NOW(),status=CASE WHEN remaining_balance-$1<=0 THEN 'Closed' ELSE status END WHERE tenant_id=$2 AND employee_id=$3 AND status='Active' AND remaining_balance>0`,[Number(row.advanceDeduction),req.tenantId,row.employeeId]);
+      const advances=await client.query(
+        `SELECT id,remaining_balance,monthly_deduction FROM salary_advances
+         WHERE tenant_id=$1 AND employee_id=$2 AND status='Active' AND remaining_balance>0 AND start_month <= $3
+         ORDER BY created_at ASC,id ASC FOR UPDATE`,
+        [req.tenantId,row.employeeId,month]
+      );
+      for(const advance of advances.rows){
+        const deduction=Math.min(Number(advance.monthly_deduction||0),Math.max(0,Number(advance.remaining_balance||0)));
+        if(deduction<=0)continue;
+        await client.query(
+          `UPDATE salary_advances SET remaining_balance=GREATEST(0,remaining_balance-$1),updated_at=NOW(),status=CASE WHEN remaining_balance-$1<=0 THEN 'Closed' ELSE status END WHERE id=$2 AND tenant_id=$3`,
+          [deduction,advance.id,req.tenantId]
+        );
+      }
     }
     await client.query('COMMIT');await audit({tenantId:req.tenantId,userId:req.user.id,action:'payroll.finalized',entityType:'payroll_run',entityId:result.rows[0].id,metadata:{month,paidCount:ready.length,pendingCount:pending.length,totalPayout:total,ruleSnapshot:data.ruleSnapshot},ipAddress:req.ip});
     res.json({payrollRun:result.rows[0],paidCount:ready.length,pendingCount:pending.length,pendingEmployees:pending.map(r=>r.employeeName)});
