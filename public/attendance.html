@@ -22,6 +22,11 @@ const statusColors = {
   'Present': 'bg-emerald-50 text-emerald-700',
   'Absent': 'bg-red-50 text-red-700',
   'Late': 'bg-amber-50 text-amber-700',
+  'Early Leave': 'bg-blue-50 text-blue-700',
+  'Late + Early Leave': 'bg-purple-50 text-purple-700',
+  'Incomplete / Missing Punch': 'bg-orange-50 text-orange-700',
+  'Holiday': 'bg-cyan-50 text-cyan-700',
+  'Unpaid Holiday': 'bg-cyan-50 text-cyan-700',
   'Half Day': 'bg-orange-50 text-orange-700',
   'On Leave': 'bg-slate-100 text-slate-500',
   'Off': 'bg-slate-100 text-slate-500',
@@ -76,6 +81,8 @@ async function load(filter = 'all', date = selectedDate) {
     const overtime = Number(a.overtimeMinutes ?? a.overtime_minutes ?? 0);
     const effectiveMinutes = Number(a.effectiveMinutes ?? a.effective_minutes ?? 0);
     const correctionRequested = Boolean(a.correctionRequested ?? a.correction_requested);
+    const overtimeApprovalStatus = String(a.overtimeApprovalStatus || a.overtime_approval_status || 'Pending');
+    const canApproveOvertime = canManageBreaks() && overtime > 0 && overtimeApprovalStatus !== 'Approved';
     const breakButton = showBreakControls && employeeId && firstIn && !lastOut && !['Absent','On Leave','Off'].includes(a.status)
       ? (activeBreak
         ? `<button onclick="endBreak('${employeeId}')" class="text-xs text-amber-700 font-medium">End Break</button>`
@@ -94,9 +101,9 @@ async function load(filter = 'all', date = selectedDate) {
       <td class="py-3 px-4 text-sm text-indigo-600">${overtime ? Math.floor(overtime/60)+'h '+(overtime%60)+'m' : '—'}</td>
       <td class="py-3 px-4"><span class="text-xs px-2 py-0.5 rounded-full ${statusColors[a.status] || 'bg-slate-100 text-slate-500'}">${esc(a.status)}</span>${(a.isHalfDay ?? a.is_half_day) ? ' <span class="text-[10px] text-amber-600 font-medium">½ day</span>' : ''}</td>
       <td class="py-3 px-4 text-right">
-        ${breakButton}${breakButton && (correctionRequested || (!lastOut && a.status === 'Present')) ? '<span class="mx-2 text-slate-200">|</span>' : ''}${correctionRequested
-          ? `<button onclick="approveCorrection('${a.id}')" class="text-xs text-indigo-600 font-medium">Approve Correction</button>`
-          : (!lastOut && a.status === 'Present' ? `<button onclick="requestCorrection('${a.id}')" class="text-xs text-slate-500 font-medium">Fix missing out-punch</button>` : '')}
+        ${breakButton}${(breakButton || canApproveOvertime) ? '<span class="mx-2 text-slate-200">|</span>' : ''}${canApproveOvertime ? '<button onclick="approveOvertime(\''+a.id+'\')" class="text-xs text-emerald-700 font-medium">Approve OT</button>' : ''}${correctionRequested
+          ? '<button onclick="approveCorrection(\''+a.id+'\')" class="text-xs text-indigo-600 font-medium ml-2">Approve Correction</button>'
+          : (!lastOut && a.status === 'Present' ? '<button onclick="requestCorrection(\''+a.id+'\')" class="text-xs text-slate-500 font-medium ml-2">Fix missing out-punch</button>' : '')}
         <button onclick="editAttendance('${a.id}','${esc(firstIn)}','${esc(lastOut)}')" class="text-xs text-indigo-600 font-medium ml-3">Edit</button>
         <button onclick="showAttendanceHistory('${a.id}')" class="text-xs text-slate-500 font-medium ml-3">History</button>
       </td>
@@ -156,6 +163,7 @@ async function endBreak(employeeId) {
   } catch (err) { UI.toast(err.message, 'error'); } finally { if(btn) UI.setBusy(btn,false); }
 }
 
+async function approveOvertime(id){const reason=prompt('Reason for overtime approval (optional):','Approved overtime');try{await Api.post('/api/v1/attendance/overtime/'+id+'/approve',{reason:reason||'Approved overtime'});UI.toast('Overtime approved.');await load('all',selectedDate)}catch(err){UI.toast(err.message,'error')}}
 async function requestCorrection(id) {
   const proposedOut = prompt('Enter the correct out-punch time (HH:MM):');
   if (proposedOut && !/^([01]\d|2[0-3]):[0-5]\d$/.test(proposedOut)) { UI.toast('Use 24-hour HH:MM format, for example 18:30.', 'error'); return; }
