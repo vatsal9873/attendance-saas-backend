@@ -145,6 +145,7 @@ async function computeAllRows(tenantId,month){
     compliance:merge('compliance',{pfEnabled:false,pfEmployeeRate:0,pfEmployerRate:0,pfBasePercent:100,esiEnabled:false,esiEmployeeRate:0,esiEmployerRate:0,esiBasePercent:100,ptEnabled:false,ptFixedAmount:0,tdsEnabled:false,tdsMode:'percent',tdsRate:0,tdsFixedAmount:0})
   };
   rules.overtime.enabled=ruleMap.overtime?ruleMap.overtime.enabled!==false:true;
+  rules.salary.missingPunchDeduction=rules.attendance.missingPunchDeduction!==false;
   rules.month=month;
   const approvals=new Map(approvalRes.rows.map(r=>[String(r.employee_id),r.status]));const otByEmployee=new Map();
   for(const x of otApprovalRes.rows){if(!otByEmployee.has(String(x.employee_id)))otByEmployee.set(String(x.employee_id),new Map());otByEmployee.get(String(x.employee_id)).set(dateOnly(x.work_date),x)}
