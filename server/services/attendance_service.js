@@ -35,7 +35,7 @@ function evaluateDayAttendance(shift,punches,dateStr,calendar={}){
   const schedule=shift?.schedule||{};const key=getDayKeyFromDateStr(dateStr);const configured=schedule[key]||{working:false};
   const weeklyOff=!configured.working||isWeeklyOff(configured,dateStr);const holiday=calendar?.holiday||null;const isHoliday=Boolean(holiday);
   const dayRule={...configured,working:Boolean(configured.working&&!isWeeklyOff(configured,dateStr)&&!isHoliday)};
-  const grace=Number.isFinite(Number(shift?.grace_period_minutes))?Number(shift.grace_period_minutes):10;
+  const grace=Number.isFinite(Number(shift?.attendance_late_grace_minutes))?Number(shift.attendance_late_grace_minutes):(Number.isFinite(Number(shift?.grace_period_minutes))?Number(shift.grace_period_minutes):10);
   const earlyGrace=Math.max(0,Number(shift?.early_leave_grace_minutes||0));
   const expectedMinutes=dayRule.working?(dayRule.start&&dayRule.end?minutesBetweenSchedule(dayRule.start,dayRule.end):480):0;
   const weeklyOffFlag=!isHoliday&&(weeklyOff||isWeeklyOff(configured,dateStr));
@@ -59,7 +59,7 @@ async function ensureDailyAttendanceForDate(tenantId,dateStr){
   const leaves=(await db.query("SELECT employee_id FROM leave_requests WHERE tenant_id=$1 AND status='Approved' AND start_date <= $2::date AND end_date >= $2::date",[tenantId,dateStr])).rows;const onLeave=new Set(leaves.map(r=>String(r.employee_id)));
   const anchor=new Date(dateStr+'T12:00:00Z');anchor.setUTCDate(anchor.getUTCDate()+1);const nextDate=anchor.toISOString().slice(0,10);let created=0,reconciled=0;
   for(const emp of employees){
-    const schedule=typeof emp.schedule==='string'?JSON.parse(emp.schedule):(emp.schedule||{});const shift={schedule,grace_period_minutes:emp.grace_period_minutes||10,early_leave_grace_minutes:Number(attendanceSettings.earlyLeaveGraceMinutes||0)};const holiday=await getCalendarForDate(db,tenantId,dateStr,emp.branch_id);
+    const schedule=typeof emp.schedule==='string'?JSON.parse(emp.schedule):(emp.schedule||{});const shift={schedule,grace_period_minutes:emp.grace_period_minutes||10,early_leave_grace_minutes:Number(attendanceSettings.earlyLeaveGraceMinutes||0),attendance_late_grace_minutes:Number(attendanceSettings.lateGraceMinutes||10)};const holiday=await getCalendarForDate(db,tenantId,dateStr,emp.branch_id);
     const punches=(await db.query('SELECT punch_time,punch_type FROM punch_logs WHERE tenant_id=$1 AND employee_id=$2 AND punch_time >= $3::timestamptz AND punch_time < $4::timestamptz ORDER BY punch_time ASC',[tenantId,emp.id,dateStr+'T00:00:00+05:30',nextDate+'T00:00:00+05:30'])).rows;
     const evaluated=evaluateDayAttendance(shift,punches,dateStr,{holiday});const status=onLeave.has(String(emp.id))?'On Leave':evaluated.status;const ex=existingBy.get(String(emp.id));
     if(!ex){await db.query(`INSERT INTO daily_attendance(tenant_id,employee_id,work_date,shift_id,status,first_in,last_out,effective_minutes,expected_minutes,overtime_minutes,late_minutes,early_leave_minutes,is_half_day,is_weekly_off,is_holiday,holiday_name,holiday_paid,week_of_month,updated_at)
