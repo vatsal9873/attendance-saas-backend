@@ -165,6 +165,12 @@ async function ingestPunch({ tenantId, deviceId, biometricPin, punchTime, punchT
            overtime_minutes = EXCLUDED.overtime_minutes,
            late_minutes = EXCLUDED.late_minutes,
            is_half_day = EXCLUDED.is_half_day,
+           is_weekly_off = EXCLUDED.is_weekly_off,
+           is_holiday = EXCLUDED.is_holiday,
+           holiday_name = EXCLUDED.holiday_name,
+           holiday_paid = EXCLUDED.holiday_paid,
+           week_of_month = EXCLUDED.week_of_month,
+           early_leave_minutes = EXCLUDED.early_leave_minutes,
            updated_at = NOW()
          RETURNING *`,
         [tenantId, employee.id, dateStr, employee.shift_id, evalResult.status, evalResult.firstIn, evalResult.lastOut,
