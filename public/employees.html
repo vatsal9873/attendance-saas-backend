@@ -311,7 +311,7 @@ function getProfilePayload(){
   const get = (k) => fd.get(k);
   const check = (k) => fd.get(k) === 'on';
   return {
-    personalEmail:get('personalEmail'), gender:get('gender'), employmentType:get('employmentType'), dateOfBirth:get('dateOfBirth'),
+    personalEmail:get('personalEmail'), gender:get('gender'), employmentType:get('employmentType'), dateJoined:get('dateJoined'), dateOfBirth:get('dateOfBirth'),
     reportingManagerId:get('reportingManagerId') || null, photoUrl:get('photoUrl'), rfidCard:get('rfidCard'), fingerprintEnrollmentStatus:get('fingerprintEnrollmentStatus'),
     faceEnrollmentStatus:get('faceEnrollmentStatus'), weeklyOffDay:get('weeklyOffDay'), attendancePolicy:get('attendancePolicy'), latePolicy:get('latePolicy'),
     branchId:get('branchId') || null, shiftId:get('shiftId') || null, assignedDeviceId:get('assignedDeviceId') || null, biometricPin:get('biometricPin') || null,
@@ -446,7 +446,7 @@ function fillProfileForm(data){
   const p = data.profile || {};
   const v = data.private || {};
   setField('name', e.name); setField('empCode', e.empCode); setField('email', e.email); setField('phone', e.phone); setField('department', e.department); setField('role', e.role); setField('baseSalary', e.baseSalary); setField('status', e.status);
-  setField('personalEmail', e.personalEmail); setField('gender', e.gender); setField('employmentType', e.employmentType || 'full_time'); setField('dateOfBirth', p.dateOfBirth); setField('branchId', e.branchId); setField('reportingManagerId', e.reportingManagerId); setField('photoUrl', e.photoUrl);
+  setField('personalEmail', e.personalEmail); setField('gender', e.gender); setField('employmentType', e.employmentType || 'full_time'); setField('dateJoined', e.dateJoined ? String(e.dateJoined).slice(0,10) : ''); setField('dateOfBirth', p.dateOfBirth); setField('branchId', e.branchId); setField('reportingManagerId', e.reportingManagerId); setField('photoUrl', e.photoUrl);
   setField('biometricPin', e.biometricPin); setField('rfidCard', e.rfidCard); setField('assignedDeviceId', e.assignedDeviceId); setField('shiftId', e.shiftId); setField('weeklyOffDay', e.weeklyOffDay || 'Sunday'); setField('fingerprintEnrollmentStatus', e.fingerprintEnrollmentStatus || 'not_enrolled'); setField('faceEnrollmentStatus', e.faceEnrollmentStatus || 'not_enrolled'); setField('attendancePolicy', e.attendancePolicy); setField('latePolicy', e.latePolicy);
   setField('currentAddress', p.currentAddress); setField('permanentAddress', p.permanentAddress); setField('city', p.city); setField('state', p.state); setField('pincode', p.pincode); setField('country', p.country || 'India');
   setField('monthlyCtc', p.monthlyCtc); setField('basicSalary', p.basicSalary || e.baseSalary); setField('hra', p.hra); setField('specialAllowance', p.specialAllowance); setField('variablePay', p.variablePay); setField('overtimeRate', p.overtimeRate); setField('pfApplicable', p.pfApplicable); setField('esicApplicable', p.esicApplicable); setField('ptApplicable', p.ptApplicable); setField('tdsApplicable', p.tdsApplicable);
