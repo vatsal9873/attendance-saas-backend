@@ -27,11 +27,13 @@ let currentRows = [];
 async function load() {
   const el = document.getElementById('page-content');
   const data = await Api.get(`/api/v1/payroll?month=${encodeURIComponent(selectedMonth)}`);
-  currentRows = Array.isArray(data.rows) ? data.rows : [];
+  const safeData = data && typeof data === 'object' ? data : {};
+  currentRows = Array.isArray(safeData.rows) ? safeData.rows.filter(r => r && typeof r === 'object') : [];
   const me = Api.user();
   const canApprove = me && ['Owner', 'Admin'].includes(me.role);
 
-  const rows = currentRows.map(r => `
+  const rowList = Array.isArray(currentRows) ? currentRows : [];
+  const rows = (() => { const out=[]; for (const r of rowList) { out.push(`
     <tr class="border-b border-slate-100 ${r.flagged ? 'bg-amber-50/40' : ''}">
       <td class="py-3 px-4">
         <input type="checkbox" class="row-check" data-emp="${esc(r.employeeId)}" ${r.approvalStatus === 'Ready' ? 'checked' : ''} ${canApprove ? '' : 'disabled'} onchange="toggleOne(this)" />
@@ -50,7 +52,7 @@ async function load() {
       <td class="py-3 px-4 text-sm font-semibold text-slate-900">₹${Number(r.finalSalary || 0).toLocaleString('en-IN')}</td>
       <td class="py-3 px-4"><span class="text-xs px-2 py-0.5 rounded-full ${r.approvalStatus === 'Ready' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}">${esc(r.approvalStatus || 'Pending')}</span>${r.pendingOvertimeMinutes ? '<div class="text-[10px] text-amber-600 mt-1">OT approval pending</div>' : ''}</td>
       <td class="py-3 px-4"><button type="button" class="text-xs text-indigo-600 font-medium" onclick="generatePayslip('${esc(r.employeeId)}')">Payslip</button></td>
-    </tr>`).join('');
+    </tr>`); } return out.join(''); })();
 
   el.innerHTML = `
     <div class="flex items-center justify-between mb-6">
@@ -60,15 +62,15 @@ async function load() {
       </div>
       <div class="flex items-center gap-2">
         <input id="month-input" type="month" value="${esc(selectedMonth)}" class="h-10 px-3 border border-slate-300 rounded-lg text-sm" />
-        <button id="export-payroll" onclick="exportPayrollCsv()" class="h-10 px-4 border border-slate-300 text-sm font-medium rounded-lg">Export CSV</button><button id="run-payroll" onclick="runPayroll()" class="h-10 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg">${data.locked ? 'Re-run & Lock' : 'Run Payroll & Lock'}</button>
+        <button id="export-payroll" onclick="exportPayrollCsv()" class="h-10 px-4 border border-slate-300 text-sm font-medium rounded-lg">Export CSV</button><button id="run-payroll" onclick="runPayroll()" class="h-10 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg">${safeData.locked ? 'Re-run & Lock' : 'Run Payroll & Lock'}</button>
       </div>
     </div>
 
     <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
-      <div class="bg-white border border-slate-200 rounded-xl p-5"><p class="text-xs text-slate-500 mb-1">Total Payroll (Ready only)</p><p class="text-2xl font-bold text-slate-900">₹${Number(data.totalPayroll || 0).toLocaleString('en-IN')}</p></div>
-      <div class="bg-white border border-slate-200 rounded-xl p-5"><p class="text-xs text-slate-500 mb-1">Ready</p><p class="text-2xl font-bold text-emerald-600">${Number(data.readyCount || 0)}</p></div>
-      <div class="bg-white border border-slate-200 rounded-xl p-5"><p class="text-xs text-slate-500 mb-1">Pending</p><p class="text-2xl font-bold text-amber-600">${Number(data.pendingCount || 0)}</p></div>
-      <div class="bg-white border border-slate-200 rounded-xl p-5"><p class="text-xs text-slate-500 mb-1">Status</p><p class="text-2xl font-bold ${data.locked ? 'text-indigo-600' : 'text-slate-400'}">${data.locked ? 'Locked' : 'Draft'}</p></div>
+      <div class="bg-white border border-slate-200 rounded-xl p-5"><p class="text-xs text-slate-500 mb-1">Total Payroll (Ready only)</p><p class="text-2xl font-bold text-slate-900">₹${Number(safeData.totalPayroll || 0).toLocaleString('en-IN')}</p></div>
+      <div class="bg-white border border-slate-200 rounded-xl p-5"><p class="text-xs text-slate-500 mb-1">Ready</p><p class="text-2xl font-bold text-emerald-600">${Number(safeData.readyCount || 0)}</p></div>
+      <div class="bg-white border border-slate-200 rounded-xl p-5"><p class="text-xs text-slate-500 mb-1">Pending</p><p class="text-2xl font-bold text-amber-600">${Number(safeData.pendingCount || 0)}</p></div>
+      <div class="bg-white border border-slate-200 rounded-xl p-5"><p class="text-xs text-slate-500 mb-1">Status</p><p class="text-2xl font-bold ${safeData.locked ? 'text-indigo-600' : 'text-slate-400'}">${safeData.locked ? 'Locked' : 'Draft'}</p></div>
     </div>
 
     <div class="bg-white border border-slate-200 rounded-xl overflow-hidden overflow-x-auto">
