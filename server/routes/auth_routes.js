@@ -1,6 +1,6 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
-const { query } = require('../config/database');
+const { query, getClient } = require('../config/database');
 const { generateToken, verifyToken, SESSION_COOKIE } = require('../middleware/auth');
 const { rateLimit } = require('../middleware/security');
 const { audit } = require('../services/audit_service');
@@ -19,6 +19,77 @@ function clearSessionCookie(res) {
   const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
   res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict${secure}`);
 }
+
+router.post('/register', loginLimiter, async (req, res) => {
+  const { companyName, ownerName, email, password } = req.body || {};
+  const cleanCompany = typeof companyName === 'string' ? companyName.trim() : '';
+  const cleanOwner = typeof ownerName === 'string' ? ownerName.trim() : '';
+  const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  if (!cleanCompany || !cleanOwner || !cleanEmail || typeof password !== 'string') return res.status(400).json({ error: 'Company name, owner name, email, and password are required.' });
+  if (cleanCompany.length > 255 || cleanOwner.length > 255) return res.status(400).json({ error: 'Company name and owner name must be 255 characters or fewer.' });
+  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(cleanEmail)) return res.status(400).json({ error: 'Please provide a valid email address.' });
+  if (password.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters.' });
+  if (password.length > MAX_PASSWORD_LENGTH) return res.status(400).json({ error: 'Password is too long.' });
+
+  const slugBase = cleanCompany.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'company';
+  const slug = `${slugBase}-${Date.now().toString(36).slice(-8)}`;
+  const client = await getClient();
+  try {
+    await client.query('BEGIN');
+    const existing = await client.query('SELECT id FROM users WHERE LOWER(email) = LOWER($1)', [cleanEmail]);
+    if (existing.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'A login with this email already exists.' });
+    }
+
+    const tenantRes = await client.query(
+      `INSERT INTO tenants (slug, name, plan_tier, status, max_employees, max_devices, billing_email)
+       VALUES ($1, $2, 'starter', 'active', 25, 2, $3)
+       RETURNING id, name, slug, plan_tier`,
+      [slug, cleanCompany, cleanEmail]
+    );
+    const tenant = tenantRes.rows[0];
+
+    await client.query(
+      `INSERT INTO subscriptions (tenant_id, plan_tier, status, billing_cycle, amount, currency, provider, current_period_start, current_period_end)
+       VALUES ($1, 'starter', 'trialing', 'monthly', 0, 'INR', 'manual', NOW(), NOW() + INTERVAL '14 days')`,
+      [tenant.id]
+    );
+
+    const passwordHash = await bcrypt.hash(password, 12);
+    const userRes = await client.query(
+      `INSERT INTO users (tenant_id, email, password_hash, name, role, title)
+       VALUES ($1, $2, $3, $4, 'owner', 'Company Owner')
+       RETURNING id, tenant_id, email, name, role, title`,
+      [tenant.id, cleanEmail, passwordHash, cleanOwner]
+    );
+
+    const defaultPolicies = [
+      ['Sick Leave', true, 12], ['Casual Leave', true, 10], ['Paid Leave', true, 15], ['Unpaid Leave', false, 0]
+    ];
+    for (const [name, paid, allowance] of defaultPolicies) {
+      await client.query(
+        `INSERT INTO leave_policies (tenant_id, name, paid, annual_allowance, requires_approval, deducts_balance, carry_forward, carry_forward_max, applicability, effective_from, is_active)
+         VALUES ($1, $2, $3, $4, TRUE, $3, FALSE, 0, 'all', CURRENT_DATE, TRUE)`,
+        [tenant.id, name, paid, allowance]
+      );
+    }
+
+    await client.query('COMMIT');
+    const user = userRes.rows[0];
+    const token = generateToken({ ...user, tenantId: tenant.id, authVersion: 0 });
+    setSessionCookie(res, token);
+    await audit({ tenantId: tenant.id, userId: user.id, action: 'company.created', entityType: 'tenant', entityId: tenant.id, metadata: { ownerEmail: cleanEmail }, ipAddress: req.ip });
+    res.status(201).json({ message: 'Company created successfully.', user: { ...user, role: 'Owner', tenantName: tenant.name, tenantSlug: tenant.slug, planTier: tenant.plan_tier } });
+  } catch (err) {
+    try { await client.query('ROLLBACK'); } catch (_) {}
+    if (err.code === '23505') return res.status(409).json({ error: 'A company or login with these details already exists.' });
+    console.error('[Register Error]', err);
+    res.status(500).json({ error: 'Failed to create company.' });
+  } finally {
+    client.release();
+  }
+});
 
 router.post('/login', loginLimiter, async (req, res) => {
   const { email, password } = req.body;
