@@ -27,7 +27,7 @@ router.post('/register', loginLimiter, async (req, res) => {
   const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
   if (!cleanCompany || !cleanOwner || !cleanEmail || typeof password !== 'string') return res.status(400).json({ error: 'Company name, owner name, email, and password are required.' });
   if (cleanCompany.length > 255 || cleanOwner.length > 255) return res.status(400).json({ error: 'Company name and owner name must be 255 characters or fewer.' });
-  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(cleanEmail)) return res.status(400).json({ error: 'Please provide a valid email address.' });
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) return res.status(400).json({ error: 'Please provide a valid email address.' });
   if (password.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters.' });
   if (password.length > MAX_PASSWORD_LENGTH) return res.status(400).json({ error: 'Password is too long.' });
 
