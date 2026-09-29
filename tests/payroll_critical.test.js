@@ -22,7 +22,8 @@ function monthDates(month){
   return out;
 }
 const denominatorDates = monthDates('2026-09');
-const evaluationDates = denominatorDates.slice(0,20);\nfunction isScheduledDate(d){ return new Date(d+'T12:00:00Z').getUTCDay()!==0; }
+const evaluationDates = denominatorDates.slice(0,20);
+function isScheduledDate(d){ return new Date(d+'T12:00:00Z').getUTCDay()!==0; }
 function presentAttendance(dates){ return dates.filter(isScheduledDate).map(d=>({work_date:d,status:'Present',last_out:new Date(d+'T18:00:00Z')})); }
 
 const baseRules = {
