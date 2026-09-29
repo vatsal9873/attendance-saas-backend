@@ -1,4 +1,4 @@
-(function(){const href='css/staffivo-modern.css';if(!document.querySelector('link[href="'+href+'"]')){const l=document.createElement('link');l.rel='stylesheet';l.href=href;document.head.appendChild(l);}})();
+(function(){const href='css/salary-sathi-modern.css';if(!document.querySelector('link[href="'+href+'"]')){const l=document.createElement('link');l.rel='stylesheet';l.href=href;document.head.appendChild(l);}})();
 // Renders the sidebar + topbar into #app-shell on every authenticated page.
 const SEARCH_CONTEXT = {
   employees: { placeholder: 'Search employees...', aria: 'Search employees' },
@@ -38,7 +38,7 @@ function renderShell(user = null) {
       <div>
         <div class="sf-brand">
           <div class="sf-brand-mark">S</div>
-          <span class="sf-brand-name">Staffivo</span>
+          <span class="sf-brand-name">Salary Sathi</span>
         </div>
         <nav class="sf-nav" aria-label="Main navigation">${navHtml}</nav>
       </div>
@@ -88,7 +88,7 @@ function renderShell(user = null) {
       clearTimeout(globalSearch._searchTimer);
       const query = String(event.target.value || '').trim();
       globalSearch._searchTimer = setTimeout(() => {
-        document.dispatchEvent(new CustomEvent('staffivo:search', {
+        document.dispatchEvent(new CustomEvent('salary-sathi:search', {
           detail: { query }
         }));
       }, 220);
