@@ -2993,3 +2993,311 @@ The repository and CI are green, but the deployed Render URL could not be fetche
 - Rate limiting is process-local and should move to shared storage before horizontal scaling.
 
 
+
+
+---
+
+## Current reconciliation checkpoint — 2026-09-29
+
+This section supersedes older live-state snapshots where they conflict with the current repository/Neon state. It was prepared by reconciling the GitHub repository, the connected Neon production database, and the deployed Render website.
+
+### Canonical project references
+
+- GitHub repository: `https://github.com/vatsal9873/attendance-saas-backend`
+- Primary branch: `main`
+- Render application: `https://attendance-saas-backend-c7sb.onrender.com/`
+- Login page: `https://attendance-saas-backend-c7sb.onrender.com/login.html`
+- Neon project: `attendance-saas`
+- Neon project ID: `royal-sound-76877672`
+- Neon database: `neondb`
+- Neon production branch: `br-lively-resonance-b30bcu03`
+- Neon region: `aws-ap-southeast-1`
+- PostgreSQL version: 18
+
+### Current source-of-truth interpretation
+
+The repository implementation and live PostgreSQL schema are newer than several historical sections of this document. Do not use old phase snapshots as the current schema specification.
+
+Current source-of-truth order remains:
+
+1. Live PostgreSQL schema/constraints
+2. Current backend implementation
+3. Automated tests/CI
+4. Current frontend implementation
+5. Deployment configuration
+6. Historical checkpoints in this file
+
+When an older checkpoint says that a table, feature, tenant, count, or deployment state is current, verify it against the live system before relying on it.
+
+### Current live Neon application schema
+
+The connected Neon `public` schema currently contains 26 Staffivo application tables:
+
+```text
+attendance_breaks
+audit_logs
+branches
+company_holidays
+company_rule_versions
+company_rules
+daily_attendance
+devices
+employee_documents
+employee_private_data
+employee_profiles
+employee_status_history
+employees
+leave_balances
+leave_policies
+leave_policy_assignments
+leave_requests
+overtime_approvals
+payroll_approvals
+payroll_runs
+punch_logs
+salary_advances
+shifts
+subscriptions
+tenants
+users
+```
+
+Neon-managed `neon_auth` infrastructure is separate from the Staffivo application schema.
+
+### Current live row-count snapshot
+
+Read-only query performed against the connected Neon production branch on 2026-09-29:
+
+| Table | Rows |
+|---|---:|
+| tenants | 5 |
+| users | 10 |
+| employees | 13 |
+| devices | 6 |
+| punch_logs | 80 |
+| daily_attendance | 127 |
+| leave_requests | 6 |
+| leave_balances | 40 |
+| payroll_runs | 0 |
+| payroll_approvals | 6 |
+| branches | 5 |
+| audit_logs | 447 |
+| salary_advances | 0 |
+| overtime_approvals | 3 |
+
+These are diagnostic counts, not product KPIs.
+
+### Current tenant/subscription observations
+
+The live database currently contains five tenants. Two active tenants were found without a corresponding subscription row:
+
+- Globex International — active, Starter
+- Moon Corp Test — active, Pro
+
+This is a billing/onboarding consistency issue to investigate. Do not state that missing subscriptions automatically block access: the current `tenant_context.js` logic blocks explicitly inactive/expired subscription states, while a missing subscription is not currently treated as an automatic access block.
+
+The live tenant quota values should be treated as tenant-specific configuration. The static commercial catalog in `server/services/plan_service.js` is the product default catalog and is not guaranteed to equal every existing test tenant's manually configured quota.
+
+### Current database integrity checks
+
+The following read-only integrity checks were performed against production:
+
+- Orphan attendance records: 0
+- Orphan punch records: 0
+- Orphan device records: 0
+- Duplicate tenant + employee + work-date daily attendance groups: 0
+- Duplicate non-null tenant + device + external-event punch groups: 0
+
+These checks do not replace the automated regression suite or a full database constraint audit.
+
+### Current backend architecture confirmed
+
+The current implementation is a Node.js/Express server with:
+
+- PostgreSQL/Neon via `pg`
+- `pg-mem` for isolated regression testing
+- server-served HTML
+- vanilla browser JavaScript
+- Tailwind CDN
+- Socket.IO realtime events
+- JWT authentication
+- HttpOnly SameSite=Strict `wc_session` browser authentication cookie
+- tenant middleware
+- role middleware
+- hashed biometric-device API keys
+- AES-256-GCM protection for sensitive employee data
+- audit logging
+- quota enforcement
+
+The major business areas currently represented in backend routes/services are:
+
+```text
+Authentication / Sessions
+Tenant / SaaS administration
+Company settings
+Users and roles
+Employees
+Employee private data and documents
+Branches
+Shifts
+Devices
+Biometric punch ingestion
+ADMS/iClock integration
+Attendance
+Attendance corrections
+Attendance breaks
+Leave policies
+Leave assignments/balances/requests
+Company holidays
+Configurable company rules
+Overtime approvals
+Salary advances
+Payroll preview/approval/finalization
+Reports
+Subscriptions and quotas
+Realtime device/attendance events
+Audit logging
+```
+
+### Current attendance data flow
+
+The canonical attendance path is:
+
+```text
+Biometric terminal / ADMS
+        |
+        v
+Device authentication / tenant resolution
+        |
+        v
+Punch ingestion
+        |
+        +--> idempotency / validation
+        |
+        v
+punch_logs
+        |
+        v
+Attendance engine
+        |
+        +--> shift rules
+        +--> IST work date
+        +--> holidays
+        +--> weekly offs
+        +--> breaks
+        +--> leave
+        +--> late / early leave
+        +--> half day
+        +--> overtime
+        |
+        v
+daily_attendance
+        |
+        +--> Dashboard
+        +--> Attendance Records
+        +--> Reports
+        +--> Payroll
+        +--> realtime updates
+```
+
+The K90 Pro / eSSL-style ADMS work documented elsewhere in this repository is part of the integration path. The device sends iClock-style requests such as `/iclock/cdata.aspx` and `/iclock/getrequest.aspx`; device serial registration and tenant resolution are required before production ingestion.
+
+### Current payroll model
+
+Payroll is implemented as an attendance-driven calculation engine.
+
+The current code considers, depending on configured rules:
+
+- base salary
+- allowances
+- scheduled/work days
+- calendar/fixed/scheduled-day salary basis
+- approved paid leave
+- unpaid leave
+- absence deductions
+- half-day deductions
+- missing-punch deductions
+- overtime by normal day / weekly off / holiday
+- overtime approval
+- overtime rounding/minimum/maximum rules
+- salary advances
+- PF
+- ESI
+- professional tax
+- TDS
+- employee/employer statutory totals
+- payroll employee approval state
+- payroll run state
+- payroll finalization/locking
+
+Important product limitation:
+
+> Staffivo has a functioning configurable attendance-based payroll engine, but it must not yet be described as a complete production-ready Indian statutory payroll/compliance system. Statutory rates, ceilings, state-specific rules, filing/return workflows, and compliance validation require separate production validation.
+
+### Current subscription model
+
+The static default plan catalog in `server/services/plan_service.js` is currently:
+
+| Plan | Monthly price | Employees | Devices |
+|---|---:|---:|---:|
+| Free | ₹0 | 25 | 2 |
+| Starter | ₹1,499 | 50 | 3 |
+| Pro | ₹4,999 | 100 | 5 |
+| Enterprise | ₹9,999 | 500 | 25 |
+
+Tenant-specific quota values can differ from these defaults. Do not overwrite existing tenant configuration merely to make it match the catalog.
+
+There is currently no complete production payment-provider/webhook billing implementation. Manual subscription state remains supported.
+
+### Deployed website verification
+
+The intended deployed website is:
+
+`https://attendance-saas-backend-c7sb.onrender.com/`
+
+The login page is:
+
+`https://attendance-saas-backend-c7sb.onrender.com/login.html`
+
+A live external fetch was attempted on 2026-09-29. The available web reader received HTTP 503 from the Render service, so this checkpoint records the website as **not externally verified at that moment**.
+
+Do not interpret that 503 alone as proof of an application outage. It means the available external reader could not obtain the deployed page during this verification.
+
+The repository and Neon database therefore remain the stronger sources for implementation/schema facts in this checkpoint.
+
+### Current production-readiness gaps
+
+Before treating Staffivo as ready for broad paid-customer deployment, explicitly address:
+
+1. Production payment provider and webhook integration.
+2. Complete Indian payroll/statutory compliance validation.
+3. Final vendor-specific biometric adapter/protocol validation for each supported hardware model.
+4. Always-on production hosting rather than relying on a Render Free service for customer-critical attendance collection.
+5. Shared/distributed rate limiting before horizontal scaling.
+6. Subscription/onboarding consistency for active tenants without subscription rows.
+7. Full live-site smoke testing after the deployed service is reachable.
+8. Production monitoring, alerting, backup/restore verification, and operational runbooks.
+9. Final privacy/security review before exposing sensitive employee and payroll functionality to paying customers.
+
+### Safe AI development rules for future work
+
+Any future AI agent working on Staffivo should:
+
+- read this file before making architectural changes
+- inspect the actual route/service/schema before editing
+- preserve tenant isolation
+- preserve backend role enforcement
+- preserve sensitive-data encryption/masking
+- preserve punch idempotency
+- preserve IST and overnight-shift behavior
+- preserve payroll approval/finalization locking
+- add regression coverage for meaningful behavior changes
+- use additive/backward-compatible migrations
+- never run destructive seed operations against production Neon
+- never place passwords, JWT secrets, API keys, device keys, or other credentials in `MIND.md`
+- update this checkpoint after significant schema or production architecture changes
+
+### Maintenance rule
+
+This section is a dated reconciliation, not a permanent claim that the system will remain unchanged. When code, schema, deployment, or commercial configuration changes, update the current checkpoint rather than silently leaving stale production facts in earlier sections.
+
