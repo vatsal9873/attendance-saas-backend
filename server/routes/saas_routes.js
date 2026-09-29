@@ -1,8 +1,9 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
-const { query } = require('../config/database');
+const { query, getClient } = require('../config/database');
 const { verifyToken, requireSuperAdmin } = require('../middleware/auth');
 const { getISTDateStr } = require('../utils/istTime');
+const { getPlan } = require('../services/plan_service');
 
 const router = express.Router();
 
@@ -126,7 +127,15 @@ router.patch('/tenants/:id', async (req, res) => {
   const { id } = req.params;
   const { status, plan_tier, max_employees, max_devices, name } = req.body;
 
+  if (plan_tier !== undefined && !getPlan(plan_tier)) {
+    return res.status(400).json({ error: 'Unknown plan tier.' });
+  }
+
+  let client;
   try {
+    client = await getClient();
+    await client.query('BEGIN');
+
     const updates = [];
     const values = [];
     let idx = 1;
@@ -136,16 +145,22 @@ router.patch('/tenants/:id', async (req, res) => {
       values.push(status);
     }
     if (plan_tier !== undefined) {
+      const plan = getPlan(plan_tier);
       updates.push(`plan_tier = $${idx++}`);
-      values.push(plan_tier);
-    }
-    if (max_employees !== undefined) {
+      values.push(String(plan_tier).trim().toLowerCase());
       updates.push(`max_employees = $${idx++}`);
-      values.push(Number(max_employees));
-    }
-    if (max_devices !== undefined) {
+      values.push(plan.maxEmployees);
       updates.push(`max_devices = $${idx++}`);
-      values.push(Number(max_devices));
+      values.push(plan.maxDevices);
+    } else {
+      if (max_employees !== undefined) {
+        updates.push(`max_employees = $${idx++}`);
+        values.push(Number(max_employees));
+      }
+      if (max_devices !== undefined) {
+        updates.push(`max_devices = $${idx++}`);
+        values.push(Number(max_devices));
+      }
     }
     if (name !== undefined) {
       updates.push(`name = $${idx++}`);
@@ -153,29 +168,44 @@ router.patch('/tenants/:id', async (req, res) => {
     }
 
     if (updates.length === 0) {
+      await client.query('ROLLBACK');
       return res.status(400).json({ error: 'No update fields provided.' });
     }
 
-    updates.push(`updated_at = NOW()`);
+    updates.push('updated_at = NOW()');
     values.push(id);
 
     const updateQuery = `
-      UPDATE tenants 
+      UPDATE tenants
       SET ${updates.join(', ')}
       WHERE id = $${idx}
       RETURNING *
     `;
 
-    const result = await query(updateQuery, values);
+    const result = await client.query(updateQuery, values);
     if (result.rows.length === 0) {
+      await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Tenant not found.' });
     }
 
+    if (plan_tier !== undefined) {
+      const plan = getPlan(plan_tier);
+      await client.query(
+        `UPDATE subscriptions
+         SET plan_tier = $1, amount = $2, status = 'active', updated_at = NOW()
+         WHERE tenant_id = $3`,
+        [String(plan_tier).trim().toLowerCase(), plan.monthlyPrice, id]
+      );
+    }
+
+    await client.query('COMMIT');
     res.json(result.rows[0]);
   } catch (err) {
+    if (client) { try { await client.query('ROLLBACK'); } catch {} }
     console.error('[SaaS Update Tenant Error]', err);
     res.status(500).json({ error: 'Failed to update tenant configuration.' });
+  } finally {
+    if (client) client.release();
   }
 });
-
 module.exports = router;
