@@ -159,7 +159,7 @@ function row(extraEmp={},attendance=[],leaves=[],evalDates=evaluationDates,denom
   const payrollHtml=fs.readFileSync(path.join(__dirname,'../public/payroll.html'),'utf8');
   assert.equal(payrollSource.includes('rulesRes.rows.map'),false);
   assert.equal(payrollSource.includes("const ruleMap=rulesRes && typeof rulesRes==='object' ? rulesRes : {};"),true);
-  const scripts=[...payrollHtml.matchAll(/<script(?: [^>]*)?>([\\s\\S]*?)<\\/script>/gi)].map(m=>m[1]);
+  const scripts=[...payrollHtml.matchAll(/<script(?: [^>]*)?>([\s\S]*?)<\/script>/gi)].map(m=>m[1]);
   const inline=scripts[scripts.length-1];
   assert.doesNotThrow(()=>new Function(inline));
 }
