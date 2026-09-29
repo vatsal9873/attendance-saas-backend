@@ -251,8 +251,8 @@ router.get('/:id/profile', requireRoles('owner', 'admin', 'manager', 'viewer'), 
       [req.params.id, req.tenantId]
     );
     if (!employeeRes.rows.length) return res.status(404).json({ error: 'Employee not found.' });
-    const profileRes = await query('SELECT * FROM employee_profiles WHERE employee_id=$1', [req.params.id]);
-    const privateRes = await query('SELECT encrypted_payload FROM employee_private_data WHERE employee_id=$1', [req.params.id]);
+    const profileRes = await query('SELECT p.* FROM employee_profiles p JOIN employees e ON e.id=p.employee_id WHERE p.employee_id=$1 AND e.tenant_id=$2', [req.params.id, req.tenantId]);
+    const privateRes = await query('SELECT p.encrypted_payload FROM employee_private_data p JOIN employees e ON e.id=p.employee_id WHERE p.employee_id=$1 AND e.tenant_id=$2', [req.params.id, req.tenantId]);
     const decrypted = privateRes.rows.length ? decryptObject(privateRes.rows[0].encrypted_payload) : {};
     const isSensitiveAllowed = ['owner', 'admin'].includes(req.user.role) && String(req.query.includeSensitive) === 'true';
     const safeEmployee = { ...employeeRes.rows[0] };
@@ -287,8 +287,8 @@ async function saveBasicProfile(req, res, allowSensitive) {
     let protectedExisting = {};
     if (!allowSensitive) {
       const existingProfile = await query(
-        'SELECT monthly_ctc,basic_salary,hra,special_allowance,variable_pay,overtime_rate,pf_applicable,esic_applicable,pt_applicable,tds_applicable FROM employee_profiles WHERE employee_id=$1',
-        [employeeId]
+        'SELECT p.monthly_ctc,p.basic_salary,p.hra,p.special_allowance,p.variable_pay,p.overtime_rate,p.pf_applicable,p.esic_applicable,p.pt_applicable,p.tds_applicable FROM employee_profiles p JOIN employees e ON e.id=p.employee_id WHERE p.employee_id=$1 AND e.tenant_id=$2',
+        [employeeId, req.tenantId]
       );
       const row = existingProfile.rows[0] || {};
       protectedExisting = {
@@ -632,12 +632,12 @@ router.post('/:id/documents', requireRoles('owner', 'admin'), async (req, res) =
        VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,document_type,original_name,mime_type,size_bytes,uploaded_by,created_at`,
       [req.tenantId, req.params.id, documentType, originalName, mimeType, buffer.length, encryptedContent, req.user.id]
     );
-    const profileRes = await query('SELECT documents_received FROM employee_profiles WHERE employee_id=$1', [req.params.id]);
+    const profileRes = await query('SELECT p.documents_received FROM employee_profiles p JOIN employees e ON e.id=p.employee_id WHERE p.employee_id=$1 AND e.tenant_id=$2', [req.params.id, req.tenantId]);
     const currentDocs = profileRes.rows[0]?.documents_received && typeof profileRes.rows[0].documents_received === 'object'
       ? profileRes.rows[0].documents_received
       : {};
     currentDocs[documentType] = true;
-    await query('UPDATE employee_profiles SET documents_received=$1,updated_at=NOW() WHERE employee_id=$2', [JSON.stringify(currentDocs), req.params.id]);
+    await query('UPDATE employee_profiles SET documents_received=$1,updated_at=NOW() WHERE employee_id=$2 AND employee_id IN (SELECT id FROM employees WHERE tenant_id=$3)', [JSON.stringify(currentDocs), req.params.id, req.tenantId]);
     await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'employee.document_uploaded', entityType: 'employee_document', entityId: inserted.rows[0].id, metadata: { employeeId: req.params.id, documentType, sizeBytes: buffer.length }, ipAddress: req.ip });
     res.status(201).json({ document: inserted.rows[0] });
   } catch (err) {
