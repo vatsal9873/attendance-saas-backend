@@ -157,13 +157,14 @@ function evaluateDayAttendance(shift,punches,dateStr,calendar={},attendanceRules
   const lateMinutes=inDate&&inRel>expectedStart+grace?inRel-expectedStart:0;
   const earlyLeaveMinutes=outDate&&outRel<expectedEnd-earlyGrace?Math.max(0,expectedEnd-outRel):0;
   const halfDayThreshold=Math.max(0,Number(attendanceRules?.halfDayAfterMinutes)||0);
+  const configuredHalfDay=Boolean(dayRule.isHalfDay);
   const absentThreshold=Math.max(0,Number(attendanceRules?.absentAfterMinutes)||0);
   let status='Present';
   if(missingPunch){
     status='Incomplete / Missing Punch';
   }else if(absentThreshold>0&&effectiveMinutes<absentThreshold){
     status='Absent';
-  }else if(halfDayThreshold>0&&effectiveMinutes<halfDayThreshold){
+  }else if(configuredHalfDay||(halfDayThreshold>0&&effectiveMinutes<halfDayThreshold)){
     status='Half Day';
   }else if(lateMinutes>0&&earlyLeaveMinutes>0){
     status='Late + Early Leave';
