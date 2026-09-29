@@ -3484,3 +3484,52 @@ Do not assume that changing the product name from Staffivo to SalarySathi means 
 10. Only then begin onboarding real paying customers.
 
 The testing environment should remain available after launch as a safe place to reproduce bugs and test future changes before production release.
+
+
+---
+
+## Customer onboarding policy — 2026-09-30
+
+Public self-service company registration is intentionally disabled.
+
+SalarySathi's business model is admin-provisioned customer onboarding:
+
+1. Customer contacts/pays SalarySathi for the service.
+2. SalarySathi administration collects the customer's required company and owner/login information.
+3. SalarySathi administration creates the tenant/company and its subscription in the backend/SaaS administration layer.
+4. SalarySathi administration creates the initial Owner/Admin login.
+5. The customer receives their login credentials/access instructions.
+6. The customer logs in and manages their own employees, attendance, leave, payroll, devices, and other permitted company settings.
+
+### Enforcement
+
+- The public login page no longer displays a **Create a new company** link.
+- The public `/api/v1/auth/register` endpoint is disabled and returns HTTP 403.
+- The old public `signup.html` page has been removed.
+- Tenant creation remains an administrative operation through the protected SaaS administration routes; those routes require SuperAdmin authentication.
+- Future SalarySathi admin/business-management software will provide the preferred interface for customer onboarding, subscriptions, provisioning, and other platform-level management.
+
+This is an intentional product rule, not a temporary UI change. Never re-enable public company self-registration unless the product owner explicitly changes this policy.
+
+### Customer access model
+
+```text
+Customer pays / signs up with SalarySathi
+                |
+                v
+       SalarySathi Administration
+                |
+                +--> Create Tenant/Company
+                +--> Create Subscription
+                +--> Create Owner/Admin user
+                +--> Configure plan/quota
+                +--> Configure initial settings
+                |
+                v
+         Customer login
+                |
+                v
+       Customer Dashboard
+```
+
+Do not create customer companies by exposing database credentials or direct public database access. Provision them through the protected backend/SuperAdmin workflow. Passwords and secrets must never be stored in MIND.md.
