@@ -43,7 +43,7 @@ async function load() {
         <button id="punch-btn-${d.id}" onclick="simulatePunch('${d.id}')" class="h-9 px-3 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg whitespace-nowrap">Punch In</button>
       </div>
       <div class="flex items-center gap-3 mt-2">
-        <button onclick="rotateKey(${JSON.stringify(d.id)}, ${JSON.stringify(d.name)})" class="text-xs text-indigo-600 font-medium">Rotate API key</button>
+        <button onclick="rotateKey('${d.id}', '${encodeURIComponent(d.name || '')}')" class="text-xs text-indigo-600 font-medium">Rotate API key</button>
         <button onclick="removeDevice('${d.id}')" class="text-xs text-red-600 font-medium">Remove device</button>
       </div>
       ${d.status === 'offline' ? `<button onclick="setOnline('${d.id}')" class="mt-2 w-full h-9 bg-red-600 hover:bg-red-700 text-white text-xs font-medium rounded-lg">Mark Back Online</button>` : ''}
@@ -118,7 +118,7 @@ async function submitAdd(e) {
   } catch (err) { UI.toast(err.message, 'error'); } finally { UI.setBusy(button, false); }
 }
 
-async function rotateKey(id, name) {
+async function rotateKey(id, encodedName) { const name=decodeURIComponent(encodedName||'');
   if (!confirm(`Rotate the API key for ${name}? The current key will stop working immediately.`)) return;
   try {
     const result = await Api.post(`/api/v1/devices/${id}/rotate-key`, {});
