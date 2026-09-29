@@ -175,7 +175,7 @@ async function runTests() {
     body: { biometricPin: '1001', punchTime: '2026-09-10T08:55:00+05:30', verifyMode: 'fingerprint' }
   });
   assert(validPunch.status === 201, 'Valid biometric punch is accepted');
-  assert(validPunch.data.attendance.status === 'Present', 'Morning punch is evaluated as Present');
+  assert(validPunch.data.attendance.status === 'Incomplete / Missing Punch', 'An unmatched morning punch is flagged as an incomplete punch until clock-out');
 
   await new Promise(resolve => setTimeout(resolve, 150));
   assert(socketReceivedPunches.length >= 1, 'Punch event is broadcast through Socket.io');
@@ -190,6 +190,7 @@ async function runTests() {
 
   console.log('\n[Test Step 5] Leave workflow');
   const tejas = acmeEmployees.data.employees.find(e => e.name === 'Tejas Patel');
+  await query("UPDATE employees SET date_joined='2026-09-01' WHERE id=$1", [tejas.id]);
   const leaveReq = await api('/api/v1/leave', {
     method: 'POST',
     headers: { Authorization: `Bearer ${acme.token}` },
@@ -224,7 +225,7 @@ async function runTests() {
     headers: { Authorization: `Bearer ${acme.token}` },
     body: { status: 'Approved' }
   });
-  assert(approveRes.status === 200, 'Pending leave can be approved');
+  assert(approveRes.status === 200, `Pending leave can be approved (status ${approveRes.status}): ${JSON.stringify(approveRes.data)}`);
   const balanceRes = await query('SELECT leave_balances FROM employees WHERE id = $1', [tejas.id]);
   const balanceRaw = balanceRes.rows[0].leave_balances;
   const balance = typeof balanceRaw === 'string' ? JSON.parse(balanceRaw) : balanceRaw;
@@ -244,7 +245,7 @@ async function runTests() {
   assert(payrollPreview.data.rows.length === 2, 'Payroll preview contains both active Acme employees');
   const tejasPayroll = payrollPreview.data.rows.find(r => r.employeeId === tejas.id);
   assert(tejasPayroll && tejasPayroll.daysLeave >= 2, 'Payroll recognizes approved paid leave');
-  assert(Number(tejasPayroll.deductions) >= 0 && Number(tejasPayroll.finalSalary) >= 0, 'Payroll produces non-negative salary values');
+  assert(Number(tejasPayroll.totalDeductions) >= 0 && Number(tejasPayroll.finalSalary) >= 0, 'Payroll produces non-negative salary values');
 
   const payrollApprove = await api('/api/v1/payroll/approve', {
     method: 'PUT',

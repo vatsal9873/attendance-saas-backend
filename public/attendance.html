@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Attendance Records — Staffivo</title>
+<title>Attendance Records — Salary Sathi</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -155,7 +155,7 @@ async function load(filter = attendanceFilter, date = selectedDate) {
 }
 
 async function exportAttendanceCsv(){const btn=document.getElementById('attendance-csv-btn');UI.setBusy(btn,true,'Downloading…');try{const q=new URLSearchParams({start:selectedDate,end:selectedDate,department:'All'});await Api.downloadFile('/api/v1/reports/export.csv?'+q.toString(),'attendance-'+selectedDate+'.csv');UI.toast('Attendance CSV downloaded.');}catch(err){UI.toast(err.message,'error')}finally{UI.setBusy(btn,false)}}
-function exportAttendancePdf(){const btn=document.getElementById('attendance-pdf-btn');UI.setBusy(btn,true,'Preparing…');document.title='Staffivo Attendance - '+selectedDate;window.print();setTimeout(()=>UI.setBusy(btn,false),300)}
+function exportAttendancePdf(){const btn=document.getElementById('attendance-pdf-btn');UI.setBusy(btn,true,'Preparing…');document.title='Salary Sathi Attendance - '+selectedDate;window.print();setTimeout(()=>UI.setBusy(btn,false),300)}
 
 async function startBreak(employeeId) {
   const btn=document.querySelector(`[onclick="startBreak('${employeeId}')"]`); if(btn) UI.setBusy(btn,true,'Starting…');

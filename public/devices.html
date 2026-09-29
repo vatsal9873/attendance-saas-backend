@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Devices — Staffivo</title>
+<title>Devices — Salary Sathi</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -34,7 +34,7 @@ async function load() {
         <span class="text-xs px-2 py-0.5 rounded-full ${d.status === 'online' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-100 text-red-700'}">${esc(d.status)}</span>
       </div>
       <p class="text-xs text-slate-500 mb-1">${esc(d.location)}</p>
-      <p class="text-xs text-slate-400 mb-3">${esc(d.type)} · ${esc(d.serial)}</p>
+      <p class="text-xs text-slate-400 mb-3">${esc(d.type)} · Serial: ${esc(d.serial)}</p>
       <p class="text-sm text-slate-600 mb-3">Today's throughput: <span class="font-semibold text-slate-900">${d.todaysCheckIns} check-ins</span></p>
       <div class="flex gap-2">
         <select id="emp-select-${d.id}" onchange="updatePunchButtonLabel('${d.id}', this.value)" class="flex-1 h-9 px-2 border border-slate-300 rounded-lg text-xs">
@@ -43,7 +43,7 @@ async function load() {
         <button id="punch-btn-${d.id}" onclick="simulatePunch('${d.id}')" class="h-9 px-3 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg whitespace-nowrap">Punch In</button>
       </div>
       <div class="flex items-center gap-3 mt-2">
-        <button onclick="rotateKey('${d.id}', '${esc(d.name).replace(/'/g, '&#39;')}')" class="text-xs text-indigo-600 font-medium">Rotate API key</button>
+        <button onclick="rotateKey('${d.id}', '${encodeURIComponent(d.name || '')}')" class="text-xs text-indigo-600 font-medium">Rotate API key</button>
         <button onclick="removeDevice('${d.id}')" class="text-xs text-red-600 font-medium">Remove device</button>
       </div>
       ${d.status === 'offline' ? `<button onclick="setOnline('${d.id}')" class="mt-2 w-full h-9 bg-red-600 hover:bg-red-700 text-white text-xs font-medium rounded-lg">Mark Back Online</button>` : ''}
@@ -58,7 +58,7 @@ async function load() {
       <button onclick="openAddModal()" class="h-10 px-4 inline-flex items-center bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg">+ Add Device</button>
     </div>
 
-    <p class="text-xs text-slate-400 mb-4 max-w-2xl">The Punch In/Punch Out button stands in for a real biometric machine's SDK/webhook call — in production, your fingerprint/face device pushes to this exact same <code class="bg-slate-100 px-1 rounded">POST /api/devices/:id/punch</code> endpoint when someone clocks in or out.</p>
+    <p class="text-xs text-slate-400 mb-4 max-w-2xl">The Punch In/Punch Out button is a simulator for testing. In production, your biometric device pushes attendance events to <code class="bg-slate-100 px-1 rounded">POST /api/v1/devices/:id/punch</code>.</p>
 
     <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">${cards}</div>
 
@@ -68,6 +68,7 @@ async function load() {
         <form id="add-form" class="space-y-3">
           <input required name="name" placeholder="Device name (e.g. Front Door)" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
           <input required name="location" placeholder="Location / branch" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+          <input required name="serial" maxlength="100" placeholder="Device serial number (from the machine)" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
           <select required name="type" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm">
             <option value="Fingerprint">Fingerprint</option>
             <option value="Face Recognition">Face Recognition</option>
@@ -117,7 +118,7 @@ async function submitAdd(e) {
   } catch (err) { UI.toast(err.message, 'error'); } finally { UI.setBusy(button, false); }
 }
 
-async function rotateKey(id, name) {
+async function rotateKey(id, encodedName) { const name=decodeURIComponent(encodedName||'');
   if (!confirm(`Rotate the API key for ${name}? The current key will stop working immediately.`)) return;
   try {
     const result = await Api.post(`/api/v1/devices/${id}/rotate-key`, {});

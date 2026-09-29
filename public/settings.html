@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Settings — Staffivo</title>
+<title>Settings — Salary Sathi</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -48,7 +48,7 @@ async function load() {
         <span class="text-xs px-2 py-0.5 rounded-full ${(ROLE_INFO[u.role]||{}).color || 'bg-slate-100 text-slate-600'}">${esc(u.role)}</span>
       </td>
       <td class="py-3 px-4 text-right">
-        ${canManageAccess && u.id !== me.id ? `<button onclick="revokeAccess('${u.id}', '${u.name.replace(/'/g,"\\'")}')" class="text-xs text-red-600 font-medium">Revoke Access</button>` : ''}
+        ${canManageAccess && u.id !== me.id ? `<button onclick="revokeAccess('${u.id}')" class="text-xs text-red-600 font-medium">Revoke Access</button>` : ''}
       </td>
     </tr>`).join('');
 
@@ -93,7 +93,7 @@ async function load() {
         ${canManageAccess && me.role === 'Owner' ? `<select id="plan-select" class="h-10 px-3 border border-slate-300 rounded-lg text-sm">${subscriptionData.subscription.plan ? ['free','starter','pro','enterprise'].map(p => `<option value="${p}" ${subscriptionData.subscription.plan.id===p?'selected':''}>${p[0].toUpperCase()+p.slice(1)}</option>`).join('') : ''}</select><button id="plan-btn" class="h-10 px-4 bg-indigo-600 text-white rounded-lg text-sm font-medium">Change Plan</button>` : ''}
       </div>
       <div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
-        <div class="bg-slate-50 rounded-lg p-3"><div class="text-xs text-slate-500">Status</div><div class="font-semibold">${esc(subscriptionData.subscription.status || '—')}</div></div>
+        <div class="bg-slate-50 rounded-lg p-3"><div class="text-xs text-slate-500">Status</div><div class="font-semibold">${esc(subscriptionData.subscription.status || subscriptionData.subscription.tenantStatus || 'Active')}</div></div>
         <div class="bg-slate-50 rounded-lg p-3"><div class="text-xs text-slate-500">Billing</div><div class="font-semibold">₹${Number(subscriptionData.subscription.amount||0).toLocaleString('en-IN')} / ${esc(subscriptionData.subscription.billingCycle||'month')}</div></div>
         <div class="bg-slate-50 rounded-lg p-3"><div class="text-xs text-slate-500">Employees</div><div class="font-semibold">${companyData.activeStaffCount} / ${c.maxStaff}</div></div>
         <div class="bg-slate-50 rounded-lg p-3"><div class="text-xs text-slate-500">Devices</div><div class="font-semibold">${subscriptionData.subscription.maxDevices ?? c.maxDevices ?? '—'}</div></div>

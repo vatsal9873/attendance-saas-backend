@@ -13,7 +13,13 @@ router.get('/', async (req, res) => {
     const tenantRes = await query(
       `SELECT t.*, s.amount AS monthly_price, s.current_period_end AS renews_on
        FROM tenants t
-       LEFT JOIN subscriptions s ON s.tenant_id = t.id
+       LEFT JOIN LATERAL (
+         SELECT amount, current_period_end
+         FROM subscriptions
+         WHERE tenant_id = t.id
+         ORDER BY created_at DESC, id DESC
+         LIMIT 1
+       ) s ON TRUE
        WHERE t.id = $1`,
       [req.tenantId]
     );

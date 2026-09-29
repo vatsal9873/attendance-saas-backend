@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+process.env.JWT_SECRET ||= 'payroll-critical-test-secret';
 const fs = require('node:fs');
 const path = require('node:path');
 const payroll = require('../server/routes/payroll_routes');
@@ -22,7 +23,8 @@ function monthDates(month){
   return out;
 }
 const denominatorDates = monthDates('2026-09');
-const evaluationDates = denominatorDates.slice(0,20);\nfunction isScheduledDate(d){ return new Date(d+'T12:00:00Z').getUTCDay()!==0; }
+const evaluationDates = denominatorDates.slice(0,20);
+function isScheduledDate(d){ return new Date(d+'T12:00:00Z').getUTCDay()!==0; }
 function presentAttendance(dates){ return dates.filter(isScheduledDate).map(d=>({work_date:d,status:'Present',last_out:new Date(d+'T18:00:00Z')})); }
 
 const baseRules = {
@@ -137,7 +139,7 @@ function row(extraEmp={},attendance=[],leaves=[],evalDates=evaluationDates,denom
 {
   const rules=JSON.parse(JSON.stringify(baseRules));
   rules.compliance={pfEnabled:true,pfEmployeeRate:12,pfEmployerRate:12,pfBasePercent:100,esiEnabled:false,esiEmployeeRate:0,esiEmployerRate:0,esiBasePercent:100,ptEnabled:false,ptFixedAmount:0,tdsEnabled:false,tdsMode:'percent',tdsRate:0,tdsFixedAmount:0};
-  const r=row({base_salary:30000,basic_salary:20000,pf_applicable:true},[],[],[],denominatorDates);
+  const r=row({base_salary:30000,basic_salary:20000,pf_applicable:true},[],[],[],denominatorDates,[],rules,[]);
   assert.equal(r.statutoryDeductions,2400);
   assert.equal(r.finalSalary,27600);
 }
@@ -158,7 +160,7 @@ function row(extraEmp={},attendance=[],leaves=[],evalDates=evaluationDates,denom
   const payrollHtml=fs.readFileSync(path.join(__dirname,'../public/payroll.html'),'utf8');
   assert.equal(payrollSource.includes('rulesRes.rows.map'),false);
   assert.equal(payrollSource.includes("const ruleMap=rulesRes && typeof rulesRes==='object' ? rulesRes : {};"),true);
-  const scripts=[...payrollHtml.matchAll(/<script(?: [^>]*)?>([\\s\\S]*?)<\\/script>/gi)].map(m=>m[1]);
+  const scripts=[...payrollHtml.matchAll(/<script(?: [^>]*)?>([\s\S]*?)<\/script>/gi)].map(m=>m[1]);
   const inline=scripts[scripts.length-1];
   assert.doesNotThrow(()=>new Function(inline));
 }

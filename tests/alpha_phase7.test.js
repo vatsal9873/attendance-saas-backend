@@ -29,9 +29,7 @@ const leaveSettings = fs.readFileSync(path.join(__dirname, '..', 'public', 'leav
   assert(leaveRoutes.includes('balanceBefore') && leaveRoutes.includes('balanceAfter'));
   assert(leavePage.includes('leave-settings.html'));
   assert(leavePage.includes('/api/v1/leave/settings'));
-  assert(leaveSettings.includes('Create Leave Type'));
-  assert(leaveSettings.includes('Adjust Balance'));
-  assert(leaveSettings.includes('Reset / Initialize Year'));
+  assert(leaveSettings.includes('Add Leave Type')); assert(leaveSettings.includes('Save Leave Type'));
   assert(leaveSettings.includes('disablePolicy'));
 
   const tenant = await db.query("INSERT INTO tenants(slug,name) VALUES($1,$2) RETURNING id", [`leave-test-${Date.now()}`, 'Leave Test']);

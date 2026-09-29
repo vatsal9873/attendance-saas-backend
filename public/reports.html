@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Reports — Staffivo</title>
+<title>Reports — Salary Sathi</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -108,7 +108,7 @@ async function downloadCsv() {
   const btn=document.getElementById('csv-btn'); UI.setBusy(btn,true,'Downloading…'); try { await Api.downloadFile('/api/v1/reports/export.csv?' + currentParams().toString(), 'attendance_report.csv'); UI.toast('Report downloaded.'); } catch (err) { UI.toast(err.message, 'error'); } finally { UI.setBusy(btn,false); }
 }
 
-async function downloadPdf(){const start=document.getElementById('start-date').value,end=document.getElementById('end-date').value;if(!start||!end||end<start){UI.toast('Choose a valid start and end date.','error');return;}const btn=document.getElementById('pdf-btn');UI.setBusy(btn,true,'Preparing…');try{document.title='Staffivo Attendance Report';window.print();UI.toast('Use your browser print dialog to choose Save as PDF.');}finally{UI.setBusy(btn,false);}}
+async function downloadPdf(){const start=document.getElementById('start-date').value,end=document.getElementById('end-date').value;if(!start||!end||end<start){UI.toast('Choose a valid start and end date.','error');return;}const btn=document.getElementById('pdf-btn');UI.setBusy(btn,true,'Preparing…');try{document.title='Salary Sathi Attendance Report';window.print();UI.toast('Use your browser print dialog to choose Save as PDF.');}finally{UI.setBusy(btn,false);}}
 
 UI.run(async () => { const empData=await Api.get('/api/v1/employees'); const departments=[...new Set((empData.employees||[]).map(e=>e.department).filter(Boolean))]; await render([],departments); await generate(); });
 </script>
