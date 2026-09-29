@@ -10,7 +10,7 @@ const shift = {
 
 const late = evaluateDayAttendance(
   shift,
-  [{ punch_time: '2026-09-21T06:00:00.000Z', punch_type: 'auto' }],
+  [\n    { punch_time: '2026-09-21T06:00:00.000Z', punch_type: 'in' },\n    { punch_time: '2026-09-21T12:30:00.000Z', punch_type: 'out' },\n  ],
   '2026-09-21'
 );
 assert.strictEqual(late.status, 'Late', 'A punch after the shift grace period must be Late.');
