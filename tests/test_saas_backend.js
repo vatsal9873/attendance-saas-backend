@@ -224,7 +224,7 @@ async function runTests() {
     headers: { Authorization: `Bearer ${acme.token}` },
     body: { status: 'Approved' }
   });
-  assert(approveRes.status === 200, 'Pending leave can be approved');
+  assert(approveRes.status === 200, `Pending leave can be approved (status ${approveRes.status}): ${JSON.stringify(approveRes.data)}`);
   const balanceRes = await query('SELECT leave_balances FROM employees WHERE id = $1', [tejas.id]);
   const balanceRaw = balanceRes.rows[0].leave_balances;
   const balance = typeof balanceRaw === 'string' ? JSON.parse(balanceRaw) : balanceRaw;
