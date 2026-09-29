@@ -34,6 +34,7 @@ app.use((req, res, next) => {
   }
   next();
 });
+app.get('/', (req, res) => res.redirect(302, '/login.html'));
 app.use(express.static(path.join(__dirname, '..', 'public')));
 app.use('/api/v1', (req, res, next) => { const originalJson = res.json.bind(res); res.json = body => originalJson(camelizeKeys(body)); next(); });
 
