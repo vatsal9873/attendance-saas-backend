@@ -38,7 +38,7 @@ function renderShell(user = null) {
       <div>
         <div class="sf-brand">
           <div class="sf-brand-mark">S</div>
-          <span class="sf-brand-name">Staffivo</span>
+          <span class="sf-brand-name">Salary Sathi</span>
         </div>
         <nav class="sf-nav" aria-label="Main navigation">${navHtml}</nav>
       </div>
