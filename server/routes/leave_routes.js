@@ -237,7 +237,7 @@ async function transitionLeave(req,status,leaveId){
   let client;
   try{
     client=await getClient(); await client.query('BEGIN');
-    const existingRes=await client.query(`SELECT l.*,p.deducts_balance AS policy_deducts_balance,p.paid AS policy_paid,p.id AS policy_id_actual,p.name AS policy_name FROM leave_requests l LEFT JOIN leave_policies p ON p.id=l.leave_policy_id WHERE l.id=$1 AND l.tenant_id=$2 FOR UPDATE OF l`,[leaveId,req.tenantId]);
+    const existingRes=await client.query(`SELECT l.*,p.deducts_balance AS policy_deducts_balance,p.paid AS policy_paid,p.id AS policy_id_actual,p.name AS policy_name FROM leave_requests l LEFT JOIN leave_policies p ON p.id=l.leave_policy_id WHERE l.id=$1 AND l.tenant_id=$2 FOR UPDATE`,[leaveId,req.tenantId]);
     if(!existingRes.rows.length){await client.query('ROLLBACK');return{code:404,body:{error:'Leave request not found.'}};}
     const existing=existingRes.rows[0]; if(existing.status===status){await client.query('ROLLBACK');return{code:409,body:{error:`Leave request is already ${status}.`}};} if(existing.status!=='Pending'){await client.query('ROLLBACK');return{code:409,body:{error:'Only pending leave requests can be approved or rejected.'}};}
     let balanceBefore=null,balanceAfter=null;
