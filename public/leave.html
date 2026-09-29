@@ -3,12 +3,12 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Leave Management — Staffivo</title>
+<title>Leave Management — Salary Sathi</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>body{font-family:'Inter',sans-serif}.material-symbols-outlined{font-family:'Material Symbols Outlined';font-weight:normal;font-style:normal;font-size:20px;line-height:1;display:inline-block;white-space:nowrap}</style>
-<link rel="stylesheet" href="css/staffivo-modern.css">
+<link rel="stylesheet" href="css/salary-sathi-modern.css">
 </head>
 <body data-page="leave" class="bg-slate-50">
 <div id="app-shell"></div>
@@ -71,7 +71,7 @@ function closeApplyModal(){document.getElementById('apply-modal').classList.add(
 async function submitApply(e){e.preventDefault();const form=e.target;const body=Object.fromEntries(new FormData(form).entries());if(body.endDate<body.startDate){UI.toast('End date cannot be before start date.','error');return;}const start=new Date(`${body.startDate}T12:00:00`),end=new Date(`${body.endDate}T12:00:00`);const expectedDays=Math.floor((end-start)/86400000)+1;if(Number(body.days)!==expectedDays){UI.toast(`Days should match the selected date range (${expectedDays}).`,'error');return;}const button=e.submitter;UI.setBusy(button,true,'Submitting…');try{await Api.post('/api/v1/leave',body);form.reset();closeApplyModal();UI.toast('Leave request submitted successfully.');await load();}catch(err){UI.toast(err.message,'error');}finally{UI.setBusy(button,false);}}
 async function approve(id){if(!confirm('Approve this leave request?'))return;const btn=document.querySelector(`[onclick="approve('${id}')"]`);UI.setBusy(btn,true,'Approving…');try{await Api.patch(`/api/v1/leave/${id}/status`,{status:'Approved'});UI.toast('Leave approved.');await load();}catch(err){UI.toast(err.message,'error');}finally{UI.setBusy(btn,false);}}
 async function reject(id){if(!confirm('Reject this leave request?'))return;const btn=document.querySelector(`[onclick="reject('${id}')"]`);UI.setBusy(btn,true,'Rejecting…');try{await Api.patch(`/api/v1/leave/${id}/status`,{status:'Rejected'});UI.toast('Leave rejected.');await load();}catch(err){UI.toast(err.message,'error');}finally{UI.setBusy(btn,false);}}
-document.addEventListener('staffivo:search', event => {
+document.addEventListener('salary-sathi:search', event => {
   leaveSearch = String(event.detail?.query || '').trim();
   const global = document.getElementById('global-search');
   if (global && global.value !== leaveSearch) global.value = leaveSearch;
