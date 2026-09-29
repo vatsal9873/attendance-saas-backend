@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+process.env.JWT_SECRET ||= 'payroll-critical-test-secret';
 const fs = require('node:fs');
 const path = require('node:path');
 const payroll = require('../server/routes/payroll_routes');
