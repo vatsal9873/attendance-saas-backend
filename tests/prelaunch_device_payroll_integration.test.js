@@ -4,11 +4,11 @@ process.env.ALLOW_DESTRUCTIVE_SEED = 'true';
 process.env.JWT_SECRET = 'prelaunch-device-payroll-test';
 
 const assert = require('node:assert/strict');
-const { migrate } = require('./server/db/migrate');
-const { seed } = require('./server/db/seed_saas');
-const { query } = require('./server/config/database');
-const { ingestPunch } = require('./server/services/device_service');
-const payrollRoutes = require('./server/routes/payroll_routes');
+const { migrate } = require('../server/db/migrate');
+const { seed } = require('../server/db/seed_saas');
+const { query } = require('../server/config/database');
+const { ingestPunch } = require('../server/services/device_service');
+const payrollRoutes = require('../server/routes/payroll_routes');
 
 async function main() {
   await migrate();
