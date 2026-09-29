@@ -5,7 +5,7 @@ const Api = (() => {
 
   function token() {
     // Kept only for backward-compatible integrations that still supply a bearer token.
-    // The Staffivo browser never stores a JWT in localStorage/sessionStorage.
+    // The Salary Sathi browser never stores a JWT in localStorage/sessionStorage.
     return null;
   }
 
