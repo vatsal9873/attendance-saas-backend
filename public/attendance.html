@@ -3,13 +3,13 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Attendance Records — Staffivo</title>
+<title>Attendance Records — Salary Sathi</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>body{font-family:'Inter',sans-serif;}.material-symbols-outlined{font-family:'Material Symbols Outlined';font-weight:normal;font-style:normal;font-size:20px;line-height:1;display:inline-block;white-space:nowrap;}</style>
 <style>@media print{#app-shell,.no-print,#attendance-csv-btn,#attendance-pdf-btn,.filter-btn{display:none!important}main{padding-left:0!important}}</style>
-<link rel="stylesheet" href="css/staffivo-modern.css">
+<link rel="stylesheet" href="css/salary-sathi-modern.css">
 </head>
 <body data-page="attendance" class="bg-slate-50">
 <div id="app-shell"></div>
@@ -155,7 +155,7 @@ async function load(filter = attendanceFilter, date = selectedDate) {
 }
 
 async function exportAttendanceCsv(){const btn=document.getElementById('attendance-csv-btn');UI.setBusy(btn,true,'Downloading…');try{const q=new URLSearchParams({start:selectedDate,end:selectedDate,department:'All'});await Api.downloadFile('/api/v1/reports/export.csv?'+q.toString(),'attendance-'+selectedDate+'.csv');UI.toast('Attendance CSV downloaded.');}catch(err){UI.toast(err.message,'error')}finally{UI.setBusy(btn,false)}}
-function exportAttendancePdf(){const btn=document.getElementById('attendance-pdf-btn');UI.setBusy(btn,true,'Preparing…');document.title='Staffivo Attendance - '+selectedDate;window.print();setTimeout(()=>UI.setBusy(btn,false),300)}
+function exportAttendancePdf(){const btn=document.getElementById('attendance-pdf-btn');UI.setBusy(btn,true,'Preparing…');document.title='Salary Sathi Attendance - '+selectedDate;window.print();setTimeout(()=>UI.setBusy(btn,false),300)}
 
 async function startBreak(employeeId) {
   const btn=document.querySelector(`[onclick="startBreak('${employeeId}')"]`); if(btn) UI.setBusy(btn,true,'Starting…');
@@ -189,7 +189,7 @@ async function approveCorrection(id) { const btn=document.querySelector(`[onclic
 
 async function editAttendance(id,currentIn,currentOut){const firstIn=prompt('Correct Punch In (HH:MM). Leave blank to keep current:',currentIn||'');if(firstIn===null)return;const lastOut=prompt('Correct Punch Out (HH:MM). Leave blank to keep current:',currentOut||'');if(lastOut===null)return;const reason=prompt('Reason for attendance correction:');if(!reason||!reason.trim()){UI.toast('Correction reason is required.','error');return}if((firstIn&&!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(firstIn))||(lastOut&&!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(lastOut))){UI.toast('Use HH:MM format.','error');return}try{await Api.post('/api/v1/attendance/'+id+'/manual-correction',{firstIn:firstIn||undefined,lastOut:lastOut||undefined,reason:reason.trim()});UI.toast('Attendance corrected and audit history saved.');await load('all',selectedDate)}catch(err){UI.toast(err.message,'error')}}
 async function showAttendanceHistory(id){try{const d=await Api.get('/api/v1/attendance/'+id+'/history');const items=(d.history||[]).map(h=>{const m=h.metadata||{};return '<div class="border-b border-slate-100 py-3"><div class="font-medium text-slate-800">'+esc(h.action)+'</div><div class="text-xs text-slate-500 mt-1">'+esc(h.changed_by_name||'System')+' · '+esc(new Date(h.created_at).toLocaleString('en-IN'))+'</div><div class="text-xs text-slate-600 mt-1">'+(m.originalFirstIn?'Punch In: '+esc(m.originalFirstIn)+' → '+esc(m.newFirstIn||'')+'<br>':'')+(m.originalOut?'Punch Out: '+esc(m.originalOut)+' → '+esc(m.newOut||m.proposedOut||'')+'<br>':'')+(m.reason?'Reason: '+esc(m.reason):'')+'</div></div>'}).join('');const root=document.createElement('div');root.className='fixed inset-0 bg-slate-950/45 z-50 p-4';root.innerHTML='<div class="bg-white rounded-2xl max-w-2xl mx-auto mt-8 max-h-[80vh] overflow-auto"><div class="p-5 border-b flex justify-between"><h2 class="text-lg font-bold">Attendance Change History</h2><button class="text-2xl" onclick="this.closest(\'.fixed\').remove()">×</button></div><div class="p-5">'+(items||'<p class="text-sm text-slate-400">No history.</p>')+'</div></div>';document.body.appendChild(root)}catch(err){UI.toast(err.message,'error')}}
-document.addEventListener('staffivo:search', event => {
+document.addEventListener('salary-sathi:search', event => {
   attendanceSearch = String(event.detail?.query || '').trim();
   UI.run(() => load(attendanceFilter, selectedDate));
 });
