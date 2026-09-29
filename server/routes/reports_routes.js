@@ -6,6 +6,16 @@ const { tenantContext } = require('../middleware/tenant_context');
 const router = express.Router();
 router.use(verifyToken, tenantContext);
 
+function escapeCsvCell(value) {
+  const raw = value === null || value === undefined ? '' : String(value);
+  const safe = typeof value === 'string' && /^\s*[\t=+\-@]/.test(raw) ? `'${raw}` : raw;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+function toCsv(headers, rows) {
+  return [headers, ...rows].map(row => row.map(escapeCsvCell).join(',')).join('\r\n') + '\r\n';
+}
+
 async function computeSummaryRows(tenantId, { start, end, department }) {
   const employeesRes = await query(
     department && department !== 'All'
@@ -53,15 +63,17 @@ router.get('/summary', async (req, res) => {
 router.get('/export.csv', async (req, res) => {
   try {
     const rows = await computeSummaryRows(req.tenantId, req.query);
-    const header = 'Employee,Emp Code,Department,Days Present,Days Absent,Days Late,Late Minutes,Early Leave Minutes,Overtime Hours,Total Hours\n';
-    const lines = rows.map(r => [r.employeeName, r.empCode, r.department, r.daysPresent, r.daysAbsent, r.daysLate, r.lateMinutes, r.earlyLeaveMinutes, r.overtimeHours, r.totalHours].join(','));
-    res.setHeader('Content-Type', 'text/csv');
+    const headers = ['Employee', 'Emp Code', 'Department', 'Days Present', 'Days Absent', 'Days Late', 'Late Minutes', 'Early Leave Minutes', 'Overtime Hours', 'Total Hours'];
+    const dataRows = rows.map(r => [r.employeeName, r.empCode, r.department, r.daysPresent, r.daysAbsent, r.daysLate, r.lateMinutes, r.earlyLeaveMinutes, r.overtimeHours, r.totalHours]);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="attendance_report.csv"');
-    res.send(header + lines.join('\n'));
+    res.send('\uFEFF' + toCsv(headers, dataRows));
   } catch (err) {
     console.error('[Reports CSV Error]', err);
     res.status(500).send('Failed to generate report.');
   }
 });
 
+router.escapeCsvCell = escapeCsvCell;
+router.toCsv = toCsv;
 module.exports = router;
