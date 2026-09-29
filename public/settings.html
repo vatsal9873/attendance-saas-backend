@@ -48,7 +48,7 @@ async function load() {
         <span class="text-xs px-2 py-0.5 rounded-full ${(ROLE_INFO[u.role]||{}).color || 'bg-slate-100 text-slate-600'}">${esc(u.role)}</span>
       </td>
       <td class="py-3 px-4 text-right">
-        ${canManageAccess && u.id !== me.id ? `<button onclick="revokeAccess('${u.id}', '${u.name.replace(/'/g,"\\'")}')" class="text-xs text-red-600 font-medium">Revoke Access</button>` : ''}
+        ${canManageAccess && u.id !== me.id ? `<button onclick="revokeAccess('${u.id}')" class="text-xs text-red-600 font-medium">Revoke Access</button>` : ''}
       </td>
     </tr>`).join('');
 
