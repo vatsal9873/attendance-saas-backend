@@ -192,7 +192,7 @@ router.put('/approve',requireRoles('owner','admin'),async(req,res)=>{
   try{
     client=await getClient();await client.query('BEGIN');await client.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE',[req.tenantId]);
     const placeholders=employeeIds.map((_,i)=>`$\{i+2}`).join(',');
-    const valid=await client.query(`SELECT id FROM employees WHERE tenant_id=$1 AND status='Active' AND id IN (${placeholders}) FOR UPDATE`,[req.tenantId,...employeeIds]);
+    const valid=await client.query(`SELECT id FROM employees WHERE tenant_id=$1 AND status='Active' AND id IN (${placeholders})`,[req.tenantId,...employeeIds]);
     if(valid.rows.length!==employeeIds.length){await client.query('ROLLBACK');return res.status(400).json({error:'One or more employees are invalid for this organization.'})}
     for(const id of employeeIds)await client.query(`INSERT INTO payroll_approvals(tenant_id,employee_id,period_month,status,updated_at) VALUES($1,$2,$3,$4,NOW()) ON CONFLICT(tenant_id,employee_id,period_month) DO UPDATE SET status=$4,updated_at=NOW()`,[req.tenantId,id,month,status]);
     await client.query('COMMIT');await audit({tenantId:req.tenantId,userId:req.user.id,action:'payroll.approval.updated',entityType:'payroll',metadata:{month,employeeIds,status},ipAddress:req.ip});res.json({updated:employeeIds.length,status});
