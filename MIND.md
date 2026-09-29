@@ -1,11 +1,11 @@
-# Staffivo — MIND
+# Salary Sathi — MIND
 
-> **Purpose:** This file is the deep system context for humans and AI coding agents working on the Staffivo attendance SaaS.
+> **Purpose:** This file is the deep system context for humans and AI coding agents working on the Salary Sathi attendance SaaS.
 >
 > **Important:** `MIND.md` is not a substitute for the source code. Code, database schema, tests, and deployed configuration are the final source of truth. When this document and the implementation disagree, inspect the implementation and update this file.
 
 **Document role:** AI/developer system memory  
-**Project:** Staffivo — Attendance SaaS  
+**Project:** Salary Sathi — Attendance SaaS  
 **Repository:** `vatsal9873/attendance-saas-backend`  
 **Primary branch:** `main`  
 **Architecture:** Node.js + Express + PostgreSQL/Neon + server-served HTML/JavaScript + Socket.IO
@@ -14,7 +14,7 @@
 
 ## 1. What this product is
 
-Staffivo is a multi-tenant SaaS platform for businesses that need to manage:
+Salary Sathi is a multi-tenant SaaS platform for businesses that need to manage:
 
 - Employees
 - Attendance
@@ -32,7 +32,7 @@ Staffivo is a multi-tenant SaaS platform for businesses that need to manage:
 The intended commercial model is:
 
 ```text
-Staffivo SaaS Platform
+Salary Sathi SaaS Platform
             |
             +--------------------+
             |                    |
@@ -2558,7 +2558,7 @@ over adding large amounts of superficial UI.
 
 When an AI needs a compact mental model, use this:
 
-> **Staffivo is a multi-tenant workforce SaaS where organizations manage employees, shifts and branches; biometric/device events become tenant-scoped attendance; leave policies affect balances and attendance; attendance and approved leave feed an approval-controlled payroll workflow; subscriptions enforce tenant access and quotas; and sensitive employee identity/bank information is protected separately from ordinary employee profile data.**
+> **Salary Sathi is a multi-tenant workforce SaaS where organizations manage employees, shifts and branches; biometric/device events become tenant-scoped attendance; leave policies affect balances and attendance; attendance and approved leave feed an approval-controlled payroll workflow; subscriptions enforce tenant access and quotas; and sensitive employee identity/bank information is protected separately from ordinary employee profile data.**
 
 ---
 
@@ -2757,14 +2757,14 @@ This checkpoint records a read-only reconciliation of the repository and connect
 - Verified HEAD: `144e007ccf57aad876f576a08b6bbe73e2885eeb`
 - HEAD message: `ci: run all attendance regression phases`
 - Repository tree contains 100 tracked blob files.
-- `package.json` is branded `staffivo-app`.
+- `package.json` is branded `salary-sathi-app`.
 - Regression scripts `test:phase1` through `test:phase19` and `test:saas` are present.
 - `.github/workflows/ci.yml` invokes phases 1–19 and the SaaS regression.
 - GitHub reported no status checks and no workflow run associated with HEAD `144e007` at verification time. CI must not be described as passed unless an actual workflow run/status is observed.
 
 ### Branding / legacy naming note
 
-The product is Staffivo. A direct source inspection still found one legacy runtime log string in `server/index.js`:
+The product is Salary Sathi. A direct source inspection still found one legacy runtime log string in `server/index.js`:
 
 ```text
 Workforce Clarity backend running at ...
@@ -2803,11 +2803,11 @@ This configuration alone does not prove the deployed service is healthy.
 - Public connections are not blocked
 - Connected project permission: ADMIN
 
-Neon also contains `neon_auth` tables. These are Neon-managed authentication infrastructure, not Staffivo application tables.
+Neon also contains `neon_auth` tables. These are Neon-managed authentication infrastructure, not Salary Sathi application tables.
 
-### Staffivo application schema verified in live Neon
+### Salary Sathi application schema verified in live Neon
 
-The live `public` schema contains 21 Staffivo application tables:
+The live `public` schema contains 21 Salary Sathi application tables:
 
 ```text
 attendance_breaks
@@ -3031,7 +3031,7 @@ When an older checkpoint says that a table, feature, tenant, count, or deploymen
 
 ### Current live Neon application schema
 
-The connected Neon `public` schema currently contains 26 Staffivo application tables:
+The connected Neon `public` schema currently contains 26 Salary Sathi application tables:
 
 ```text
 attendance_breaks
@@ -3062,7 +3062,7 @@ tenants
 users
 ```
 
-Neon-managed `neon_auth` infrastructure is separate from the Staffivo application schema.
+Neon-managed `neon_auth` infrastructure is separate from the Salary Sathi application schema.
 
 ### Current live row-count snapshot
 
@@ -3232,7 +3232,7 @@ The current code considers, depending on configured rules:
 
 Important product limitation:
 
-> Staffivo has a functioning configurable attendance-based payroll engine, but it must not yet be described as a complete production-ready Indian statutory payroll/compliance system. Statutory rates, ceilings, state-specific rules, filing/return workflows, and compliance validation require separate production validation.
+> Salary Sathi has a functioning configurable attendance-based payroll engine, but it must not yet be described as a complete production-ready Indian statutory payroll/compliance system. Statutory rates, ceilings, state-specific rules, filing/return workflows, and compliance validation require separate production validation.
 
 ### Current subscription model
 
@@ -3267,7 +3267,7 @@ The repository and Neon database therefore remain the stronger sources for imple
 
 ### Current production-readiness gaps
 
-Before treating Staffivo as ready for broad paid-customer deployment, explicitly address:
+Before treating Salary Sathi as ready for broad paid-customer deployment, explicitly address:
 
 1. Production payment provider and webhook integration.
 2. Complete Indian payroll/statutory compliance validation.
@@ -3281,7 +3281,7 @@ Before treating Staffivo as ready for broad paid-customer deployment, explicitly
 
 ### Safe AI development rules for future work
 
-Any future AI agent working on Staffivo should:
+Any future AI agent working on Salary Sathi should:
 
 - read this file before making architectural changes
 - inspect the actual route/service/schema before editing
@@ -3319,7 +3319,7 @@ Do not treat the current repository, current Neon project, current Render deploy
 
 ### Current testing environment
 
-The existing Staffivo test system remains the reference environment for development and QA:
+The existing Salary Sathi test system remains the reference environment for development and QA:
 
 - GitHub repository: `vatsal9873/attendance-saas-backend`
 - Existing Neon database/project: the Neon environment documented in the current reconciliation checkpoint
@@ -3327,7 +3327,7 @@ The existing Staffivo test system remains the reference environment for developm
 - Existing test users, tenants, devices, and sample data: testing/QA data only
 - Purpose: develop, break, test, repair, regression-test, and validate changes before production rollout
 
-Historical references in this file to Staffivo, Workforce Clarity, the existing Render URL, the existing Neon project, and the current test database should be interpreted in this testing/QA context unless a newer section explicitly says otherwise.
+Historical references in this file to Salary Sathi, Workforce Clarity, the existing Render URL, the existing Neon project, and the current test database should be interpreted in this testing/QA context unless a newer section explicitly says otherwise.
 
 ### New commercial production identity
 
@@ -3468,7 +3468,7 @@ The future commercial system should be called:
 
 **SalarySathi Production**
 
-Do not assume that changing the product name from Staffivo to SalarySathi means the existing testing infrastructure has automatically become production. The infrastructure separation is intentional and must be preserved.
+Do not assume that changing the product name from Salary Sathi to SalarySathi means the existing testing infrastructure has automatically become production. The infrastructure separation is intentional and must be preserved.
 
 ### Recommended next implementation sequence
 
