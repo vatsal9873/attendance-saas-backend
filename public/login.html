@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Login — Staffivo</title>
+<title>Login — Salary Sathi</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -19,12 +19,12 @@ body{font-family:'Inter',sans-serif;background:linear-gradient(135deg,#eef4ff 0%
 </style>
 </head>
 <body class="min-h-screen bg-[#f8f9ff] flex items-center justify-center p-4">
-  <div class="login-shell"> <section class="login-brand-panel"><div class="login-logo"><span class="login-logo-mark">S</span><span>Staffivo</span></div><div class="mt-20 max-w-md"><p class="text-sm text-blue-100 font-semibold uppercase tracking-[.14em]">Workforce operations</p><h1 class="mt-4 text-4xl font-extrabold leading-tight tracking-tight">Attendance, payroll and people management in one place.</h1><p class="mt-5 text-sm leading-6 text-blue-100">Connect biometric devices, manage employees, review attendance, handle leave, and prepare payroll from a single workspace.</p></div><div class="login-demo-card"><div class="text-xs text-blue-100">Built for teams using biometric attendance hardware</div><div class="mt-2 text-sm font-semibold">Real-time device events → Staffivo → Neon</div></div></section><section class="login-form-panel">
+  <div class="login-shell"> <section class="login-brand-panel"><div class="login-logo"><span class="login-logo-mark">S</span><span>Salary Sathi</span></div><div class="mt-20 max-w-md"><p class="text-sm text-blue-100 font-semibold uppercase tracking-[.14em]">Workforce operations</p><h1 class="mt-4 text-4xl font-extrabold leading-tight tracking-tight">Attendance, payroll and people management in one place.</h1><p class="mt-5 text-sm leading-6 text-blue-100">Connect biometric devices, manage employees, review attendance, handle leave, and prepare payroll from a single workspace.</p></div><div class="login-demo-card"><div class="text-xs text-blue-100">Built for teams using biometric attendance hardware</div><div class="mt-2 text-sm font-semibold">Real-time device events → Salary Sathi → Neon</div></div></section><section class="login-form-panel">
     <div class="flex items-center gap-2 justify-center mb-6">
       <div class="h-10 w-10 rounded-xl bg-indigo-600 flex items-center justify-center">
         <span class="text-white text-xl">✓</span>
       </div>
-      <span class="text-xl font-bold text-slate-900">Staffivo</span>
+      <span class="text-xl font-bold text-slate-900">Salary Sathi</span>
     </div>
     <h1 class="text-2xl font-bold text-slate-900 text-center mb-1">Welcome back</h1>
     <p class="text-sm text-slate-500 text-center mb-6">Log in to manage your team's attendance</p>
@@ -56,8 +56,8 @@ body{font-family:'Inter',sans-serif;background:linear-gradient(135deg,#eef4ff 0%
     // endpoint instead of checking localStorage for an authentication token.
     Api.loadCurrentUser().then(() => { window.location.href = 'dashboard.html'; }).catch(() => {});
 
-    document.getElementById('forgot-password').addEventListener('click', () => { const el=document.getElementById('login-help'); el.textContent='For security, password reset is handled by your company Owner/Admin. Ask them to create a new password for your Staffivo login.'; el.classList.remove('hidden'); });
-    document.getElementById('request-access').addEventListener('click', () => { const el=document.getElementById('login-help'); el.textContent='Ask your company Owner/Admin to create a Staffivo login from Settings → Team & Access. No public self-signup is enabled yet.'; el.classList.remove('hidden'); });
+    document.getElementById('forgot-password').addEventListener('click', () => { const el=document.getElementById('login-help'); el.textContent='For security, password reset is handled by your company Owner/Admin. Ask them to create a new password for your Salary Sathi login.'; el.classList.remove('hidden'); });
+    document.getElementById('request-access').addEventListener('click', () => { const el=document.getElementById('login-help'); el.textContent='Ask your company Owner/Admin to create a Salary Sathi login from Settings → Team & Access. No public self-signup is enabled yet.'; el.classList.remove('hidden'); });
 
     document.getElementById('login-form').addEventListener('submit', async (e) => {
       e.preventDefault();
