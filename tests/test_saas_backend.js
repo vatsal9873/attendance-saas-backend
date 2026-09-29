@@ -175,7 +175,7 @@ async function runTests() {
     body: { biometricPin: '1001', punchTime: '2026-09-10T08:55:00+05:30', verifyMode: 'fingerprint' }
   });
   assert(validPunch.status === 201, 'Valid biometric punch is accepted');
-  assert(validPunch.data.attendance.status === 'Present', 'Morning punch is evaluated as Present');
+  assert(validPunch.data.attendance.status === 'Incomplete / Missing Punch', 'An unmatched morning punch is flagged as an incomplete punch until clock-out');
 
   await new Promise(resolve => setTimeout(resolve, 150));
   assert(socketReceivedPunches.length >= 1, 'Punch event is broadcast through Socket.io');
