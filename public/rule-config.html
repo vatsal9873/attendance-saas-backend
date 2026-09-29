@@ -1,11 +1,11 @@
 <!DOCTYPE html>
 <html lang="en"><head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Configure Rule — Staffivo</title>
+<title>Configure Rule — Salary Sathi</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/staffivo-modern.css">
+<link rel="stylesheet" href="css/salary-sathi-modern.css">
 </head>
 <body data-page="rules" class="bg-slate-50">
 <div id="app-shell"></div>
@@ -44,7 +44,7 @@ async function load(){
     $('page-content').innerHTML='<div class="bg-white border border-red-200 rounded-2xl p-7"><h1 class="text-xl font-bold">Rule not found</h1><a class="sf-primary-btn mt-4" href="/rules.html">Back to Rules</a></div>';
     return;
   }
-  document.title='Configure '+current.name+' — Staffivo';
+  document.title='Configure '+current.name+' — Salary Sathi';
   $('page-content').innerHTML='<div class="sf-titlebar"><div><a href="/rules.html" class="text-sm text-blue-600 inline-flex items-center gap-1 mb-2"><span class="material-symbols-outlined text-[16px]">arrow_back</span>Back to Rules</a><h1 class="sf-page-title">'+esc(current.name)+'</h1><p>'+esc(current.description)+'</p></div></div>'+
     '<div class="bg-white border border-slate-200 rounded-2xl p-5 md:p-6 max-w-3xl"><form id="rule-config-form" class="space-y-5">'+
     '<label class="flex items-center justify-between p-4 border border-slate-200 rounded-xl bg-slate-50"><span><span class="block font-semibold text-sm">Rule enabled</span><span class="text-xs text-slate-500">Turn this rule off without deleting its settings.</span></span><input name="__enabled" type="checkbox" '+(current.enabled?'checked':'')+' class="w-5 h-5 accent-blue-600"></label>'+
