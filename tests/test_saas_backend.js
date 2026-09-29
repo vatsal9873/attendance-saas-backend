@@ -190,6 +190,7 @@ async function runTests() {
 
   console.log('\n[Test Step 5] Leave workflow');
   const tejas = acmeEmployees.data.employees.find(e => e.name === 'Tejas Patel');
+  await query("UPDATE employees SET date_joined='2026-09-01' WHERE id=$1", [tejas.id]);
   const leaveReq = await api('/api/v1/leave', {
     method: 'POST',
     headers: { Authorization: `Bearer ${acme.token}` },
