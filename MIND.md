@@ -3301,3 +3301,186 @@ Any future AI agent working on Staffivo should:
 
 This section is a dated reconciliation, not a permanent claim that the system will remain unchanged. When code, schema, deployment, or commercial configuration changes, update the current checkpoint rather than silently leaving stale production facts in earlier sections.
 
+
+
+---
+
+## Environment separation update — 2026-09-29
+
+### Critical project/environment distinction
+
+The GitHub repository documented by this file is now explicitly a **testing/QA environment**, not the future production/selling environment.
+
+The purpose of this separation is intentional:
+
+> Changes, experiments, bug fixes, migrations, and AI-assisted development should be tested in the isolated testing environment first so that development problems do not directly affect paying customers.
+
+Do not treat the current repository, current Neon project, current Render deployment, or any associated test accounts as the production infrastructure for the commercial SalarySathi service.
+
+### Current testing environment
+
+The existing Staffivo test system remains the reference environment for development and QA:
+
+- GitHub repository: `vatsal9873/attendance-saas-backend`
+- Existing Neon database/project: the Neon environment documented in the current reconciliation checkpoint
+- Existing Render deployment: the Render environment documented in the current reconciliation checkpoint
+- Existing test users, tenants, devices, and sample data: testing/QA data only
+- Purpose: develop, break, test, repair, regression-test, and validate changes before production rollout
+
+Historical references in this file to Staffivo, Workforce Clarity, the existing Render URL, the existing Neon project, and the current test database should be interpreted in this testing/QA context unless a newer section explicitly says otherwise.
+
+### New commercial production identity
+
+The commercial website/product identity is now **SalarySathi**.
+
+The user has purchased the production domain:
+
+`salarysathi.co.in`
+
+This domain is intended for the future **customer-facing production website**, not the current testing deployment.
+
+The production environment will be created separately with new accounts/resources rather than reusing the testing credentials or infrastructure.
+
+Planned production resources:
+
+- New production Gmail/account
+- New production GitHub account/repository
+- New production Vercel account/project
+- New production database account/project
+- Production domain: `salarysathi.co.in`
+- Separate production secrets, API keys, JWT secrets, database credentials, device credentials, and environment variables
+
+Do not copy production credentials into this repository or MIND.md.
+
+### Intended environment architecture
+
+The preferred separation is:
+
+```text
+                  SALARYSATHI
+                       |
+             +---------+---------+
+             |                   |
+          TESTING            PRODUCTION
+             |                   |
+     Existing test stack    New isolated stack
+             |                   |
+     GitHub / Neon /       GitHub / Vercel /
+     Render / test data    production DB / domain
+             |                   |
+             +---------+---------+
+                       |
+                 Same product
+                 different data
+                 different secrets
+```
+
+The production frontend is intended to use:
+
+```text
+salarysathi.co.in
+        |
+        v
+      Vercel
+```
+
+Vercel's Preview and Production deployment model is useful for this separation: preview deployments can be used to test changes before promoting the production branch/domain. This should be used deliberately so customer-facing production is not the place where untested changes are introduced.
+
+### Backend/database separation
+
+Moving the frontend to Vercel does **not** require moving the current PostgreSQL database to Firebase.
+
+The current application is designed around PostgreSQL/Neon and has a relational attendance/payroll model. The testing environment should continue using its existing Neon database unless there is a separate technical reason to migrate it.
+
+For production, create a **new production PostgreSQL database/project** rather than pointing the production application at the testing Neon database.
+
+Likewise, the production backend should be isolated from the testing backend. Do not use the production domain to point at the current test backend.
+
+Recommended logical production topology:
+
+```text
+salarysathi.co.in
+        |
+      Vercel
+   Production UI
+        |
+        v
+Production API
+(Node/Express or equivalent always-on backend)
+        |
+        v
+Production PostgreSQL
+        |
+        +--> attendance
+        +--> biometric punches
+        +--> employees
+        +--> leave
+        +--> payroll
+        +--> audit logs
+```
+
+### Deployment rule
+
+The intended workflow is:
+
+```text
+Developer change
+      |
+      v
+Local development
+      |
+      v
+Testing GitHub repository
+      |
+      v
+Testing deployment/database
+      |
+      v
+Regression + security + business-flow testing
+      |
+      v
+Production repository
+      |
+      v
+Production deployment
+      |
+      v
+salarysathi.co.in
+```
+
+Do not directly experiment on the production repository/database.
+
+### Production data rule
+
+The testing environment must never contain production-only credentials.
+
+The production environment must never be used for destructive testing.
+
+Do not copy real customer employee data, Aadhaar/PAN/bank information, biometric credentials, payroll records, or device secrets into the testing database unless a separately approved anonymization process exists.
+
+### Naming rule for future AI work
+
+When discussing or modifying this repository, AI agents should call it:
+
+**SalarySathi Testing / QA environment**
+
+The future commercial system should be called:
+
+**SalarySathi Production**
+
+Do not assume that changing the product name from Staffivo to SalarySathi means the existing testing infrastructure has automatically become production. The infrastructure separation is intentional and must be preserved.
+
+### Recommended next implementation sequence
+
+1. Keep the current repository and Neon database as the testing/QA environment.
+2. Finish and stabilize the product in testing.
+3. Create the new production GitHub repository/account.
+4. Create the new production PostgreSQL/Neon database/project.
+5. Create the new production backend hosting service.
+6. Create the new production Vercel project for the frontend.
+7. Configure production environment variables and secrets independently.
+8. Connect `salarysathi.co.in` to the production Vercel project.
+9. Run production smoke tests with fresh test/customer accounts.
+10. Only then begin onboarding real paying customers.
+
+The testing environment should remain available after launch as a safe place to reproduce bugs and test future changes before production release.
