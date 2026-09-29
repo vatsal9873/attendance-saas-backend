@@ -21,6 +21,8 @@ function clearSessionCookie(res) {
 }
 
 router.post('/register', loginLimiter, async (req, res) => {
+  return res.status(403).json({ error: 'Public company registration is disabled. Please contact SalarySathi administration to receive your login.' });
+  /*
   const { companyName, ownerName, email, password } = req.body || {};
   const cleanCompany = typeof companyName === 'string' ? companyName.trim() : '';
   const cleanOwner = typeof ownerName === 'string' ? ownerName.trim() : '';
@@ -89,6 +91,9 @@ router.post('/register', loginLimiter, async (req, res) => {
   } finally {
     client.release();
   }
+});
+
+  */
 });
 
 router.post('/login', loginLimiter, async (req, res) => {
