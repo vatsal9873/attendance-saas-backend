@@ -95,7 +95,7 @@ jobs:
           npm run test:saas 2>&1 | tee saas-regression.log
 
       - name: Full HTTP integration smoke test
-        run: npm run test:integration
+        run: npm run test:prelaunch-integration
 
       - name: Upload SaaS regression log
         if: failure() && steps.saas.outcome == 'failure'
