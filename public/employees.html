@@ -3,12 +3,12 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Employees — Staffivo</title>
+<title>Employees — Salary Sathi</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>body{font-family:'Inter',sans-serif}.material-symbols-outlined{font-family:'Material Symbols Outlined';font-weight:normal;font-style:normal;font-size:20px;line-height:1;display:inline-block;white-space:nowrap}</style>
-<link rel="stylesheet" href="css/staffivo-modern.css">
+<link rel="stylesheet" href="css/salary-sathi-modern.css">
 </head>
 <body data-page="employees" class="bg-slate-50">
 <div id="app-shell"></div>
@@ -471,7 +471,7 @@ async function assignShift(id, shiftId) { const select=document.querySelector(`s
 async function toggleStatus(id, currentStatus) { const next = currentStatus === 'Active' ? 'Inactive' : 'Active'; if(!confirm(`${next==='Inactive'?'Deactivate':'Activate'} this employee?`))return; try { await Api.put(`/api/v1/employees/${id}`, { status: next }); UI.toast(next === 'Active' ? 'Employee activated.' : 'Employee deactivated.'); await load(document.getElementById('search-input')?.value||'',document.getElementById('status-filter')?.value||'All'); } catch (err) { UI.toast(err.message, 'error'); } }
 async function removeEmployee(id, name) { if (!confirm(`Archive ${name}? Their account will be deactivated and attendance history will be preserved.`)) return; try { await UI.action(() => Api.del(`/api/v1/employees/${id}`), 'Employee archived.'); await load(document.getElementById('search-input')?.value||'',document.getElementById('status-filter')?.value||'All'); } catch {} }
 
-document.addEventListener('staffivo:search', event => {
+document.addEventListener('salary-sathi:search', event => {
   const q = String(event.detail?.query || '').trim();
   const input = document.getElementById('search-input');
   const status = document.getElementById('status-filter');
