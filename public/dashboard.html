@@ -50,12 +50,12 @@ async function load() {
     halfDay: 0, lateComers: s.lateToday || 0, earlyLeaving: 0, onBreak: 0, onLeave: 0, missPunch: 0
   };
   const metric = (label, value, color, icon, soft) => `
-    <div class="sf-stat-card">
+    <button type="button" class="sf-stat-card text-left w-full hover:border-indigo-300 transition" data-attendance-card="${label}" title="Open attendance details">
       <div class="flex items-start justify-between gap-3">
         <div><div class="sf-stat-label">${label}</div><div class="sf-stat-value ${color} mt-1">${Number(value) || 0}</div></div>
         <div class="sf-stat-icon ${soft}"><span class="material-symbols-outlined">${icon}</span></div>
       </div>
-    </div>`;
+    </button>`;
   const attendanceOverviewHtml = `
     <section class="mb-6" aria-label="Today's attendance overview">
       <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
@@ -82,7 +82,7 @@ async function load() {
 
   el.innerHTML = `
   <div><h1 class="sf-page-title">Good morning, <span id="dash-user">there</span>!</h1><p>Here's what's happening with your team today.</p></div>
-  <div class="flex items-center gap-2"><button type="button" class="sf-secondary-btn" id="dash-today">Today <span class="material-symbols-outlined text-[16px]">expand_more</span></button><a href="employees.html" class="sf-primary-btn"><span class="material-symbols-outlined text-[17px]">add</span>Add Employee</a></div>
+  <div class="flex items-center gap-2"><div class="relative"><button type="button" class="sf-secondary-btn" id="dash-today" aria-haspopup="menu" aria-expanded="false">Today <span class="material-symbols-outlined text-[16px]">expand_more</span></button><div id="dash-date-menu" class="hidden absolute right-0 mt-2 z-30 w-44 bg-white border border-slate-200 rounded-xl shadow-lg p-1"><button type="button" data-range="today" class="w-full text-left px-3 py-2 rounded-lg text-sm hover:bg-slate-50">Today</button><button type="button" data-range="refresh" class="w-full text-left px-3 py-2 rounded-lg text-sm hover:bg-slate-50">Refresh data</button></div></div><a href="employees.html" class="sf-primary-btn"><span class="material-symbols-outlined text-[17px]">add</span>Add Employee</a></div>
 </div>
 
     ${attendanceOverviewHtml}
@@ -149,6 +149,23 @@ async function load() {
       </div>
     </div>
   `;
+
+  const todayBtn = document.getElementById("dash-today");
+  const dateMenu = document.getElementById("dash-date-menu");
+  todayBtn?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const willOpen = dateMenu?.classList.contains("hidden");
+    dateMenu?.classList.toggle("hidden", !willOpen);
+    todayBtn.setAttribute("aria-expanded", String(Boolean(willOpen)));
+  });
+  dateMenu?.querySelectorAll("[data-range]").forEach(btn => btn.addEventListener("click", async () => {
+    dateMenu.classList.add("hidden");
+    todayBtn.setAttribute("aria-expanded", "false");
+    if (btn.dataset.range === "refresh") await load();
+  }));
+  document.querySelectorAll("[data-attendance-card]").forEach(card => card.addEventListener("click", () => {
+    window.location.href = "attendance.html";
+  }));
 }
 UI.run(() => load());
 </script>
