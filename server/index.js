@@ -16,6 +16,11 @@ app.set('trust proxy', 1);
 app.use(securityHeaders);
 app.use(express.json({ limit: '5mb' }));
 
+// Lightweight health endpoint for external uptime monitors and Render checks.
+app.get('/health', (req, res) => {
+  res.status(200).type('text/plain').send('OK');
+});
+
 // eSSL/ZKTeco-style ADMS terminals send plain-text HTTP requests to the
 // /iclock endpoints, so this parser must run before the API JSON contract.
 app.use(
