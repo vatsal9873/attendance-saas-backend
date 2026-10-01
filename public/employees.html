@@ -36,7 +36,12 @@ async function load(search = '', statusFilter = window.employeeStatusFilter || '
     Api.get('/api/v1/branches'),
     Api.get('/api/v1/auth/me'),
   ]);
-  employeesCache = (empData.employees || []).filter(e => statusFilter === 'All' || e.status === statusFilter);
+  employeesCache = (empData.employees || [])
+    .filter(e => statusFilter === 'All' || e.status === statusFilter)
+    .sort((a, b) => {
+      const rank = { Active: 0, Inactive: 1, Resigned: 2 };
+      return (rank[a.status] ?? 9) - (rank[b.status] ?? 9) || String(a.name || '').localeCompare(String(b.name || ''));
+    });
   devicesCache = devData.devices || [];
   shiftsCache = shiftData.shifts || [];
   branchesCache = branchData.branches || [];
