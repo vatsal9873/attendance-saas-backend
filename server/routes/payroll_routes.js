@@ -259,6 +259,7 @@ router.delete('/advances/:id',requireRoles('owner','admin'),async(req,res)=>{
 });
 
 module.exports=router;
+module.exports.computeAllRows=computeAllRows;
 module.exports.computeRow=computeRow;
 module.exports.normalizedOvertime=normalizedOvertime;
 module.exports.roundMoney=roundMoney;
