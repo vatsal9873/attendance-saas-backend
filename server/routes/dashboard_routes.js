@@ -60,7 +60,9 @@ function calculateAttendanceOverview(records, activeBreakCount = 0, now = new Da
 
   for (const record of records) {
     const status = String(record.status || '');
-    if (status === 'Present') overview.present += 1;
+    // Present means the employee has punched in today. Keep specialized states
+    // (Late, Half Day, Early Leave, Missing Punch) visible in their own metrics.
+    if (record.first_in && !['Absent', 'On Leave', 'Off'].includes(status)) overview.present += 1;
     if (status === 'Absent') overview.absent += 1;
     if (status === 'Half Day' || record.is_half_day) overview.halfDay += 1;
     if (status === 'Late') overview.lateComers += 1;
@@ -102,7 +104,10 @@ router.get('/summary', async (req, res) => {
       [tenantId, today]
     );
 
-    const presentToday = todayRes.rows.filter(a => a.status === 'Present').length;
+    // A punched-in employee is present even when the attendance engine labels the
+    // row Late, Early Leave, Half Day, or Incomplete / Missing Punch. The dashboard
+    // Present card represents employees who have an attendance session today.
+    const presentToday = todayRes.rows.filter(a => a.first_in && !['Absent', 'On Leave', 'Off'].includes(String(a.status || ''))).length;
     const absentToday = todayRes.rows.filter(a => a.status === 'Absent').length;
     const lateToday = todayRes.rows.filter(a => a.status === 'Late').length;
 
