@@ -82,7 +82,7 @@ async function load() {
 
   el.innerHTML = `
   <div><h1 class="sf-page-title">Good morning, <span id="dash-user">there</span>!</h1><p>Here's what's happening with your team today.</p></div>
-  <div class="flex items-center gap-2"><div class="relative"><button type="button" class="sf-secondary-btn" id="dash-today" aria-haspopup="menu" aria-expanded="false">Today <span class="material-symbols-outlined text-[16px]">expand_more</span></button><div id="dash-date-menu" class="hidden absolute right-0 mt-2 z-30 w-44 bg-white border border-slate-200 rounded-xl shadow-lg p-1"><button type="button" data-range="today" class="w-full text-left px-3 py-2 rounded-lg text-sm hover:bg-slate-50">Today</button><button type="button" data-range="refresh" class="w-full text-left px-3 py-2 rounded-lg text-sm hover:bg-slate-50">Refresh data</button></div></div><a href="employees.html" class="sf-primary-btn"><span class="material-symbols-outlined text-[17px]">add</span>Add Employee</a></div>
+  <div class="flex items-center gap-2"><a href="employees.html" class="sf-primary-btn"><span class="material-symbols-outlined text-[17px]">add</span>Add Employee</a></div>
 </div>
 
     ${attendanceOverviewHtml}
