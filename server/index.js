@@ -48,6 +48,7 @@ app.use('/api/v1/devices', require('./routes/device_routes'));
 app.use('/api/v1/employees', require('./routes/employee_routes'));
 app.use('/api/v1/shifts', require('./routes/shift_routes'));
 app.use('/api/v1/attendance', require('./routes/attendance_routes'));
+app.use('/api/v1/calendar', require('./routes/calendar_routes'));
 app.use('/api/v1/leave', require('./routes/leave_routes'));
 app.use('/api/v1/rules', require('./routes/rules_routes'));
 app.use('/api/v1/payroll', require('./routes/payroll_routes'));
