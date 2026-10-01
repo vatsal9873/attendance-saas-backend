@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Calendar — Salary Sathi</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/salary-sathi-modern.css">
+<style>body{font-family:'Inter',sans-serif}.material-symbols-outlined{font-family:'Material Symbols Outlined';font-weight:normal;font-style:normal;line-height:1;display:inline-block;white-space:nowrap}</style>
+</head>
+<body data-page="calendar" class="bg-slate-50">
+<div id="app-shell"></div>
+<script src="js/api.js"></script><script src="js/ui.js"></script><script src="js/shell.js"></script>
+<script>
+const esc=v=>UI.escapeHtml(v??'');
+let selectedDate = new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
+let viewDate = new Date(selectedDate+'T12:00:00Z');
+
+function iso(d){return d.toISOString().slice(0,10)}
+function monthLabel(d){return d.toLocaleDateString('en-IN',{month:'long',year:'numeric',timeZone:'UTC'})}
+function renderCalendar(){
+  const y=viewDate.getUTCFullYear(), m=viewDate.getUTCMonth();
+  const first=new Date(Date.UTC(y,m,1)), last=new Date(Date.UTC(y,m+1,0));
+  const start=(first.getUTCDay()+6)%7, days=last.getUTCDate();
+  let cells='';
+  for(let i=0;i<start;i++) cells+='<div class="h-20 rounded-xl bg-slate-50"></div>';
+  for(let day=1;day<=days;day++){
+    const d=new Date(Date.UTC(y,m,day)), key=iso(d), selected=key===selectedDate;
+    cells+=`<button type="button" data-date="${key}" class="h-20 rounded-xl border p-2 text-left transition ${selected?'border-indigo-500 bg-indigo-50':'border-slate-100 bg-white hover:border-indigo-200'}"><div class="flex items-center justify-between"><span class="text-sm font-semibold ${selected?'text-indigo-700':'text-slate-700'}">${day}</span>${key===new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'})?'<span class="text-[9px] font-bold text-indigo-600">TODAY</span>':''}</div></button>`;
+  }
+  document.getElementById('calendar-grid').innerHTML=cells;
+  document.getElementById('calendar-month').textContent=monthLabel(viewDate);
+  document.querySelectorAll('[data-date]').forEach(b=>b.addEventListener('click',()=>{selectedDate=b.dataset.date;loadDay()}));
+}
+async function loadDay(){
+  renderCalendar();
+  const content=document.getElementById('day-content');
+  content.innerHTML='<div class="py-12 text-center text-slate-400">Loading date details…</div>';
+  try{
+    const d=await Api.get('/api/v1/calendar/day?date='+encodeURIComponent(selectedDate));
+    const s=d.summary||{};
+    const holiday=d.holidays?.length?d.holidays.map(x=>esc(x.name)).join(', '):'';
+    const leaveCount=d.leaves?.length||0;
+    content.innerHTML=`
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-5"><div><h2 class="text-lg font-bold text-slate-900">${new Date(selectedDate+'T12:00:00Z').toLocaleDateString('en-IN',{weekday:'long',day:'2-digit',month:'long',year:'numeric',timeZone:'UTC'})}</h2><p class="text-xs text-slate-500 mt-1">${d.isToday?'Today':''}${holiday?' · Holiday: '+holiday:''}${leaveCount?' · '+leaveCount+' leave request(s)':''}</p></div><a href="attendance.html" class="text-sm font-semibold text-indigo-600">Open full attendance →</a></div>
+      <div class="grid grid-cols-2 md:grid-cols-5 gap-3 mb-5">
+        <div class="sf-stat-card"><div class="sf-stat-label">Employees</div><div class="sf-stat-value text-slate-900 mt-1">${s.total||0}</div></div>
+        <div class="sf-stat-card"><div class="sf-stat-label">Present</div><div class="sf-stat-value text-emerald-600 mt-1">${s.present||0}</div></div>
+        <div class="sf-stat-card"><div class="sf-stat-label">Absent</div><div class="sf-stat-value text-red-500 mt-1">${s.absent||0}</div></div>
+        <div class="sf-stat-card"><div class="sf-stat-label">Overtime</div><div class="sf-stat-value text-indigo-600 mt-1">${Math.round((s.overtimeMinutes||0)/60*10)/10}h</div></div>
+        <div class="sf-stat-card"><div class="sf-stat-label">Monthly payroll</div><div class="sf-stat-value text-slate-900 mt-1">₹${Number(s.payrollTotal||0).toLocaleString('en-IN')}</div></div>
+      </div>
+      <div class="bg-white border border-slate-200 rounded-xl overflow-hidden"><div class="px-5 py-4 border-b border-slate-100"><h3 class="font-semibold text-slate-900">Date-wise attendance & salary</h3><p class="text-xs text-slate-500 mt-1">Daily salary rate is the payroll engine's base-salary rate for this month; final salary is shown as monthly payroll context.</p></div>
+      <div class="overflow-x-auto"><table class="w-full text-sm"><thead class="bg-slate-50 text-xs text-slate-500"><tr><th class="text-left px-5 py-3">Employee</th><th class="text-left px-3 py-3">Status</th><th class="text-left px-3 py-3">Punch In</th><th class="text-left px-3 py-3">Punch Out</th><th class="text-left px-3 py-3">Overtime</th><th class="text-right px-5 py-3">Daily salary rate</th><th class="text-right px-5 py-3">Monthly final salary</th></tr></thead><tbody>${d.attendance?.length?d.attendance.map(a=>`<tr class="border-t border-slate-100"><td class="px-5 py-3"><div class="font-medium text-slate-800">${esc(a.employeeName)}</div><div class="text-xs text-slate-400">${esc(a.empCode||'')}</div></td><td class="px-3 py-3">${esc(a.status)}</td><td class="px-3 py-3">${esc(a.firstIn||'—')}</td><td class="px-3 py-3">${esc(a.lastOut||'—')}</td><td class="px-3 py-3">${Math.round((a.overtimeMinutes||0)/60*10)/10}h</td><td class="px-5 py-3 text-right">₹${Number(a.dailySalaryRate||0).toLocaleString('en-IN')}</td><td class="px-5 py-3 text-right">₹${Number(a.monthlyFinalSalary||0).toLocaleString('en-IN')}</td></tr>`).join(''):'<tr><td colspan="7" class="px-5 py-10 text-center text-slate-400">No attendance records for this date.</td></tr>'}</tbody></table></div></div>`;
+  }catch(err){content.innerHTML='<div class="py-12 text-center text-red-500">'+esc(err.message||'Failed to load date details.')+'</div>'}
+}
+document.getElementById('page-content').innerHTML=`
+<div class="flex flex-wrap items-center justify-between gap-3 mb-6"><div><h1 class="sf-page-title">Calendar</h1><p>Choose any date to view attendance, overtime, leave and salary context.</p></div><button id="cal-today" type="button" class="sf-secondary-btn">Today</button></div>
+<div class="grid grid-cols-1 xl:grid-cols-5 gap-6"><section class="xl:col-span-3 bg-white border border-slate-200 rounded-xl p-5"><div class="flex items-center justify-between mb-4"><button id="prev-month" class="sf-icon-btn" type="button" aria-label="Previous month">‹</button><h2 id="calendar-month" class="font-bold text-slate-900"></h2><button id="next-month" class="sf-icon-btn" type="button" aria-label="Next month">›</button></div><div class="grid grid-cols-7 gap-2 text-[11px] font-semibold text-slate-400 mb-2"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div><div id="calendar-grid" class="grid grid-cols-7 gap-2"></div></section><section id="day-content" class="xl:col-span-2"></section></div>`;
+document.getElementById('prev-month').onclick=()=>{viewDate.setUTCMonth(viewDate.getUTCMonth()-1);renderCalendar()};
+document.getElementById('next-month').onclick=()=>{viewDate.setUTCMonth(viewDate.getUTCMonth()+1);renderCalendar()};
+document.getElementById('cal-today').onclick=()=>{selectedDate=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});viewDate=new Date(selectedDate+'T12:00:00Z');loadDay()};
+loadDay();
+</script></body></html>
