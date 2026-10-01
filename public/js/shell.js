@@ -60,17 +60,18 @@ function renderShell(user = null) {
         <input id="global-search" type="search" placeholder="${SEARCH_CONTEXT[page].placeholder}" autocomplete="off" />
       </label>` : '<div class="sf-topbar-spacer" aria-hidden="true"></div>'}
       <div class="sf-top-actions">
-        <button class="sf-icon-btn" type="button" aria-label="Notifications">
+        <div class="relative"><button id="notifications-btn" class="sf-icon-btn" type="button" aria-label="Notifications" aria-haspopup="menu" aria-expanded="false">
           <span class="material-symbols-outlined">notifications</span><span class="sf-dot"></span>
-        </button>
-        <div class="sf-profile">
+        </button><div id="notifications-panel" class="hidden absolute right-0 top-12 z-50 w-80 max-w-[calc(100vw-2rem)] bg-white border border-slate-200 rounded-xl shadow-xl p-4"><div class="flex items-center justify-between mb-3"><strong class="text-sm text-slate-900">Recent attendance activity</strong><span id="notifications-status" class="text-[11px] text-slate-400"></span></div><div id="notifications-list" class="space-y-1 text-sm text-slate-600">Loading…</div><a href="attendance.html" class="block mt-3 pt-3 border-t border-slate-100 text-xs font-semibold text-indigo-600">Open attendance records →</a></div></div>
+        <button id="profile-btn" class="sf-profile" type="button" aria-haspopup="menu" aria-expanded="false">
           <div id="user-initials" class="sf-avatar">${initials}</div>
           <div>
             <div id="user-name" class="sf-profile-name">${safe(activeUser.name)}</div>
             <div id="user-title" class="sf-profile-role">${safe(activeUser.title || activeUser.role || '')}</div>
           </div>
           <span class="material-symbols-outlined text-[17px] text-slate-400">expand_more</span>
-        </div>
+        </button>
+        <div id="profile-panel" class="hidden absolute right-0 top-12 z-50 w-64 bg-white border border-slate-200 rounded-xl shadow-xl p-3"><div class="px-3 py-2"><div id="profile-panel-name" class="font-semibold text-sm text-slate-900"></div><div id="profile-panel-role" class="text-xs text-slate-500 mt-0.5"></div><div id="profile-panel-email" class="text-xs text-slate-400 mt-1 break-all"></div></div><div class="border-t border-slate-100 my-2"></div><a href="settings.html" class="block px-3 py-2 rounded-lg text-sm hover:bg-slate-50">Profile & settings</a><button id="profile-logout-btn" type="button" class="w-full text-left px-3 py-2 rounded-lg text-sm text-red-600 hover:bg-red-50">Log out</button></div>
       </div>
     </header>
 
@@ -80,8 +81,56 @@ function renderShell(user = null) {
     </main>`;
 
   document.getElementById('mobile-menu-btn')?.addEventListener('click', () => document.getElementById('mobile-nav')?.classList.toggle('hidden'));
+
+  const notificationsBtn = document.getElementById('notifications-btn');
+  const notificationsPanel = document.getElementById('notifications-panel');
+  const notificationsList = document.getElementById('notifications-list');
+  const notificationsStatus = document.getElementById('notifications-status');
+  notificationsBtn?.addEventListener('click', async (event) => {
+    event.stopPropagation();
+    const willOpen = notificationsPanel?.classList.contains('hidden');
+    notificationsPanel?.classList.toggle('hidden', !willOpen);
+    notificationsBtn.setAttribute('aria-expanded', String(Boolean(willOpen)));
+    if (!willOpen) return;
+    try {
+      const summary = await Api.get('/api/v1/dashboard/summary');
+      const activity = Array.isArray(summary.recentActivity) ? summary.recentActivity : [];
+      notificationsStatus.textContent = activity.length ? activity.length + ' recent' : 'No activity';
+      notificationsList.innerHTML = activity.length
+        ? activity.map(item => '<div class="px-2 py-2 rounded-lg hover:bg-slate-50"><div class="font-medium text-slate-800">' + UI.escapeHtml(item.employee || 'Employee') + '</div><div class="text-xs text-slate-500">' + UI.escapeHtml(item.status || 'Attendance update') + (item.firstIn ? ' · punched in at ' + UI.escapeHtml(item.firstIn) : '') + '</div></div>').join('')
+        : '<div class="py-3 text-center text-slate-400">No attendance activity today.</div>';
+    } catch (err) {
+      notificationsStatus.textContent = 'Unavailable';
+      notificationsList.innerHTML = '<div class="py-3 text-center text-red-500">Could not load attendance notifications.</div>';
+    }
+  });
+
+  const profileBtn = document.getElementById('profile-btn');
+  const profilePanel = document.getElementById('profile-panel');
+  profileBtn?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const willOpen = profilePanel?.classList.contains('hidden');
+    profilePanel?.classList.toggle('hidden', !willOpen);
+    profileBtn.setAttribute('aria-expanded', String(Boolean(willOpen)));
+    if (willOpen) {
+      document.getElementById('profile-panel-name').textContent = activeUser.name || 'User';
+      document.getElementById('profile-panel-role').textContent = activeUser.title || activeUser.role || '';
+      document.getElementById('profile-panel-email').textContent = activeUser.email || '';
+    }
+  });
+  document.getElementById('profile-logout-btn')?.addEventListener('click', async () => { await Api.logout(); window.location.href = 'login.html'; });
   document.getElementById('logout-btn')?.addEventListener('click', async () => { await Api.logout(); window.location.href = 'login.html'; });
 
+  document.addEventListener('click', (event) => {
+    if (!event.target.closest('#notifications-panel') && !event.target.closest('#notifications-btn')) {
+      notificationsPanel?.classList.add('hidden');
+      notificationsBtn?.setAttribute('aria-expanded', 'false');
+    }
+    if (!event.target.closest('#profile-panel') && !event.target.closest('#profile-btn')) {
+      profilePanel?.classList.add('hidden');
+      profileBtn?.setAttribute('aria-expanded', 'false');
+    }
+  });
   const globalSearch = document.getElementById('global-search');
   if (globalSearch) {
     globalSearch.addEventListener('input', event => {
