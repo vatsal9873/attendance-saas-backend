@@ -1,0 +1,14 @@
+const assert=require('assert');
+const fs=require('fs');
+const path=require('path');
+const dashboard=fs.readFileSync(path.join(__dirname,'..','public','dashboard.html'),'utf8');
+const shell=fs.readFileSync(path.join(__dirname,'..','public','js','shell.js'),'utf8');
+const calendar=fs.readFileSync(path.join(__dirname,'..','public','calendar.html'),'utf8');
+const route=fs.readFileSync(path.join(__dirname,'..','server','routes','calendar_routes.js'),'utf8');
+assert.ok(!dashboard.includes('id="dash-today"'),'Dashboard Today control must be removed.');
+assert.ok(shell.includes("key: 'calendar'") && shell.includes("href: 'calendar.html'"),'Calendar must be in sidebar.');
+assert.ok(calendar.includes('/api/v1/calendar/day?date='),'Calendar must load selected-date data.');
+assert.ok(calendar.includes('Date-wise attendance & salary'),'Calendar must show date-wise attendance and salary context.');
+assert.ok(route.includes("router.get('/day'"),'Calendar day API must exist.');
+assert.ok(route.includes('computeAllRows'),'Calendar must include payroll context.');
+console.log('Phase 20 calendar date-view regression: PASS');
