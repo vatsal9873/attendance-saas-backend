@@ -118,7 +118,7 @@ async function load() {
         ${metric('On leave', overview.onLeave, 'text-purple-600', 'event_busy', 'bg-purple-50')}
       </div>
       <div class="flex items-center justify-between mt-3 px-1">
-        <div class="text-xs font-semibold text-red-500">Miss Punch : ${Number(overview.missPunch) || 0}</div>
+        <div class="text-xs font-semibold text-red-500">Miss Punch : <span data-attendance-miss-punch>${Number(overview.missPunch) || 0}</span></div>
         <span class="text-xs font-medium text-slate-400">${dayData.isToday ? 'Today' : 'Selected date'}</span>
       </div>
     </section>`;
@@ -270,6 +270,8 @@ async function refreshDashboard() {
       const el = document.querySelector('[data-attendance-value="' + CSS.escape(label) + '"]');
       if (el) el.textContent = String(Number(value) || 0);
     });
+    const missPunch = document.querySelector('[data-attendance-miss-punch]');
+    if (missPunch) missPunch.textContent = String(Number(o.missPunch) || 0);
   } finally {
     dashboardLoadInFlight = false;
   }
