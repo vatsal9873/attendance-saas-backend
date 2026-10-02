@@ -29,7 +29,8 @@
     "test:phase17": "node tests/alpha_phase17_attendance_break_isolation.test.js",
     "test:phase18": "node tests/alpha_phase18_attendance_sql_placeholder.test.js",
     "test:phase19": "node tests/alpha_phase19_attendance_status_calculation.test.js",
-    "test:phase23": "node tests/alpha_phase23_dashboard_calendar.test.js"
+    "test:phase23": "node tests/alpha_phase23_dashboard_calendar.test.js",
+    "test:phase24": "node tests/alpha_phase24_dashboard_refresh_efficiency.test.js"
   },
   "dependencies": {
     "@neon/config": "^1.7.0",
