@@ -81,7 +81,7 @@ async function load() {
   const metric = (label, value, color, icon, soft) => `
     <button type="button" class="sf-stat-card text-left w-full hover:border-indigo-300 transition" data-attendance-card="${label}" title="Open attendance details">
       <div class="flex items-start justify-between gap-3">
-        <div><div class="sf-stat-label">${label}</div><div class="sf-stat-value ${color} mt-1">${Number(value) || 0}</div></div>
+        <div><div class="sf-stat-label">${label}</div><div class="sf-stat-value ${color} mt-1" data-attendance-value="${label}">${Number(value) || 0}</div></div>
         <div class="sf-stat-icon ${soft}"><span class="material-symbols-outlined">${icon}</span></div>
       </div>
     </button>`;
@@ -251,11 +251,31 @@ let dashboardRefreshTimer = null;
 let dashboardLoadInFlight = false;
 async function refreshDashboard() {
   if (dashboardLoadInFlight || document.hidden) return;
+  if (selectedDashboardDate !== isoToday()) return;
   dashboardLoadInFlight = true;
-  try { await load(); } finally { dashboardLoadInFlight = false; }
+  try {
+    const s = await Api.get('/api/v1/dashboard/summary');
+    const o = s.attendanceOverview || {};
+    const values = {
+      Total: o.total ?? s.totalEmployees ?? 0,
+      Present: o.present ?? s.presentToday ?? 0,
+      Absent: o.absent ?? s.absentToday ?? 0,
+      'Late Comers': o.lateComers ?? s.lateToday ?? 0,
+      'Half Day': o.halfDay ?? 0,
+      'Early leaving': o.earlyLeaving ?? 0,
+      'On Break': o.onBreak ?? 0,
+      'On leave': o.onLeave ?? 0
+    };
+    Object.entries(values).forEach(([label, value]) => {
+      const el = document.querySelector('[data-attendance-value="' + CSS.escape(label) + '"]');
+      if (el) el.textContent = String(Number(value) || 0);
+    });
+  } finally {
+    dashboardLoadInFlight = false;
+  }
 }
 UI.run(() => {
-  refreshDashboard();
+  load();
   dashboardRefreshTimer = window.setInterval(refreshDashboard, 5000);
 });
 </script>
