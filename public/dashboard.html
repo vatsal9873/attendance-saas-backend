@@ -19,10 +19,42 @@
 <script>
 function formatMoney(value){return Number(value||0).toLocaleString('en-IN',{maximumFractionDigits:0});}
 
+let selectedDashboardDate = new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
+
+function formatDashboardDate(value){
+  return new Date(value+'T12:00:00Z').toLocaleDateString('en-IN',{
+    day:'2-digit',month:'short',year:'numeric',weekday:'short',timeZone:'UTC'
+  }).replace(/, /g,' | ');
+}
+function shiftDashboardDate(days){
+  const d = new Date(selectedDashboardDate+'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate()+days);
+  selectedDashboardDate = d.toISOString().slice(0,10);
+}
+function isoToday(){
+  return new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
+}
+
 async function load() {
   const el = document.getElementById('page-content');
   el.innerHTML = '<p class="text-slate-400">Loading...</p>';
-  const s = await Api.get('/api/v1/dashboard/summary');
+  const [s, dayData] = await Promise.all([
+    Api.get('/api/v1/dashboard/summary'),
+    Api.get('/api/v1/calendar/day?date='+encodeURIComponent(selectedDashboardDate))
+  ]);
+  const daySummary = dayData.summary || {};
+  const dayRows = Array.isArray(dayData.attendance) ? dayData.attendance : [];
+  const selectedOverview = {
+    total: daySummary.total || 0,
+    present: daySummary.present || 0,
+    absent: daySummary.absent || 0,
+    halfDay: daySummary.halfDay || 0,
+    lateComers: dayRows.filter(r => ['Late','Late + Early Leave'].includes(String(r.status || ''))).length,
+    earlyLeaving: dayRows.filter(r => ['Early Leave','Late + Early Leave'].includes(String(r.status || ''))).length,
+    onBreak: selectedDashboardDate === isoToday() ? (s.attendanceOverview?.onBreak || 0) : 0,
+    onLeave: daySummary.onLeave || 0,
+    missPunch: dayRows.filter(r => String(r.status || '') === 'Incomplete / Missing Punch').length
+  };
 
   const maxDay = Math.max(...s.weeklyTrend.map(d => d.present), 1);
   const bars = s.weeklyTrend.map(d => `
@@ -45,10 +77,7 @@ async function load() {
       <span class="text-xs px-2 py-0.5 rounded-full ${d.status === 'online' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'}">${esc(d.status)}</span>
     </div>`).join('');
 
-  const overview = s.attendanceOverview || {
-    total: s.totalEmployees || 0, present: s.presentToday || 0, absent: s.absentToday || 0,
-    halfDay: 0, lateComers: s.lateToday || 0, earlyLeaving: 0, onBreak: 0, onLeave: 0, missPunch: 0
-  };
+  const overview = selectedOverview;
   const metric = (label, value, color, icon, soft) => `
     <button type="button" class="sf-stat-card text-left w-full hover:border-indigo-300 transition" data-attendance-card="${label}" title="Open attendance details">
       <div class="flex items-start justify-between gap-3">
@@ -57,7 +86,25 @@ async function load() {
       </div>
     </button>`;
   const attendanceOverviewHtml = `
-    <section class="mb-6" aria-label="Today's attendance overview">
+    <section class="mb-6" aria-label="Attendance by selected date">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div>
+          <h2 class="font-semibold text-slate-900">Attendance</h2>
+          <p class="text-xs text-slate-500 mt-0.5">View attendance, overtime and salary details for any date.</p>
+        </div>
+        <div class="inline-flex items-center gap-1 bg-white border border-slate-200 rounded-xl shadow-sm p-1" aria-label="Select attendance date">
+          <button id="dash-date-prev" type="button" class="w-9 h-9 rounded-lg grid place-items-center text-indigo-600 hover:bg-indigo-50" aria-label="Previous day">
+            <span class="material-symbols-outlined">chevron_left</span>
+          </button>
+          <button id="dash-date-picker-btn" type="button" class="min-w-[170px] h-9 px-3 rounded-lg text-sm font-semibold text-slate-800 hover:bg-slate-50" aria-label="Choose attendance date">
+            ${formatDashboardDate(selectedDashboardDate)}
+          </button>
+          <input id="dash-date-input" type="date" value="${selectedDashboardDate}" class="sr-only" aria-label="Attendance date">
+          <button id="dash-date-next" type="button" class="w-9 h-9 rounded-lg grid place-items-center text-indigo-600 hover:bg-indigo-50" aria-label="Next day">
+            <span class="material-symbols-outlined">chevron_right</span>
+          </button>
+        </div>
+      </div>
       <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
         ${metric('Total', overview.total, 'text-slate-900', 'groups', 'bg-slate-50')}
         ${metric('Present', overview.present, 'text-emerald-600', 'check_circle', 'bg-emerald-50')}
@@ -72,7 +119,35 @@ async function load() {
       </div>
       <div class="flex items-center justify-between mt-3 px-1">
         <div class="text-xs font-semibold text-red-500">Miss Punch : ${Number(overview.missPunch) || 0}</div>
+        <span class="text-xs font-medium text-slate-400">${dayData.isToday ? 'Today' : 'Selected date'}</span>
+      </div>
+    </section>`;
+  const selectedDateDetailsHtml = `
+    <section class="bg-white border border-slate-200 rounded-xl overflow-hidden mb-6" aria-label="Selected date attendance details">
+      <div class="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="font-semibold text-slate-900">${formatDashboardDate(selectedDashboardDate)} details</h2>
+          <p class="text-xs text-slate-500 mt-0.5">${dayData.holidays?.length ? 'Holiday: '+dayData.holidays.map(h=>esc(h.name)).join(', ') : ''}${dayData.leaves?.length ? (dayData.holidays?.length ? ' · ' : '') + dayData.leaves.length + ' leave request(s)' : ''}</p>
+        </div>
         <a href="attendance.html" class="inline-flex items-center gap-2 text-xs font-bold text-indigo-600 hover:text-indigo-700">Detailed Attendance View <span class="material-symbols-outlined text-[16px]">arrow_forward</span></a>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm">
+          <thead class="bg-slate-50 text-xs text-slate-500">
+            <tr><th class="text-left px-5 py-3">Employee</th><th class="text-left px-3 py-3">Status</th><th class="text-left px-3 py-3">Punch In</th><th class="text-left px-3 py-3">Punch Out</th><th class="text-left px-3 py-3">Overtime</th><th class="text-right px-5 py-3">Daily salary</th><th class="text-right px-5 py-3">Monthly final salary</th></tr>
+          </thead>
+          <tbody>
+            ${dayRows.length ? dayRows.map(a=>`<tr class="border-t border-slate-100">
+              <td class="px-5 py-3"><div class="font-medium text-slate-800">${esc(a.employee_name)}</div><div class="text-xs text-slate-400">${esc(a.emp_code||'')}</div></td>
+              <td class="px-3 py-3">${esc(a.status||'—')}</td>
+              <td class="px-3 py-3">${esc(a.first_in||'—')}</td>
+              <td class="px-3 py-3">${esc(a.last_out||'—')}</td>
+              <td class="px-3 py-3">${Math.round((Number(a.overtimeMinutes||a.overtime_minutes||0))/60*10)/10}h</td>
+              <td class="px-5 py-3 text-right">₹${Number(a.dailySalaryRate||0).toLocaleString('en-IN')}</td>
+              <td class="px-5 py-3 text-right">₹${Number(a.monthlyFinalSalary||0).toLocaleString('en-IN')}</td>
+            </tr>`).join('') : '<tr><td colspan="7" class="px-5 py-10 text-center text-slate-400">No attendance records for this date.</td></tr>'}
+          </tbody>
+        </table>
       </div>
     </section>`;
 
@@ -81,11 +156,13 @@ async function load() {
   const dashUser = document.getElementById('dash-user'); if(dashUser) dashUser.textContent = userName.split(' ')[0];
 
   el.innerHTML = `
-  <div><h1 class="sf-page-title">Good morning, <span id="dash-user">there</span>!</h1><p>Here's what's happening with your team today.</p></div>
-  <div class="flex items-center gap-2"><a href="employees.html" class="sf-primary-btn"><span class="material-symbols-outlined text-[17px]">add</span>Add Employee</a></div>
-</div>
+  <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
+    <div><h1 class="sf-page-title">Good morning, <span id="dash-user">there</span>!</h1><p>Here's what's happening with your team today.</p></div>
+    <div class="flex items-center gap-2"><a href="employees.html" class="sf-primary-btn"><span class="material-symbols-outlined text-[17px]">add</span>Add Employee</a></div>
+  </div>
 
     ${attendanceOverviewHtml}
+    ${selectedDateDetailsHtml}
 
     <div class="grid grid-cols-1 xl:grid-cols-3 gap-6">
       <div class="col-span-2 space-y-6">
@@ -150,22 +227,25 @@ async function load() {
     </div>
   `;
 
-  const todayBtn = document.getElementById("dash-today");
-  const dateMenu = document.getElementById("dash-date-menu");
-  todayBtn?.addEventListener("click", (event) => {
-    event.stopPropagation();
-    const willOpen = dateMenu?.classList.contains("hidden");
-    dateMenu?.classList.toggle("hidden", !willOpen);
-    todayBtn.setAttribute("aria-expanded", String(Boolean(willOpen)));
-  });
-  dateMenu?.querySelectorAll("[data-range]").forEach(btn => btn.addEventListener("click", async () => {
-    dateMenu.classList.add("hidden");
-    todayBtn.setAttribute("aria-expanded", "false");
-    if (btn.dataset.range === "refresh") await load();
-  }));
   document.querySelectorAll("[data-attendance-card]").forEach(card => card.addEventListener("click", () => {
     window.location.href = "attendance.html";
   }));
+  const dateInput = document.getElementById('dash-date-input');
+  const datePickerBtn = document.getElementById('dash-date-picker-btn');
+  const prevBtn = document.getElementById('dash-date-prev');
+  const nextBtn = document.getElementById('dash-date-next');
+  const selectDate = async (value) => {
+    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(String(value || ''))) return;
+    selectedDashboardDate = value;
+    await load();
+  };
+  datePickerBtn?.addEventListener('click', () => {
+    if (typeof dateInput?.showPicker === 'function') dateInput.showPicker();
+    else dateInput?.click();
+  });
+  dateInput?.addEventListener('change', () => selectDate(dateInput.value));
+  prevBtn?.addEventListener('click', () => { shiftDashboardDate(-1); selectDate(selectedDashboardDate); });
+  nextBtn?.addEventListener('click', () => { shiftDashboardDate(1); selectDate(selectedDashboardDate); });
 }
 let dashboardRefreshTimer = null;
 let dashboardLoadInFlight = false;
