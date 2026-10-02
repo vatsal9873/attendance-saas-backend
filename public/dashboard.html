@@ -156,9 +156,10 @@ async function load() {
   const dashUser = document.getElementById('dash-user'); if(dashUser) dashUser.textContent = userName.split(' ')[0];
 
   el.innerHTML = `
-  <div><h1 class="sf-page-title">Good morning, <span id="dash-user">there</span>!</h1><p>Here's what's happening with your team today.</p></div>
-  <div class="flex items-center gap-2"><a href="employees.html" class="sf-primary-btn"><span class="material-symbols-outlined text-[17px]">add</span>Add Employee</a></div>
-</div>
+  <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
+    <div><h1 class="sf-page-title">Good morning, <span id="dash-user">there</span>!</h1><p>Here's what's happening with your team today.</p></div>
+    <div class="flex items-center gap-2"><a href="employees.html" class="sf-primary-btn"><span class="material-symbols-outlined text-[17px]">add</span>Add Employee</a></div>
+  </div>
 
     ${attendanceOverviewHtml}
     ${selectedDateDetailsHtml}
