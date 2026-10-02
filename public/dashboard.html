@@ -167,7 +167,17 @@ async function load() {
     window.location.href = "attendance.html";
   }));
 }
-UI.run(() => load());
+let dashboardRefreshTimer = null;
+let dashboardLoadInFlight = false;
+async function refreshDashboard() {
+  if (dashboardLoadInFlight || document.hidden) return;
+  dashboardLoadInFlight = true;
+  try { await load(); } finally { dashboardLoadInFlight = false; }
+}
+UI.run(() => {
+  refreshDashboard();
+  dashboardRefreshTimer = window.setInterval(refreshDashboard, 5000);
+});
 </script>
 </body>
 </html>
