@@ -235,7 +235,7 @@ async function load() {
   const prevBtn = document.getElementById('dash-date-prev');
   const nextBtn = document.getElementById('dash-date-next');
   const selectDate = async (value) => {
-    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(String(value || ''))) return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return;
     selectedDashboardDate = value;
     await load();
   };
