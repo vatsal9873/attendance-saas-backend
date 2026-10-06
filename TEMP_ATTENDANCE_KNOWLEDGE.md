@@ -468,3 +468,98 @@ If this file conflicts with code, code wins and this file must be corrected.
 This file is intentionally a working memory/engineering notebook.
 
 When the attendance system stabilizes, important confirmed rules should be promoted into `MIND.md` and permanent documentation, while stale/inferred notes can be removed from this temporary file.
+
+
+---
+
+## 18. Pagarguru investigation update — 2026-10-06 12:04 UTC export
+
+A newer Chrome DevTools AI export was provided and reviewed. Keep the distinction between **observed raw network evidence** and **AI-generated reconstruction**.
+
+### Confirmed/strongly supported observations from the export
+- Pagarguru is Flutter Web.
+- Main loaded bundle: `https://web.pagarguru.com/main.dart.js`.
+- Flutter CanvasKit assets were loaded.
+- Dashboard is client-rendered.
+- The main backend gateway observed is:
+  `https://config.pagarguru.com/app_php/PagarGuru/requestAdd.php`
+- Requests to this gateway use POST with `Content-Type: application/json`.
+- The permissions/config response includes rights for:
+  - Attendance Edit
+  - Datewise Employee Status
+  - Employee Datewise Status
+  - Home Last Punches List
+  - Rule List/Edit
+  - Time List/Edit
+  - Biometric Device List
+- The attendance UI receives backend-calculated attendance fields such as:
+  `first_in`, `last_out`, `status`, `late_min`, and `early_leave_min`.
+- Captured status examples reported by the DevTools analysis include:
+  - `P` = Present
+  - `HD` = Half Day
+  - `L` = Approved Leave
+  - `A` = Absent
+  - `MP` = Miss Punch
+- The selected date is sent in ISO-style `YYYY-MM-DD` form; the reported 06 Oct -> 05 Oct change caused a backend request and updated both summary/table UI.
+- No continuous WebSocket/SSE attendance feed was positively identified in the observed session. Recent punch activity was associated with `Home Last Punches List`.
+
+### Candidate backend task names reported by the latest AI export
+The latest export states that these may be the relevant tasks:
+- `Dashboard Detail` for aggregated dashboard counters
+- `Datewise Employee Status` for employee attendance rows
+
+However, the export still does **not** reproduce the complete raw Network request body and complete raw response for `Dashboard Detail`. The report also contains earlier contradictory wording that called the dashboard-summary task inference. Therefore:
+- Treat `Dashboard Detail` as a **candidate task name**, not a permanently confirmed Pagarguru fact yet.
+- Treat sample response objects/numbers as **illustrative unless the raw Network response is copied verbatim**.
+- Do not implement SalarySathi based on the candidate task name alone.
+
+### Candidate request shapes reported by the AI export
+The report reconstructed bodies similar to:
+```json
+{
+  "task": "Dashboard Detail",
+  "work_date": "2026-10-06",
+  "branch_guid": "REDACTED",
+  "app_version": "1.0.0"
+}
+```
+
+and:
+
+```json
+{
+  "task": "Datewise Employee Status",
+  "work_date": "2026-10-06",
+  "branch_guid": "REDACTED",
+  "search_text": ""
+}
+```
+
+These shapes are useful hypotheses only until copied from the actual Chrome Network Payload panel.
+
+### Architecture lesson for SalarySathi
+The competitor investigation reinforces the same design direction already adopted in SalarySathi:
+```
+punch/raw attendance data
+        |
+        v
+authoritative backend attendance engine
+        |
+        +--> aggregated summary counts
+        +--> per-employee attendance rows
+        |
+        v
+thin dashboard presentation
+```
+
+Do not move business-rule calculations into the dashboard frontend merely to imitate the UI. The backend attendance service remains the authoritative source.
+
+### Next evidence required
+The next Pagarguru DevTools capture should copy the **raw** Payload + Response for:
+1. the request that actually populates the attendance summary cards
+2. `Datewise Employee Status`
+3. the 06 Oct -> 05 Oct request
+4. branch-list/branch-selection request
+5. one raw response containing late, early leave, half day, leave, and miss-punch examples
+
+For each, redact tokens/cookies/credentials and personal identifiers, but preserve the actual task name, field names, and values.
