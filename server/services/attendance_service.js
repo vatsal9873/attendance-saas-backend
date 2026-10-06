@@ -219,7 +219,9 @@ async function ensureDailyAttendanceForDate(tenantId,dateStr){
   let created=0,reconciled=0;
   for(const emp of employees){
     const schedule=typeof emp.schedule==='string'?JSON.parse(emp.schedule):(emp.schedule||{});
-    const shift={schedule,grace_period_minutes:emp.grace_period_minutes||10,early_leave_grace_minutes:Number(attendanceSettings.earlyLeaveGraceMinutes||10)};
+    // Use the same precedence as the live biometric path: date-effective
+    // Attendance Policy values first, then the employee's assigned Shift grace.
+    const shift={schedule,grace_period_minutes:emp.grace_period_minutes ?? 10};
     const holiday=await getCalendarForDate(db,tenantId,dateStr,emp.branch_id);
     const [punchRes,breakRes]=await Promise.all([
       db.query('SELECT punch_time,punch_type FROM punch_logs WHERE tenant_id=$1 AND employee_id=$2 AND punch_time >= $3::timestamptz AND punch_time < $4::timestamptz ORDER BY punch_time ASC',[tenantId,emp.id,dateStr+'T00:00:00+05:30',nextDate+'T00:00:00+05:30']),
