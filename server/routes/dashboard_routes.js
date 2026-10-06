@@ -33,6 +33,12 @@ function getDayKeyFromDateStr(dateStr) {
   return DAY_KEYS[new Date(Date.UTC(y, m - 1, d, 12)).getUTCDay()];
 }
 
+function isWeeklyOff(dayRule, dateStr) {
+  const day = Number(String(dateStr).slice(8, 10));
+  const week = Math.floor((day - 1) / 7) + 1;
+  return Array.isArray(dayRule?.offWeeks) && dayRule.offWeeks.map(Number).includes(week);
+}
+
 function timeStringToMinutes(timeStr) {
   const match = /^(\d{2}):(\d{2})$/.exec(String(timeStr || ''));
   if (!match) return 0;
@@ -71,7 +77,7 @@ function calculateAttendanceOverview(records, activeBreakCount = 0, now = new Da
 }
 
 async function getLiveAttendanceRows(tenantId, dateStr) {
-  const result = await query(String.raw\`SELECT e.id AS employee_id,e.name,e.emp_code,e.shift_id,e.branch_id,
+  const result = await query(`SELECT e.id AS employee_id,e.name,e.emp_code,e.shift_id,e.branch_id,
             s.schedule,s.grace_period_minutes,
             da.status,da.first_in,da.last_out,da.late_minutes,da.early_leave_minutes,
             da.is_half_day,da.work_date,da.is_weekly_off,da.is_holiday,
@@ -91,7 +97,7 @@ async function getLiveAttendanceRows(tenantId, dateStr) {
      LEFT JOIN daily_attendance da
        ON da.tenant_id=e.tenant_id AND da.employee_id=e.id AND da.work_date=$2::date
      WHERE e.tenant_id=$1 AND e.status='Active'
-     ORDER BY e.name ASC\`, [tenantId, dateStr]);
+     ORDER BY e.name ASC`, [tenantId, dateStr]);
   return result.rows.map(row => {
     const schedule = parseSchedule(row.schedule);
     const rule = schedule[getDayKeyFromDateStr(dateStr)] || {};
@@ -103,7 +109,7 @@ async function getLiveAttendanceRows(tenantId, dateStr) {
 
 async function getActiveBreakCount(tenantId, dateStr) {
   const result = await query(
-    String.raw\`SELECT COUNT(*)::int AS count
+    `SELECT COUNT(*)::int AS count
      FROM attendance_breaks b
      JOIN employees e ON e.id=b.employee_id
      WHERE b.tenant_id=$1 AND b.work_date=$2::date
