@@ -215,7 +215,8 @@ router.get('/live', async (req, res) => {
       presentToday: dashboardAttendance.summary.present,
       absentToday: dashboardAttendance.summary.absent,
       lateToday: dashboardAttendance.summary.lateComers,
-      attendanceOverview: dashboardAttendance.summary
+      attendanceOverview: dashboardAttendance.summary,
+      employees: dashboardAttendance.employees
     });
   } catch (err) {
     console.error('[Dashboard Live Error]', err);
