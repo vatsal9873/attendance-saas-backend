@@ -25,7 +25,7 @@ const frontend = fs.readFileSync('public/dashboard.html','utf8');
 assert(dashboard.includes("getDashboardAttendance(tenantId, requestedDate, branchId)"));
 assert(dashboard.includes("getDashboardAttendanceCore(req.tenantId, date, branchId)"));
 assert(!dashboard.includes("ensureDailyAttendanceForDate("), 'Dashboard must not materialize/write attendance during reads.');
-assert(service.includes("WHERE e.tenant_id=$1 AND e.status='Active'"));
+assert(service.includes("WHERE e.tenant_id=$1 AND e.status='Active' AND e.date_joined <= $3::date"));
 assert(service.includes("($2::uuid IS NULL OR e.branch_id=$2::uuid)"));
 assert(service.includes("WHERE tenant_id=$1 AND work_date=$2::date"));
 assert(service.includes("status='Approved'"));
