@@ -66,9 +66,11 @@ router.get('/day', async (req, res) => {
       attendance: rows, leaves: leaves.rows, holidays: holidays.rows,
       summary: {
         total: rows.length,
-        present: rows.filter(r => ['Present','Late','Early Leave','Late + Early Leave'].includes(r.status)).length,
-        absent: rows.filter(r => r.status === 'Absent').length,
-        halfDay: rows.filter(r => r.status === 'Half Day').length,
+        present: rows.filter(r => Boolean(r.first_in)).length,
+        absent: rows.filter(r => r.status === 'Absent' && !r.first_in).length,
+        halfDay: rows.filter(r => r.status === 'Half Day' || r.is_half_day).length,
+        lateComers: rows.filter(r => Number(r.late_minutes || 0) > 0 || ['Late','Late + Early Leave'].includes(r.status)).length,
+        earlyLeaving: rows.filter(r => Number(r.early_leave_minutes || 0) > 0 || ['Early Leave','Late + Early Leave'].includes(r.status)).length,
         onLeave: rows.filter(r => r.status === 'On Leave').length,
         overtimeMinutes: rows.reduce((sum, r) => sum + Number(r.overtimeMinutes || 0), 0),
         payrollTotal: payroll.rows.reduce((sum, r) => sum + Number(r.finalSalary || 0), 0)
