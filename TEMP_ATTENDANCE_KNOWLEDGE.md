@@ -657,3 +657,73 @@ The reference architecture remains useful:
 - late/early status is not a frontend-only calculation
 
 This aligns with SalarySathi's centralized attendance service and must not replace it with frontend formulas.
+
+
+---
+
+## 20. Dashboard attendance implementation update — 2026-10-06
+
+The dashboard was reviewed against the existing SalarySathi attendance engine and improved using the strongest parts of both architectural approaches, without copying external implementation details.
+
+### Chosen architecture
+- Attendance business rules stay in the backend attendance engine.
+- Dashboard cards and employee rows come from the same dashboard attendance core.
+- The selected date is explicitly passed to the backend.
+- Dashboard reads do not materialize or rewrite attendance.
+- Payroll is enrichment only; payroll failures must not take down attendance visibility.
+
+### Important correctness improvement
+For normal, non-corrected attendance rows, the dashboard now evaluates attendance from:
+- raw punch logs
+- current date-effective Attendance/Break rules
+- employee shift
+- leave
+- holiday/weekly-off
+- current break rows
+
+A manually reviewed attendance correction remains authoritative and is displayed instead of being overwritten by raw-punch recalculation.
+
+This prevents a stale `daily_attendance` cache from hiding:
+- a newly received biometric punch
+- a rule/grace change effective for the selected work date
+- an updated break state
+
+The dashboard still performs no write during this recalculation.
+
+### Payroll resilience
+Dashboard salary enrichment is wrapped separately from attendance calculation.
+
+Result:
+- attendance cards/table can still load when payroll calculation fails
+- a configured salary with unavailable payroll enrichment is displayed as "Unavailable", not incorrectly as "Not configured"
+- attendance correctness does not depend on payroll success
+
+### Existing business rules retained
+- inclusive grace boundary
+- late only after resolved start + grace
+- early leaving before resolved end - grace
+- missing punch remains incomplete/missing punch
+- approved leave with no punch is On Leave
+- weekly off/holiday are not counted as Absent
+- Late/Early Leaving remain secondary flags for completed attendance
+- date-effective rules are preferred over stale/current-only rule rows
+
+### Regression coverage
+Added Phase 28:
+`tests/alpha_phase28_dashboard_authoritative_attendance.test.js`
+
+CI now runs Phase 28 immediately after the attendance boundary regression.
+
+Latest attendance-specific CI checks observed before the unrelated legacy failure:
+- Phase 26: PASS
+- Phase 27: PASS
+
+The current full CI run stops later at an existing Phase 2 subscription-plan assertion:
+`Subscription plan change must lock tenant row`
+
+Do not change unrelated subscription code to make this dashboard work.
+
+### Engineering decision
+Do not replace the current attendance engine with a dashboard-specific algorithm.
+
+The dashboard should remain a read-only projection of the same authoritative attendance rules used by biometric ingestion/materialization, with raw punch fallback/recalculation for non-corrected rows.
