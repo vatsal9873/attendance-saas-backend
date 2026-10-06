@@ -207,6 +207,8 @@ async function getDashboardAttendanceCore(tenantId, dateInput, branchId = null) 
     branchId: branchId || null,
     summary: summarize(employees),
     employees,
+    leaves: leavesRes.rows,
+    holidays: holidaysRes.rows,
     isToday: date === getISTDateStr(),
   };
 }
