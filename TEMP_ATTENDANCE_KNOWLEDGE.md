@@ -727,3 +727,5 @@ Do not change unrelated subscription code to make this dashboard work.
 Do not replace the current attendance engine with a dashboard-specific algorithm.
 
 The dashboard should remain a read-only projection of the same authoritative attendance rules used by biometric ingestion/materialization, with raw punch fallback/recalculation for non-corrected rows.
+
+CI verification trigger: Phase 28 is intentionally placed before the unrelated legacy subscription regression so dashboard-specific checks fail fast.
