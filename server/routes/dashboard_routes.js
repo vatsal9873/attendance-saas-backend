@@ -3,7 +3,6 @@ const { query } = require('../config/database');
 const { verifyToken } = require('../middleware/auth');
 const { tenantContext } = require('../middleware/tenant_context');
 const { getISTDateStr, getISTDayKey, formatISTTime } = require('../utils/istTime');
-const { ensureDailyAttendanceForDate } = require('../services/attendance_service');
 
 const router = express.Router();
 router.use(verifyToken, tenantContext);
@@ -34,6 +33,12 @@ function getDayKeyFromDateStr(dateStr) {
   return DAY_KEYS[new Date(Date.UTC(y, m - 1, d, 12)).getUTCDay()];
 }
 
+function isWeeklyOff(dayRule, dateStr) {
+  const day = Number(String(dateStr).slice(8, 10));
+  const week = Math.floor((day - 1) / 7) + 1;
+  return Array.isArray(dayRule?.offWeeks) && dayRule.offWeeks.map(Number).includes(week);
+}
+
 function timeStringToMinutes(timeStr) {
   const match = /^(\d{2}):(\d{2})$/.exec(String(timeStr || ''));
   if (!match) return 0;
@@ -46,47 +51,72 @@ function workDateString(value) {
 }
 
 function calculateAttendanceOverview(records, activeBreakCount = 0, now = new Date()) {
-  const overview = {
-    total: records.length,
-    present: 0,
-    absent: 0,
-    halfDay: 0,
-    lateComers: 0,
-    earlyLeaving: 0,
-    onBreak: Number(activeBreakCount) || 0,
-    onLeave: 0,
-    missPunch: 0,
-  };
+  const overview = { total: records.length, present: 0, absent: 0, halfDay: 0, lateComers: 0, earlyLeaving: 0, onBreak: Number(activeBreakCount) || 0, onLeave: 0, missPunch: 0 };
 
   for (const record of records) {
     const status = String(record.status || '');
-    // Present means the employee has punched in today. Keep specialized states
-    // (Late, Half Day, Early Leave, Missing Punch) visible in their own metrics.
-    if (record.first_in && !['Absent', 'On Leave', 'Off'].includes(status)) overview.present += 1;
-    if (status === 'Absent') overview.absent += 1;
+    const hasPunch = Boolean(record.first_in);
+    const onLeave = status === 'On Leave' || (Boolean(record.approved_leave) && !hasPunch);
+    const isAbsent = status === 'Absent' || (!hasPunch && !onLeave && !['Off', 'Holiday', 'Unpaid Holiday'].includes(status));
+
+    if (hasPunch) overview.present += 1;
+    if (isAbsent) overview.absent += 1;
     if (status === 'Half Day' || record.is_half_day) overview.halfDay += 1;
-    if (status === 'Late') overview.lateComers += 1;
-    if (status === 'On Leave') overview.onLeave += 1;
+    if (Number(record.late_minutes || 0) > 0 || status === 'Late' || status === 'Late + Early Leave') overview.lateComers += 1;
+    if (Number(record.early_leave_minutes || 0) > 0 || status === 'Early Leave' || status === 'Late + Early Leave') overview.earlyLeaving += 1;
+    if (onLeave) overview.onLeave += 1;
 
     const workDate = workDateString(record.work_date);
     const endInstant = scheduledEndInstant(workDate, record.schedule);
-
-    if (record.last_out && endInstant) {
-      const lastOut = new Date(record.last_out);
-      if (!Number.isNaN(lastOut.getTime()) && lastOut < endInstant && !['Absent', 'On Leave', 'Off'].includes(status)) {
-        overview.earlyLeaving += 1;
-      }
-    }
-
-    if (record.first_in && !record.last_out && endInstant) {
+    if (hasPunch && !record.last_out && endInstant) {
       const nowDate = now instanceof Date ? now : new Date(now);
-      if (!Number.isNaN(nowDate.getTime()) && nowDate >= endInstant) {
-        overview.missPunch += 1;
-      }
+      if (!Number.isNaN(nowDate.getTime()) && nowDate >= endInstant) overview.missPunch += 1;
     }
   }
-
   return overview;
+}
+
+async function getLiveAttendanceRows(tenantId, dateStr) {
+  const result = await query(`SELECT e.id AS employee_id,e.name,e.emp_code,e.shift_id,e.branch_id,
+            s.schedule,s.grace_period_minutes,
+            da.status,da.first_in,da.last_out,da.late_minutes,da.early_leave_minutes,
+            da.is_half_day,da.work_date,da.is_weekly_off,da.is_holiday,
+            EXISTS (
+              SELECT 1 FROM leave_requests lr
+              WHERE lr.tenant_id=e.tenant_id AND lr.employee_id=e.id
+                AND lr.status='Approved'
+                AND lr.start_date <= $2::date AND lr.end_date >= $2::date
+            ) AS approved_leave,
+            EXISTS (
+              SELECT 1 FROM company_holidays h
+              WHERE h.tenant_id=e.tenant_id AND h.holiday_date=$2::date
+                AND (h.branch_id IS NULL OR h.branch_id=e.branch_id)
+            ) AS has_holiday
+     FROM employees e
+     LEFT JOIN shifts s ON s.id=e.shift_id
+     LEFT JOIN daily_attendance da
+       ON da.tenant_id=e.tenant_id AND da.employee_id=e.id AND da.work_date=$2::date
+     WHERE e.tenant_id=$1 AND e.status='Active'
+     ORDER BY e.name ASC`, [tenantId, dateStr]);
+  return result.rows.map(row => {
+    const schedule = parseSchedule(row.schedule);
+    const rule = schedule[getDayKeyFromDateStr(dateStr)] || {};
+    const weeklyOff = !rule.working || isWeeklyOff(rule, dateStr);
+    const status = row.status || (row.approved_leave ? 'On Leave' : row.has_holiday ? 'Holiday' : weeklyOff ? 'Off' : 'Absent');
+    return { ...row, schedule, status };
+  });
+}
+
+async function getActiveBreakCount(tenantId, dateStr) {
+  const result = await query(
+    `SELECT COUNT(*)::int AS count
+     FROM attendance_breaks b
+     JOIN employees e ON e.id=b.employee_id
+     WHERE b.tenant_id=$1 AND b.work_date=$2::date
+       AND b.ended_at IS NULL AND e.status='Active'`,
+    [tenantId, dateStr]
+  );
+  return Number(result.rows[0]?.count || 0);
 }
 
 router.get('/summary', async (req, res) => {
@@ -94,22 +124,12 @@ router.get('/summary', async (req, res) => {
     const tenantId = req.tenantId;
     const today = getISTDateStr();
 
-    const employeesRes = await query(
-      "SELECT id, name FROM employees WHERE tenant_id = $1 AND status = 'Active'",
-      [tenantId]
-    );
-    await ensureDailyAttendanceForDate(tenantId, today);
-    const todayRes = await query(
-      'SELECT * FROM daily_attendance WHERE tenant_id = $1 AND work_date = $2',
-      [tenantId, today]
-    );
-
-    // A punched-in employee is present even when the attendance engine labels the
-    // row Late, Early Leave, Half Day, or Incomplete / Missing Punch. The dashboard
-    // Present card represents employees who have an attendance session today.
-    const presentToday = todayRes.rows.filter(a => a.first_in && !['Absent', 'On Leave', 'Off'].includes(String(a.status || ''))).length;
-    const absentToday = todayRes.rows.filter(a => a.status === 'Absent').length;
-    const lateToday = todayRes.rows.filter(a => a.status === 'Late').length;
+    const liveRows = await getLiveAttendanceRows(tenantId, today);
+    const activeBreakCount = await getActiveBreakCount(tenantId, today);
+    const attendanceOverview = calculateAttendanceOverview(liveRows, activeBreakCount, new Date());
+    const presentToday = attendanceOverview.present;
+    const absentToday = attendanceOverview.absent;
+    const lateToday = attendanceOverview.lateComers;
 
     const trendRes = await query(
       `SELECT work_date, status FROM daily_attendance WHERE tenant_id = $1 AND work_date >= ($2::date - INTERVAL '6 days')`,
@@ -148,29 +168,10 @@ router.get('/summary', async (req, res) => {
       [tenantId, today]
     );
 
-    const overviewRecordsRes = await query(
-      `SELECT da.status, da.is_half_day, da.work_date, da.first_in, da.last_out, s.schedule
-       FROM daily_attendance da
-       JOIN employees e ON e.id = da.employee_id
-       LEFT JOIN shifts s ON s.id = da.shift_id
-       WHERE da.tenant_id = $1 AND da.work_date = $2`,
-      [tenantId, today]
-    );
-    const activeBreaksRes = await query(
-      `SELECT COUNT(*)::int AS count
-       FROM attendance_breaks b
-       JOIN employees e ON e.id = b.employee_id
-       WHERE b.tenant_id = $1 AND b.work_date = $2 AND b.ended_at IS NULL AND e.status = 'Active'`,
-      [tenantId, today]
-    );
-    const attendanceOverview = calculateAttendanceOverview(
-      overviewRecordsRes.rows,
-      activeBreaksRes.rows[0]?.count || 0,
-      new Date()
-    );
+
 
     res.json({
-      presentToday, absentToday, lateToday, totalEmployees: employeesRes.rows.length,
+      presentToday, absentToday, lateToday, totalEmployees: attendanceOverview.total,
       attendanceOverview,
       weeklyTrend,
       needsAttention: {
@@ -195,6 +196,27 @@ router.get('/summary', async (req, res) => {
   } catch (err) {
     console.error('[Dashboard Summary Error]', err);
     res.status(500).json({ error: 'Failed to load dashboard.' });
+  }
+});
+
+router.get('/live', async (req, res) => {
+  try {
+    const today = getISTDateStr();
+    const rows = await getLiveAttendanceRows(req.tenantId, today);
+    const activeBreakCount = await getActiveBreakCount(req.tenantId, today);
+    const attendanceOverview = calculateAttendanceOverview(rows, activeBreakCount, new Date());
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      date: today,
+      totalEmployees: attendanceOverview.total,
+      presentToday: attendanceOverview.present,
+      absentToday: attendanceOverview.absent,
+      lateToday: attendanceOverview.lateComers,
+      attendanceOverview
+    });
+  } catch (err) {
+    console.error('[Dashboard Live Error]', err);
+    res.status(500).json({ error: 'Failed to load live attendance.' });
   }
 });
 

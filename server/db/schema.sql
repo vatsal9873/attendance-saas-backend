@@ -147,6 +147,8 @@ CREATE TABLE IF NOT EXISTS attendance_breaks (
     CONSTRAINT attendance_break_end_after_start CHECK (ended_at IS NULL OR ended_at >= started_at)
 );
 CREATE INDEX IF NOT EXISTS idx_attendance_breaks_tenant_date ON attendance_breaks(tenant_id, work_date, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_attendance_breaks_active_tenant_date_employee ON attendance_breaks(tenant_id, work_date, employee_id) WHERE ended_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_leave_requests_employee_status_dates ON leave_requests(tenant_id, employee_id, status, start_date, end_date);
 CREATE UNIQUE INDEX IF NOT EXISTS unique_active_employee_break ON attendance_breaks(tenant_id, employee_id) WHERE ended_at IS NULL;
 
 
