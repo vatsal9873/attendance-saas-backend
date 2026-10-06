@@ -1,35 +1,43 @@
 const assert=require('assert');
 const fs=require('fs');
 const path=require('path');
-const {calculateAttendanceOverview}=require('../server/routes/dashboard_routes');
+const {summarizeAttendanceRows}=require('../server/services/dashboard_attendance_service');
 
-const records=[
-  {status:'Late',first_in:'2026-10-06T03:40:00.000Z',last_out:'2026-10-06T12:30:00.000Z',late_minutes:10,early_leave_minutes:0,work_date:'2026-10-06',schedule:{tue:{working:true,start:'09:00',end:'18:00'}}},
-  {status:'Absent',first_in:null,last_out:null,late_minutes:0,early_leave_minutes:0,work_date:'2026-10-06',schedule:{tue:{working:true,start:'09:00',end:'18:00'}}},
-  {status:'Half Day',first_in:'2026-10-06T05:00:00.000Z',last_out:'2026-10-06T09:00:00.000Z',is_half_day:true,late_minutes:0,early_leave_minutes:0,work_date:'2026-10-06',schedule:{tue:{working:true,start:'09:00',end:'18:00'}}},
-  {status:'Early Leave',first_in:'2026-10-06T03:30:00.000Z',last_out:'2026-10-06T10:00:00.000Z',late_minutes:0,early_leave_minutes:60,work_date:'2026-10-06',schedule:{tue:{working:true,start:'09:00',end:'18:00'}}},
-  {status:'On Leave',first_in:null,last_out:null,approved_leave:true,late_minutes:0,early_leave_minutes:0,work_date:'2026-10-06',schedule:{tue:{working:true,start:'09:00',end:'18:00'}}},
-  {status:'Late + Early Leave',first_in:'2026-10-06T04:00:00.000Z',last_out:'2026-10-06T10:00:00.000Z',late_minutes:10,early_leave_minutes:60,work_date:'2026-10-06',schedule:{tue:{working:true,start:'09:00',end:'18:00'}}}
+const rows=[
+  {is_present:true,is_absent:false,is_late:false,is_half_day:false,is_early_leaving:false,is_on_break:false,is_on_leave:false,is_missing_punch:false,is_off:false,overtime_minutes:0},
+  {is_present:true,is_absent:false,is_late:true,is_half_day:false,is_early_leaving:false,is_on_break:true,is_on_leave:false,is_missing_punch:false,is_off:false,overtime_minutes:30},
+  {is_present:false,is_absent:true,is_late:false,is_half_day:false,is_early_leaving:false,is_on_break:false,is_on_leave:false,is_missing_punch:false,is_off:false,overtime_minutes:0},
+  {is_present:false,is_absent:false,is_late:false,is_half_day:true,is_early_leaving:true,is_on_break:true,is_on_leave:false,is_missing_punch:false,is_off:false,overtime_minutes:0},
+  {is_present:false,is_absent:false,is_late:false,is_half_day:false,is_early_leaving:false,is_on_break:false,is_on_leave:true,is_missing_punch:false,is_off:false,overtime_minutes:0},
+  {is_present:true,is_absent:false,is_late:true,is_half_day:false,is_early_leaving:true,is_on_break:false,is_on_leave:false,is_missing_punch:false,is_off:false,overtime_minutes:60},
+  {is_present:false,is_absent:false,is_late:false,is_half_day:false,is_early_leaving:false,is_on_break:false,is_on_leave:false,is_missing_punch:true,is_off:false,overtime_minutes:0},
+  {is_present:false,is_absent:false,is_late:false,is_half_day:false,is_early_leaving:false,is_on_break:false,is_on_leave:false,is_missing_punch:false,is_off:true,overtime_minutes:0}
 ];
 
-const overview=calculateAttendanceOverview(records,2,new Date('2026-10-06T12:00:00Z'));
-assert.strictEqual(overview.total,6);
-assert.strictEqual(overview.present,4);
-assert.strictEqual(overview.absent,1);
-assert.strictEqual(overview.halfDay,1);
-assert.strictEqual(overview.lateComers,2);
-assert.strictEqual(overview.earlyLeaving,2);
-assert.strictEqual(overview.onBreak,2);
-assert.strictEqual(overview.onLeave,1);
+const summary=summarizeAttendanceRows(rows);
+assert.deepStrictEqual(summary,{
+  total:8,present:3,absent:1,lateComers:2,halfDay:1,earlyLeaving:2,
+  onBreak:2,onLeave:1,missPunch:1,off:1,holiday:0,overtimeMinutes:90
+});
 
 const route=fs.readFileSync(path.join(__dirname,'..','server','routes','dashboard_routes.js'),'utf8');
+const service=fs.readFileSync(path.join(__dirname,'..','server','services','dashboard_attendance_service.js'),'utf8');
+const calendar=fs.readFileSync(path.join(__dirname,'..','server','routes','calendar_routes.js'),'utf8');
 const dashboard=fs.readFileSync(path.join(__dirname,'..','public','dashboard.html'),'utf8');
+
+assert.ok(route.includes("router.get('/attendance'"),'Dashboard attendance endpoint must exist.');
 assert.ok(route.includes("router.get('/live'"),'Live dashboard endpoint must exist.');
-assert.ok(!route.includes('ensureDailyAttendanceForDate'),'Dashboard summary must not materialize/update attendance rows.');
-assert.ok(dashboard.includes("/api/v1/dashboard/live"),'Dashboard polling must use the lightweight live endpoint.');
-assert.ok(dashboard.includes("window.setInterval(refreshDashboard, 2000)"),'Dashboard must refresh live attendance every 2 seconds.');
-assert.ok(dashboard.includes('data-attendance-value="Late Comers"'),'Late Comers card must be live-updatable.');
-assert.ok(dashboard.includes('data-attendance-value="Early leaving"'),'Early Leaving card must be live-updatable.');
-assert.ok(dashboard.includes('data-attendance-value="On Break"'),'On Break card must be live-updatable.');
-assert.ok(dashboard.includes('data-attendance-value="On leave"'),'On Leave card must be live-updatable.');
-console.log('Phase 25 dashboard attendance metrics/live refresh regression: PASS');
+assert.ok(!route.includes('ensureDailyAttendanceForDate'),'Dashboard route must not materialize/update attendance rows.');
+assert.ok(service.includes('WHERE e.tenant_id=$1 AND e.status=\'Active\''),'Attendance source must be tenant-scoped and active-employee based.');
+assert.ok(service.includes('punch_logs'),'Attendance source must be able to recover from a missing daily row without writing fake data.');
+assert.ok(service.includes('attendance_breaks'),'On Break must come from actual open break records.');
+assert.ok(service.includes("lr.status='Approved'"),'Leave must use approved leave only.');
+assert.ok(service.includes('branchId'),'Attendance source must support the existing branch dimension.');
+assert.ok(calendar.includes('getDashboardAttendance'),'Calendar and dashboard must share the same attendance calculation.');
+assert.ok(dashboard.includes("daySummary.present"),'Dashboard cards must read the selected-date summary.');
+assert.ok(dashboard.includes('renderDashboardAttendanceRows(dayRows)'),'Dashboard table must render the same selected-date employee result.');
+assert.ok(dashboard.includes('data.employees || []'),'Live refresh must update the employee table from the same attendance result.');
+assert.ok(dashboard.includes('/api/v1/dashboard/live?date='),'Live refresh must send the selected date.');
+assert.ok(dashboard.includes('window.setInterval(refreshDashboard, 2000)'),'Dashboard must keep lightweight live refresh.');
+
+console.log('Phase 25 dashboard single-source attendance regression: PASS');
