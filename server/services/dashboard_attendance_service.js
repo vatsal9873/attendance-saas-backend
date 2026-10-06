@@ -147,9 +147,9 @@ async function getDashboardAttendanceCore(tenantId, dateInput, branchId = null) 
                   s.schedule,s.grace_period_minutes
            FROM employees e
            LEFT JOIN shifts s ON s.id=e.shift_id
-           WHERE e.tenant_id=$1 AND e.status='Active'
+           WHERE e.tenant_id=$1 AND e.status='Active' AND e.date_joined <= $3::date
              AND ($2::uuid IS NULL OR e.branch_id=$2::uuid)
-           ORDER BY e.name ASC`, [tenantId, branchId || null]),
+           ORDER BY e.name ASC`, [tenantId, branchId || null, date]),
     query('SELECT * FROM daily_attendance WHERE tenant_id=$1 AND work_date=$2::date', [tenantId, date]),
     query(`SELECT employee_id,punch_time,punch_type
            FROM punch_logs
