@@ -3,6 +3,7 @@ const { query } = require('../config/database');
 const { verifyToken } = require('../middleware/auth');
 const { tenantContext } = require('../middleware/tenant_context');
 const { getISTDateStr, getISTDayKey, formatISTTime } = require('../utils/istTime');
+const { getDashboardAttendanceCore, getDashboardAttendance, normalizeDate } = require('../services/dashboard_attendance_service');
 
 const router = express.Router();
 router.use(verifyToken, tenantContext);
@@ -122,21 +123,21 @@ async function getActiveBreakCount(tenantId, dateStr) {
 router.get('/summary', async (req, res) => {
   try {
     const tenantId = req.tenantId;
-    const today = getISTDateStr();
-
-    const liveRows = await getLiveAttendanceRows(tenantId, today);
-    const activeBreakCount = await getActiveBreakCount(tenantId, today);
-    const attendanceOverview = calculateAttendanceOverview(liveRows, activeBreakCount, new Date());
+    const requestedDate = normalizeDate(req.query.date) || getISTDateStr();
+    const branchId = req.query.branchId || null;
+    const dashboardAttendance = await getDashboardAttendance(tenantId, requestedDate, branchId);
+    const attendanceOverview = dashboardAttendance.summary;
     const presentToday = attendanceOverview.present;
     const absentToday = attendanceOverview.absent;
     const lateToday = attendanceOverview.lateComers;
+    const selectedDate = dashboardAttendance.date;
 
     const trendRes = await query(
       `SELECT work_date, status FROM daily_attendance WHERE tenant_id = $1 AND work_date >= ($2::date - INTERVAL '6 days')`,
-      [tenantId, today]
+      [tenantId, selectedDate]
     );
     const weeklyTrend = [];
-    const todayAnchor = new Date(`${today}T12:00:00Z`);
+    const todayAnchor = new Date(`${selectedDate}T12:00:00Z`);
     const dayLabels = { sun: 'Sun', mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat' };
     for (let i = 6; i >= 0; i--) {
       const d = new Date(todayAnchor);
@@ -151,10 +152,10 @@ router.get('/summary', async (req, res) => {
       });
     }
 
-    const monthStart = `${today.slice(0, 7)}-01`;
+    const monthStart = `${selectedDate.slice(0, 7)}-01`;
     const payrollBaseRes = await query("SELECT COALESCE(SUM(base_salary),0)::numeric AS total, COUNT(*)::int AS employees FROM employees WHERE tenant_id = $1 AND status = 'Active'", [tenantId]);
-    const payrollAttendanceRes = await query(`SELECT COALESCE(SUM(overtime_minutes),0)::int AS overtime_minutes, COUNT(*) FILTER (WHERE status IN ('Absent','Late') OR (first_in IS NOT NULL AND last_out IS NULL))::int AS exceptions FROM daily_attendance WHERE tenant_id = $1 AND work_date >= $2::date AND work_date <= $3::date`, [tenantId, monthStart, today]);
-    const payrollApprovalRes = await query(`SELECT COUNT(*) FILTER (WHERE status = 'Pending')::int AS pending, COUNT(*) FILTER (WHERE status = 'Ready')::int AS ready FROM payroll_approvals WHERE tenant_id = $1 AND period_month = $2`, [tenantId, today.slice(0, 7)]);
+    const payrollAttendanceRes = await query(`SELECT COALESCE(SUM(overtime_minutes),0)::int AS overtime_minutes, COUNT(*) FILTER (WHERE status IN ('Absent','Late') OR (first_in IS NOT NULL AND last_out IS NULL))::int AS exceptions FROM daily_attendance WHERE tenant_id = $1 AND work_date >= $2::date AND work_date <= $3::date`, [tenantId, monthStart, selectedDate]);
+    const payrollApprovalRes = await query(`SELECT COUNT(*) FILTER (WHERE status = 'Pending')::int AS pending, COUNT(*) FILTER (WHERE status = 'Ready')::int AS ready FROM payroll_approvals WHERE tenant_id = $1 AND period_month = $2`, [tenantId, selectedDate.slice(0, 7)]);
 
     const pendingLeaveRes = await query("SELECT COUNT(*)::int AS count FROM leave_requests WHERE tenant_id = $1 AND status = 'Pending'", [tenantId]);
     const devicesRes = await query('SELECT id, name, status, last_heartbeat AS last_synced_at FROM devices WHERE tenant_id = $1', [tenantId]);
@@ -165,12 +166,17 @@ router.get('/summary', async (req, res) => {
        FROM daily_attendance da JOIN employees e ON e.id = da.employee_id
        WHERE da.tenant_id = $1 AND da.work_date = $2
        ORDER BY da.first_in DESC NULLS LAST LIMIT 8`,
-      [tenantId, today]
+      [tenantId, selectedDate]
     );
 
 
 
     res.json({
+      date: selectedDate,
+      isToday: dashboardAttendance.isToday,
+      attendance: dashboardAttendance.employees,
+      leaves: dashboardAttendance.leaves || [],
+      holidays: dashboardAttendance.holidays || [],
       presentToday, absentToday, lateToday, totalEmployees: attendanceOverview.total,
       attendanceOverview,
       weeklyTrend,
@@ -201,18 +207,18 @@ router.get('/summary', async (req, res) => {
 
 router.get('/live', async (req, res) => {
   try {
-    const today = getISTDateStr();
-    const rows = await getLiveAttendanceRows(req.tenantId, today);
-    const activeBreakCount = await getActiveBreakCount(req.tenantId, today);
-    const attendanceOverview = calculateAttendanceOverview(rows, activeBreakCount, new Date());
-    res.set('Cache-Control', 'no-store');
+    const date = normalizeDate(req.query.date) || getISTDateStr();
+    const branchId = req.query.branchId || null;
+    const dashboardAttendance = await getDashboardAttendanceCore(req.tenantId, date, branchId);
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.json({
-      date: today,
-      totalEmployees: attendanceOverview.total,
-      presentToday: attendanceOverview.present,
-      absentToday: attendanceOverview.absent,
-      lateToday: attendanceOverview.lateComers,
-      attendanceOverview
+      date: dashboardAttendance.date,
+      totalEmployees: dashboardAttendance.summary.total,
+      presentToday: dashboardAttendance.summary.present,
+      absentToday: dashboardAttendance.summary.absent,
+      lateToday: dashboardAttendance.summary.lateComers,
+      attendanceOverview: dashboardAttendance.summary,
+      employees: dashboardAttendance.employees
     });
   } catch (err) {
     console.error('[Dashboard Live Error]', err);
