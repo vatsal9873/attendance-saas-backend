@@ -254,7 +254,7 @@ async function refreshDashboard() {
   if (selectedDashboardDate !== isoToday()) return;
   dashboardLoadInFlight = true;
   try {
-    const s = await Api.get('/api/v1/dashboard/summary');
+    const s = await Api.get('/api/v1/dashboard/live');
     const o = s.attendanceOverview || {};
     const values = {
       Total: o.total ?? s.totalEmployees ?? 0,
@@ -278,7 +278,7 @@ async function refreshDashboard() {
 }
 UI.run(() => {
   load();
-  dashboardRefreshTimer = window.setInterval(refreshDashboard, 5000);
+  dashboardRefreshTimer = window.setInterval(refreshDashboard, 2000);
 });
 </script>
 </body>
