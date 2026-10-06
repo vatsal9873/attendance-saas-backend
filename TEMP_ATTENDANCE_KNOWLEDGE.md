@@ -1,0 +1,470 @@
+# SalarySathi — Temporary Attendance Knowledge / Working Notes
+
+> Purpose: persistent working memory for attendance/dashboard investigations and fixes.
+>
+> This file is a temporary engineering notebook. Update it whenever we discover an important attendance rule, architecture decision, root cause, QA finding, or planned fix.
+>
+> Source of truth remains the live code/schema/tests. Do not treat an inference as a confirmed business rule.
+
+Last updated: 2026-10-06
+
+---
+
+## 1. Current product/environment context
+
+This repository is the SalarySathi Testing / QA environment.
+
+Repository:
+- `vatsal9873/attendance-saas-backend`
+- primary branch: `main`
+
+Testing architecture:
+- Node.js + Express
+- PostgreSQL/Neon
+- server-served HTML + vanilla JavaScript
+- Tailwind CDN
+- Socket.IO
+- `pg` for PostgreSQL
+- `pg-mem` for isolated tests
+
+Production is intentionally separate from this testing repository/database/deployment.
+
+---
+
+## 2. Current SalarySathi attendance architecture
+
+Canonical target flow:
+
+```
+Biometric / Manual Punch
+        |
+        v
+punch_logs
+        |
+        v
+ONE attendance engine
+        |
+        +--> employee assigned shift
+        +--> date-effective attendance rules
+        +--> grace period
+        +--> weekly off
+        +--> holiday
+        +--> approved leave
+        +--> breaks
+        +--> late / early leave
+        +--> half day
+        +--> overtime
+        |
+        v
+daily_attendance / materialized result
+        |
+        +--> Dashboard
+        +--> Attendance Records
+        +--> Calendar
+        +--> Reports
+        +--> Payroll
+        +--> realtime/live refresh
+```
+
+Important design rule:
+- Dashboard reads must be read-only.
+- Dashboard polling must never call a function that materializes or rewrites attendance.
+- Dashboard cards and employee rows must come from the same attendance result.
+- Calendar and Dashboard should share the same attendance calculation source.
+- Payroll should consume the same authoritative attendance result/rules rather than inventing a separate attendance interpretation.
+
+---
+
+## 3. Attendance classification model
+
+Every employee/date gets one primary attendance state plus secondary flags.
+
+Important secondary flags:
+- is_present
+- is_absent
+- is_late
+- is_half_day
+- is_early_leaving
+- is_on_break
+- is_on_leave
+- is_missing_punch
+- is_off
+- is_holiday
+
+Current business interpretation:
+
+### Present
+A valid attendance/punch-in means the employee attended. Late and Early Leaving are secondary flags for completed attendance.
+
+### Absent
+Active employee scheduled to work, no attendance/punch, no approved leave, and not weekly off/holiday.
+
+### On Leave
+Approved leave and no punch-in.
+
+### Off
+Scheduled weekly off.
+
+### Holiday
+Configured holiday.
+
+### Missing Punch
+Punch-in exists but no valid punch-out; keep missing-punch as the primary incomplete state while retaining late/early metadata.
+
+### Late
+Late flag is based on resolved shift start + configured late grace.
+
+### Early Leaving
+Early-leaving flag is based on resolved shift end - configured early-leave grace.
+
+### On Break
+Employee has an open attendance break (break end is null).
+
+---
+
+## 4. Shift + grace rule requested by product owner
+
+Example:
+
+Employee Naimish
+Shift 1:
+- Mon-Sat
+- 09:00 -> 18:00
+Grace:
+- 15 minutes
+
+Late threshold:
+`shiftStart + lateGrace`
+
+For 09:00 start and 15-minute grace:
+- 09:00 = on time
+- 09:14 = on time
+- 09:15 = on time (boundary is inclusive)
+- 09:16 = Late
+
+Early-leave threshold:
+`shiftEnd - earlyLeaveGrace`
+
+For 18:00 end and 15-minute grace:
+- 17:45 = acceptable (boundary is inclusive)
+- 17:44 = Early Leaving
+- 18:00 = normal end
+- after 18:00 = overtime according to overtime policy
+
+DO NOT hardcode 09:00, 18:00, 15, 17:45.
+
+The employee's assigned shift and currently effective rules must drive the calculation.
+
+---
+
+## 5. Grace precedence implemented
+
+Current intended precedence in the attendance engine:
+
+1. Date-effective Attendance Policy value for the work date
+2. Assigned Shift Policy grace
+3. 10-minute legacy fallback when a configured value is unavailable
+
+Late grace and early-leave grace may be separate when the Attendance Policy explicitly provides separate values.
+
+The same precedence must be used by:
+- biometric ingestion
+- attendance materialization
+- live dashboard calculation
+- calendar calculation
+
+Do not let biometric ingestion use a raw current `company_rules` row if date-effective rule versions exist.
+
+---
+
+## 6. Important backend fix already merged
+
+PR #49 implemented the Shift + Grace attendance behavior.
+
+Changes:
+- explicit late/early grace precedence
+- explicit inclusive boundary behavior
+- resolved threshold metadata from attendance evaluator
+- biometric ingestion uses `getRulesForDate(tenantId, ['attendance','break'], dateStr)`
+- biometric path uses break settings consistently
+- materialization uses the same shift-grace fallback
+- Phase 27 regression tests added
+- CI runs Phase 27 early
+
+PR:
+`https://github.com/vatsal9873/attendance-saas-backend/pull/49`
+
+No production/customer data was intentionally changed by this code change.
+
+---
+
+## 7. Dashboard live-update problem and fix
+
+Observed product bug:
+- biometric punch removed employee from Absent
+- Present was delayed or stayed wrong
+- sometimes attendance appeared then disappeared
+
+Root cause:
+- dashboard refresh path could invoke attendance materialization/recalculation logic
+- dashboard data sources were inconsistent
+- summary cards and employee rows did not always come from the exact same calculated set
+
+Correct architecture:
+- biometric/device ingestion owns attendance writes
+- dashboard is read-only
+- live dashboard endpoint reads current committed attendance state
+- cards and employee rows are derived from the same result
+
+Current dashboard live design:
+- lightweight `/api/v1/dashboard/live?date=YYYY-MM-DD`
+- live refresh interval is 2 seconds for today's date
+- historical selected dates are not continuously overwritten by today refresh
+- live refresh patches cards and employee table from the same endpoint
+
+---
+
+## 8. Centralized dashboard attendance service
+
+File introduced:
+`server/services/dashboard_attendance_service.js`
+
+Purpose:
+- start from active tenant employees
+- support branch filtering
+- read daily_attendance where present
+- recover from missing materialized attendance using real punch logs without writing fake data
+- account for approved leave, holidays, weekly offs, breaks
+- produce one attendance row object per employee/date
+- produce summary counts from those row flags
+
+This is the intended single source for:
+- Dashboard
+- Calendar
+- selected-date attendance display
+
+Do not reintroduce duplicated status calculations in frontend code.
+
+---
+
+## 9. Dashboard date handling
+
+Dashboard date is generated explicitly in Asia/Kolkata (IST).
+
+Selected date format:
+`YYYY-MM-DD`
+
+Date is passed to backend attendance endpoints.
+
+Important timezone rule:
+- punch fallback query must use explicit IST start/end timestamps for a work date
+- do not rely on PostgreSQL session timezone to interpret a `date` value
+
+Example bounds:
+`2026-10-06 00:00:00 +05:30`
+through
+`2026-10-07 00:00:00 +05:30`
+
+---
+
+## 10. Pagarguru investigation — observed external architecture
+
+This is a competitor/reference investigation based on an authorized read-only browser/DevTools export.
+
+Important source file:
+`Pasted text(20261006-120003).txt`
+Conversation file ref:
+`turn2file0`
+
+What was actually observed:
+- Pagarguru dashboard is Flutter Web, not React.
+- Loaded frontend includes `main.dart.js` and Flutter CanvasKit/assets.
+- Client-rendered dashboard.
+- Backend communication uses POST requests to:
+  `https://config.pagarguru.com/app_php/PagarGuru/requestAdd.php`
+- The endpoint appears to act as a generic API gateway with task/action identifiers.
+- Permission/config response exposed rights such as:
+  - Attendance Edit
+  - Datewise Employee Status
+  - Employee Datewise Status
+  - Home Last Punches List
+  - Rule List/Edit
+  - Time List/Edit
+  - Biometric Device List
+- The read-only DevTools investigation reported that dashboard summary counters are backend-calculated and the browser maps returned integers to cards.
+- The employee attendance table is reported as backend-calculated and includes fields such as:
+  - `emp_name`
+  - `first_in`
+  - `last_out`
+  - `status`
+  - `late_min`
+  - `early_leave_min` (reported by the later investigation)
+- Date changes trigger another backend request, with a selected date such as `2026-10-05`.
+- Reported branch parameter is `branch_id` or related business/mall identifier, but exact payload was not fully captured.
+- Shift/grace calculation was reported as backend-side, not frontend-side.
+- No continuous WebSocket/SSE attendance polling was positively identified in the captured session.
+- `Home Last Punches List` appears to be used for recent punch activity.
+
+IMPORTANT:
+The exact attendance POST payload/task name was NOT fully captured. Some task names and response structures in the DevTools AI report were explicitly described as inferred. Do not treat those inferred values as Pagarguru facts until a raw Network request/response is captured.
+
+Source-derived summary:
+- backend-calculated status
+- thin dashboard presentation layer
+- selected-date backend query
+- one or more generic gateway tasks
+
+Useful design lesson for SalarySathi:
+```
+Backend attendance engine
+        |
+        +--> summary counts
+        +--> employee status rows
+        |
+        v
+Dashboard presentation
+```
+
+Do not copy proprietary code. Use the observed architecture only as a behavioral/engineering reference.
+
+---
+
+## 11. Pagarguru data we still want, if investigation continues
+
+Most valuable missing artifact:
+- exact raw Network request body for the attendance summary task
+- exact raw Network request body for Datewise Employee Status
+- exact response bodies for both
+- exact date selector request
+- exact branch-selection request
+
+The DevTools export should be treated as incomplete until these are captured.
+
+---
+
+## 12. Dashboard cards: required consistency
+
+For selected date, dashboard summary must satisfy:
+
+```
+Total = count of all applicable active employees
+
+Present = rows with is_present
+Absent = rows with is_absent
+Late Comers = rows with is_late
+Half Day = rows with is_half_day
+Early Leaving = rows with is_early_leaving
+On Break = rows with is_on_break
+On Leave = rows with is_on_leave
+Miss Punch = rows with is_missing_punch
+Off = rows with is_off
+Holiday = rows with is_holiday
+```
+
+Cards and employee table must derive from the same row objects.
+
+If a card says:
+`Late Comers = 2`
+
+then exactly two employee rows should have:
+`is_late = true`
+
+No separate frontend formula should override this.
+
+---
+
+## 13. Payroll integration rule
+
+Payroll must use the same attendance business rules.
+
+Examples:
+- within-grace arrival must not be treated as late deduction
+- outside-grace late arrival must preserve late metadata
+- early leaving must be calculated from shift end and early-leave grace
+- overtime must follow the existing configured overtime rules
+- no fake salary defaults
+- if salary is not configured, show the real not-configured state
+
+Do not create a second attendance algorithm inside payroll.
+
+---
+
+## 14. Testing matrix to keep
+
+For shift 09:00-18:00, grace 15:
+
+Punch-in:
+- 08:59 -> valid/on-time attendance behavior
+- 09:00 -> on time
+- 09:14 -> on time
+- 09:15 -> on time boundary
+- 09:16 -> late
+
+Punch-out:
+- 17:44 -> early leaving
+- 17:45 -> acceptable boundary
+- 17:46 -> early leaving
+- 18:00 -> normal end
+- after 18:00 -> overtime according to rule
+
+Combination:
+- late + valid out
+- late + early leaving
+- half day
+- missing punch
+- approved leave
+- weekly off
+- holiday
+- break open/closed
+- different shift
+- different grace
+- configuration change 15 -> 10
+
+---
+
+## 15. Known CI caveat
+
+Phase 27 attendance shift/grace regression was added.
+
+Some full-suite CI failures are unrelated/pre-existing:
+- a subscription-plan lock assertion
+- an existing payroll critical test syntax failure
+
+Do not change unrelated subscription/payroll behavior simply to make attendance work.
+
+When reporting tests, distinguish:
+- attendance-specific passing tests
+- unrelated legacy failures
+
+---
+
+## 16. Future engineering rule
+
+Whenever a future investigation discovers:
+- important attendance logic
+- important database behavior
+- external reference architecture
+- business-rule decision
+- bug root cause
+- test result
+- deployment result
+- implementation plan
+
+UPDATE THIS FILE in GitHub before finishing the work.
+
+Before beginning a new attendance/dashboard task:
+1. read this file
+2. inspect actual current code
+3. reconcile this file against source
+4. then edit code
+
+Never use this notebook to override live code/schema/tests.
+If this file conflicts with code, code wins and this file must be corrected.
+
+---
+
+## 17. Temporary status
+
+This file is intentionally a working memory/engineering notebook.
+
+When the attendance system stabilizes, important confirmed rules should be promoted into `MIND.md` and permanent documentation, while stale/inferred notes can be removed from this temporary file.
