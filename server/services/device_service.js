@@ -1,5 +1,6 @@
 const { query, getClient } = require('../config/database');
-const { evaluateDayAttendance } = require('./attendance_service');
+const { evaluateDayAttendance, summarizeBreaks } = require('./attendance_service');
+const { getRulesForDate } = require('./rules_service');
 const realtime = require('./realtime_service');
 const { getISTDateStr, getISTMinutesOfDay } = require('../utils/istTime');
 
@@ -37,8 +38,12 @@ async function ingestPunch({ tenantId, deviceId, biometricPin, punchTime, punchT
 
   const employee = empRes.rows[0];
 
-  const attendanceRuleRes = await query("SELECT settings FROM company_rules WHERE tenant_id=$1 AND rule_key='attendance' LIMIT 1", [tenantId]);
-  const attendanceSettings = attendanceRuleRes.rows[0]?.settings || {};
+  // Attendance rules are date-effective. A punch must be evaluated with the
+  // rule version that applies to the punch's IST work date, not merely the
+  // current company_rules row.
+  const ruleMap = await getRulesForDate(tenantId, ['attendance','break'], dateStr);
+  const attendanceSettings = ruleMap.attendance?.settings || {};
+  const breakSettings = ruleMap.break?.settings || {};
   const holidayRes = await query('SELECT id,name,paid,overtime_enabled FROM company_holidays WHERE tenant_id=$1 AND holiday_date=$2::date AND (branch_id IS NULL OR branch_id=$3) ORDER BY branch_id NULLS LAST LIMIT 1',[tenantId,dateStr,employee.branch_id||null]);
   const holiday = holidayRes.rows[0] || null;
 
@@ -142,11 +147,24 @@ async function ingestPunch({ tenantId, deviceId, biometricPin, punchTime, punchT
 
       const shift = {
         schedule: typeof employee.schedule === 'string' ? JSON.parse(employee.schedule) : employee.schedule,
-        grace_period_minutes: employee.grace_period_minutes || 10,
-        early_leave_grace_minutes: Number(attendanceSettings.earlyLeaveGraceMinutes || 0),
-        attendance_late_grace_minutes: Number(attendanceSettings.lateGraceMinutes || 10)
+        grace_period_minutes: employee.grace_period_minutes ?? 10
       };
-      const evalResult = evaluateDayAttendance(shift, dayPunchesRes.rows, dateStr, { holiday });
+
+      // Breaks are part of the same attendance evaluation model. The device
+      // ingestion path must not silently use different break/grace settings.
+      const breakRowsRes = await client.query(
+        'SELECT started_at,ended_at FROM attendance_breaks WHERE tenant_id=$1 AND employee_id=$2 AND work_date=$3::date ORDER BY started_at ASC',
+        [tenantId, employee.id, dateStr]
+      );
+      const breakSummary = summarizeBreaks(breakRowsRes.rows, breakSettings);
+      const evalResult = evaluateDayAttendance(
+        shift,
+        dayPunchesRes.rows,
+        dateStr,
+        { holiday, breakSummary, breakRows: breakRowsRes.rows },
+        attendanceSettings,
+        breakSettings
+      );
 
       const attendanceUpsert = await client.query(
         `INSERT INTO daily_attendance (

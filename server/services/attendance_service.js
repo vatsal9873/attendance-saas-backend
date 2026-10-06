@@ -123,8 +123,21 @@ function evaluateDayAttendance(shift,punches,dateStr,calendar={},attendanceRules
   const isHoliday=Boolean(holiday);
   const breakSummary=calendar?.breakSummary||summarizeBreaks([],breakSettings);const breakRows=calendar?.breakRows||[];
   const dayRule={...configured,working:Boolean(configured.working&&!isWeeklyOff(configured,dateStr)&&!isHoliday)};
-  const grace=Math.max(0,Number(attendanceRules?.lateGraceMinutes ?? shift?.attendance_late_grace_minutes ?? shift?.grace_period_minutes ?? 10));
-  const earlyGrace=Math.max(0,Number(attendanceRules?.earlyLeaveGraceMinutes ?? shift?.early_leave_grace_minutes ?? 10));
+  // Grace-period precedence:
+  // 1) tenant Attendance Policy rule for the selected work date
+  // 2) assigned Shift Policy grace_period_minutes
+  // 3) safe 10-minute fallback for legacy records with no configured value
+  //
+  // The same resolved grace model is used for both late-arrival and early-leave
+  // evaluation unless the Attendance Policy explicitly provides separate values.
+  const lateGraceSource = attendanceRules?.lateGraceMinutes !== undefined && attendanceRules?.lateGraceMinutes !== null && attendanceRules?.lateGraceMinutes !== ''
+    ? attendanceRules.lateGraceMinutes
+    : (shift?.grace_period_minutes ?? 10);
+  const earlyGraceSource = attendanceRules?.earlyLeaveGraceMinutes !== undefined && attendanceRules?.earlyLeaveGraceMinutes !== null && attendanceRules?.earlyLeaveGraceMinutes !== ''
+    ? attendanceRules.earlyLeaveGraceMinutes
+    : (shift?.early_leave_grace_minutes ?? shift?.grace_period_minutes ?? 10);
+  const grace=Math.max(0,Number(lateGraceSource)||0);
+  const earlyGrace=Math.max(0,Number(earlyGraceSource)||0);
   const expectedMinutes=dayRule.working?Math.max(0,minutesBetweenSchedule(dayRule.start||'09:00',dayRule.end||'18:00')-breakSummary.allowedMinutes):0;
   const weeklyOffFlag=!isHoliday&&(weeklyOff||isWeeklyOff(configured,dateStr));
   if(!punches?.length){
@@ -152,10 +165,14 @@ function evaluateDayAttendance(shift,punches,dateStr,calendar={},attendanceRules
   }
   const expectedStart=timeStringToMinutes(dayRule.start||'09:00');
   const expectedEnd=expectedStart+minutesBetweenSchedule(dayRule.start||'09:00',dayRule.end||'18:00');
+  const lateThreshold=expectedStart+grace;
+  const earlyLeaveThreshold=expectedEnd-earlyGrace;
   const inRel=inDate?relativeMinutes(inDate,dateStr):0;
   const outRel=outDate?relativeMinutes(outDate,dateStr):0;
-  const lateMinutes=inDate&&inRel>expectedStart+grace?inRel-expectedStart:0;
-  const earlyLeaveMinutes=outDate&&outRel<expectedEnd-earlyGrace?Math.max(0,expectedEnd-outRel):0;
+  // Boundary is inclusive: punch exactly at start + grace is still on time.
+  const lateMinutes=inDate&&inRel>lateThreshold?inRel-expectedStart:0;
+  // Boundary is inclusive: punch exactly at end - grace is still acceptable.
+  const earlyLeaveMinutes=outDate&&outRel<earlyLeaveThreshold?Math.max(0,expectedEnd-outRel):0;
   const halfDayThreshold=Math.max(0,Number(attendanceRules?.halfDayAfterMinutes)||0);
   const absentThreshold=Math.max(0,Number(attendanceRules?.absentAfterMinutes)||0);
   let status='Present';
@@ -175,6 +192,9 @@ function evaluateDayAttendance(shift,punches,dateStr,calendar={},attendanceRules
   const overtimeMinutes=missingPunch?0:overtimeAfterShiftEnd(win.lastOut,dateStr,expectedEnd,calendar?.breakRows||[]);
   return{
     status,firstIn:win.firstIn,lastOut:win.lastOut,effectiveMinutes,expectedMinutes,overtimeMinutes,lateMinutes,earlyLeaveMinutes,
+    lateGraceMinutes:grace,earlyLeaveGraceMinutes:earlyGrace,
+    expectedStartMinutes:expectedStart,expectedEndMinutes:expectedEnd,
+    lateThresholdMinutes:lateThreshold,earlyLeaveThresholdMinutes:earlyLeaveThreshold,
     isHalfDay:status==='Half Day',isWeeklyOff:false,isHoliday:false,holidayName:null,holidayPaid:true,weekOfMonth:getWeekOfMonth(dateStr),
     breakMinutes:breakSummary.deductedMinutes,excessBreakMinutes:breakSummary.excessMinutes,openBreak:Boolean(breakSummary.openBreak)
   };
@@ -199,7 +219,9 @@ async function ensureDailyAttendanceForDate(tenantId,dateStr){
   let created=0,reconciled=0;
   for(const emp of employees){
     const schedule=typeof emp.schedule==='string'?JSON.parse(emp.schedule):(emp.schedule||{});
-    const shift={schedule,grace_period_minutes:emp.grace_period_minutes||10,early_leave_grace_minutes:Number(attendanceSettings.earlyLeaveGraceMinutes||10)};
+    // Use the same precedence as the live biometric path: date-effective
+    // Attendance Policy values first, then the employee's assigned Shift grace.
+    const shift={schedule,grace_period_minutes:emp.grace_period_minutes ?? 10};
     const holiday=await getCalendarForDate(db,tenantId,dateStr,emp.branch_id);
     const [punchRes,breakRes]=await Promise.all([
       db.query('SELECT punch_time,punch_type FROM punch_logs WHERE tenant_id=$1 AND employee_id=$2 AND punch_time >= $3::timestamptz AND punch_time < $4::timestamptz ORDER BY punch_time ASC',[tenantId,emp.id,dateStr+'T00:00:00+05:30',nextDate+'T00:00:00+05:30']),

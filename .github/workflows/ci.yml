@@ -36,6 +36,9 @@ jobs:
       - name: Phase 26 dashboard single-source attendance regression
         run: npm run test:phase26
 
+      - name: Phase 27 attendance shift/grace boundary regression
+        run: npm run test:phase27
+
       - name: Phase 2 regression
         run: npm run test:phase2
 
