@@ -234,4 +234,4 @@ async function getDashboardAttendance(tenantId, dateInput, branchId = null) {
   return { ...core, employees };
 }
 
-module.exports = { getDashboardAttendance, getDashboardAttendanceCore, normalizeDate };
+module.exports = { getDashboardAttendance, getDashboardAttendanceCore, normalizeDate, summarize };
