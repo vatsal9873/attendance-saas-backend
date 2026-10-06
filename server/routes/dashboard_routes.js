@@ -124,10 +124,6 @@ router.get('/summary', async (req, res) => {
     const tenantId = req.tenantId;
     const today = getISTDateStr();
 
-    const employeesRes = await query(
-      "SELECT id, name FROM employees WHERE tenant_id = $1 AND status = 'Active'",
-      [tenantId]
-    );
     const liveRows = await getLiveAttendanceRows(tenantId, today);
     const activeBreakCount = await getActiveBreakCount(tenantId, today);
     const attendanceOverview = calculateAttendanceOverview(liveRows, activeBreakCount, new Date());
@@ -175,7 +171,7 @@ router.get('/summary', async (req, res) => {
 
 
     res.json({
-      presentToday, absentToday, lateToday, totalEmployees: employeesRes.rows.length,
+      presentToday, absentToday, lateToday, totalEmployees: attendanceOverview.total,
       attendanceOverview,
       weeklyTrend,
       needsAttention: {
