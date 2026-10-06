@@ -19,7 +19,12 @@
 <script>
 function formatMoney(value){return Number(value||0).toLocaleString('en-IN',{maximumFractionDigits:0});}
 
-let selectedDashboardDate = new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
+function istToday(){
+  const parts = new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+  const get = type => parts.find(p => p.type === type)?.value || '';
+  return `${get('year')}-${get('month')}-${get('day')}`;
+}
+let selectedDashboardDate = istToday();
 
 function formatDashboardDate(value){
   return new Date(value+'T12:00:00Z').toLocaleDateString('en-IN',{
@@ -31,8 +36,27 @@ function shiftDashboardDate(days){
   d.setUTCDate(d.getUTCDate()+days);
   selectedDashboardDate = d.toISOString().slice(0,10);
 }
-function isoToday(){
-  return new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
+function isoToday(){ return istToday(); }
+
+let dashboardSalaryByEmployee = new Map();
+
+function renderDashboardAttendanceRows(rows){
+  if(!rows.length) return '<tr><td colspan="7" class="px-5 py-10 text-center text-slate-400">No attendance records for this date.</td></tr>';
+  return rows.map(a=>{
+    const salary = dashboardSalaryByEmployee.get(String(a.employeeId)) || {};
+    const overtime = Number(a.overtimeMinutes || 0);
+    const dailySalary = Number(a.dailySalaryRate ?? salary.dailySalaryRate ?? 0);
+    const monthlySalary = Number(a.monthlyFinalSalary ?? salary.monthlyFinalSalary ?? 0);
+    return `<tr class="border-t border-slate-100">
+      <td class="px-5 py-3"><div class="font-medium text-slate-800">${esc(a.employeeName || 'Unknown')}</div><div class="text-xs text-slate-400">${esc(a.empCode || '')}</div></td>
+      <td class="px-3 py-3">${esc(a.status || '—')}</td>
+      <td class="px-3 py-3">${esc(a.punchIn || '—')}</td>
+      <td class="px-3 py-3">${esc(a.punchOut || '—')}</td>
+      <td class="px-3 py-3">${Math.round(overtime/60*10)/10}h</td>
+      <td class="px-5 py-3 text-right">₹${dailySalary.toLocaleString('en-IN')}</td>
+      <td class="px-5 py-3 text-right">₹${monthlySalary.toLocaleString('en-IN')}</td>
+    </tr>`;
+  }).join('');
 }
 
 async function load() {
@@ -44,16 +68,20 @@ async function load() {
   ]);
   const daySummary = dayData.summary || {};
   const dayRows = Array.isArray(dayData.attendance) ? dayData.attendance : [];
+  dashboardSalaryByEmployee = new Map(dayRows.map(row => [String(row.employeeId), {
+    dailySalaryRate: Number(row.dailySalaryRate || 0),
+    monthlyFinalSalary: Number(row.monthlyFinalSalary || 0)
+  }]));
   const selectedOverview = {
-    total: daySummary.total || 0,
-    present: daySummary.present || 0,
-    absent: daySummary.absent || 0,
-    halfDay: daySummary.halfDay || 0,
-    lateComers: dayRows.filter(r => ['Late','Late + Early Leave'].includes(String(r.status || ''))).length,
-    earlyLeaving: dayRows.filter(r => ['Early Leave','Late + Early Leave'].includes(String(r.status || ''))).length,
-    onBreak: selectedDashboardDate === isoToday() ? (s.attendanceOverview?.onBreak || 0) : 0,
-    onLeave: daySummary.onLeave || 0,
-    missPunch: dayRows.filter(r => String(r.status || '') === 'Incomplete / Missing Punch').length
+    total: Number(daySummary.total || 0),
+    present: Number(daySummary.present || 0),
+    absent: Number(daySummary.absent || 0),
+    halfDay: Number(daySummary.halfDay || 0),
+    lateComers: Number(daySummary.lateComers || 0),
+    earlyLeaving: Number(daySummary.earlyLeaving || 0),
+    onBreak: Number(daySummary.onBreak || 0),
+    onLeave: Number(daySummary.onLeave || 0),
+    missPunch: Number(daySummary.missPunch || 0)
   };
 
   const maxDay = Math.max(...s.weeklyTrend.map(d => d.present), 1);
@@ -136,21 +164,10 @@ async function load() {
           <thead class="bg-slate-50 text-xs text-slate-500">
             <tr><th class="text-left px-5 py-3">Employee</th><th class="text-left px-3 py-3">Status</th><th class="text-left px-3 py-3">Punch In</th><th class="text-left px-3 py-3">Punch Out</th><th class="text-left px-3 py-3">Overtime</th><th class="text-right px-5 py-3">Daily salary</th><th class="text-right px-5 py-3">Monthly final salary</th></tr>
           </thead>
-          <tbody>
-            ${dayRows.length ? dayRows.map(a=>`<tr class="border-t border-slate-100">
-              <td class="px-5 py-3"><div class="font-medium text-slate-800">${esc(a.employee_name)}</div><div class="text-xs text-slate-400">${esc(a.emp_code||'')}</div></td>
-              <td class="px-3 py-3">${esc(a.status||'—')}</td>
-              <td class="px-3 py-3">${esc(a.first_in||'—')}</td>
-              <td class="px-3 py-3">${esc(a.last_out||'—')}</td>
-              <td class="px-3 py-3">${Math.round((Number(a.overtimeMinutes||a.overtime_minutes||0))/60*10)/10}h</td>
-              <td class="px-5 py-3 text-right">₹${Number(a.dailySalaryRate||0).toLocaleString('en-IN')}</td>
-              <td class="px-5 py-3 text-right">₹${Number(a.monthlyFinalSalary||0).toLocaleString('en-IN')}</td>
-            </tr>`).join('') : '<tr><td colspan="7" class="px-5 py-10 text-center text-slate-400">No attendance records for this date.</td></tr>'}
-          </tbody>
+          <tbody id="dashboard-attendance-body">${renderDashboardAttendanceRows(dayRows)}</tbody>
         </table>
       </div>
     </section>`;
-
 
   const userName = Api.user()?.name || 'there';
   const dashUser = document.getElementById('dash-user'); if(dashUser) dashUser.textContent = userName.split(' ')[0];
@@ -254,13 +271,13 @@ async function refreshDashboard() {
   if (selectedDashboardDate !== isoToday()) return;
   dashboardLoadInFlight = true;
   try {
-    const s = await Api.get('/api/v1/dashboard/live');
-    const o = s.attendanceOverview || {};
+    const data = await Api.get('/api/v1/dashboard/live?date=' + encodeURIComponent(selectedDashboardDate));
+    const o = data.summary || {};
     const values = {
-      Total: o.total ?? s.totalEmployees ?? 0,
-      Present: o.present ?? s.presentToday ?? 0,
-      Absent: o.absent ?? s.absentToday ?? 0,
-      'Late Comers': o.lateComers ?? s.lateToday ?? 0,
+      Total: o.total ?? 0,
+      Present: o.present ?? 0,
+      Absent: o.absent ?? 0,
+      'Late Comers': o.lateComers ?? 0,
       'Half Day': o.halfDay ?? 0,
       'Early leaving': o.earlyLeaving ?? 0,
       'On Break': o.onBreak ?? 0,
@@ -272,6 +289,10 @@ async function refreshDashboard() {
     });
     const missPunch = document.querySelector('[data-attendance-miss-punch]');
     if (missPunch) missPunch.textContent = String(Number(o.missPunch) || 0);
+    const body = document.getElementById('dashboard-attendance-body');
+    if (body) body.innerHTML = renderDashboardAttendanceRows(data.employees || []);
+  } catch (err) {
+    console.warn('[Dashboard Live] attendance refresh failed:', err);
   } finally {
     dashboardLoadInFlight = false;
   }
