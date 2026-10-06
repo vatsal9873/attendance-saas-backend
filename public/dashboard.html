@@ -38,22 +38,29 @@ function isoToday(){
 async function load() {
   const el = document.getElementById('page-content');
   el.innerHTML = '<p class="text-slate-400">Loading...</p>';
-  const [s, dayData] = await Promise.all([
-    Api.get('/api/v1/dashboard/summary'),
-    Api.get('/api/v1/calendar/day?date='+encodeURIComponent(selectedDashboardDate))
-  ]);
-  const daySummary = dayData.summary || {};
-  const dayRows = Array.isArray(dayData.attendance) ? dayData.attendance : [];
+  const s = await Api.get('/api/v1/dashboard/summary?date='+encodeURIComponent(selectedDashboardDate));
+  const dayData = s;
+  const daySummary = s.attendanceOverview || {};
+  const dayRows = (Array.isArray(s.attendance) ? s.attendance : []).map(a => ({
+    ...a,
+    employee_name: a.employeeName,
+    emp_code: a.empCode,
+    status: [a.primaryStatus || a.status || '—', a.isLate ? 'Late' : '', a.isEarlyLeaving ? 'Early Leaving' : '', a.isOnBreak ? 'On Break' : ''].filter(Boolean).join(' · '),
+    first_in: a.punchIn,
+    last_out: a.punchOut,
+    dailySalaryDisplay: a.salaryConfigured && a.dailySalaryRate !== null ? '₹'+Number(a.dailySalaryRate).toLocaleString('en-IN',{maximumFractionDigits:2}) : 'Not configured',
+    monthlySalaryDisplay: a.salaryConfigured && a.monthlyFinalSalary !== null ? '₹'+Number(a.monthlyFinalSalary).toLocaleString('en-IN') : 'Not configured'
+  }));
   const selectedOverview = {
     total: daySummary.total || 0,
     present: daySummary.present || 0,
     absent: daySummary.absent || 0,
     halfDay: daySummary.halfDay || 0,
-    lateComers: dayRows.filter(r => ['Late','Late + Early Leave'].includes(String(r.status || ''))).length,
-    earlyLeaving: dayRows.filter(r => ['Early Leave','Late + Early Leave'].includes(String(r.status || ''))).length,
-    onBreak: selectedDashboardDate === isoToday() ? (s.attendanceOverview?.onBreak || 0) : 0,
+    lateComers: daySummary.lateComers || 0,
+    earlyLeaving: daySummary.earlyLeaving || 0,
+    onBreak: daySummary.onBreak || 0,
     onLeave: daySummary.onLeave || 0,
-    missPunch: dayRows.filter(r => String(r.status || '') === 'Incomplete / Missing Punch').length
+    missPunch: daySummary.missPunch || 0
   };
 
   const maxDay = Math.max(...s.weeklyTrend.map(d => d.present), 1);
@@ -137,14 +144,14 @@ async function load() {
             <tr><th class="text-left px-5 py-3">Employee</th><th class="text-left px-3 py-3">Status</th><th class="text-left px-3 py-3">Punch In</th><th class="text-left px-3 py-3">Punch Out</th><th class="text-left px-3 py-3">Overtime</th><th class="text-right px-5 py-3">Daily salary</th><th class="text-right px-5 py-3">Monthly final salary</th></tr>
           </thead>
           <tbody>
-            ${dayRows.length ? dayRows.map(a=>`<tr class="border-t border-slate-100">
+            ${dayRows.length ? dayRows.map(a=>`<tr class="border-t border-slate-100" data-dashboard-employee-row="${a.employeeId}">
               <td class="px-5 py-3"><div class="font-medium text-slate-800">${esc(a.employee_name)}</div><div class="text-xs text-slate-400">${esc(a.emp_code||'')}</div></td>
-              <td class="px-3 py-3">${esc(a.status||'—')}</td>
-              <td class="px-3 py-3">${esc(a.first_in||'—')}</td>
-              <td class="px-3 py-3">${esc(a.last_out||'—')}</td>
+              <td class="px-3 py-3" data-dashboard-status="${a.employeeId}">${esc(a.status||'—')}</td>
+              <td class="px-3 py-3" data-dashboard-in="${a.employeeId}">${esc(a.first_in||'—')}</td>
+              <td class="px-3 py-3" data-dashboard-out="${a.employeeId}">${esc(a.last_out||'—')}</td>
               <td class="px-3 py-3">${Math.round((Number(a.overtimeMinutes||a.overtime_minutes||0))/60*10)/10}h</td>
-              <td class="px-5 py-3 text-right">₹${Number(a.dailySalaryRate||0).toLocaleString('en-IN')}</td>
-              <td class="px-5 py-3 text-right">₹${Number(a.monthlyFinalSalary||0).toLocaleString('en-IN')}</td>
+              <td class="px-5 py-3 text-right">${a.dailySalaryDisplay}</td>
+              <td class="px-5 py-3 text-right">${a.monthlySalaryDisplay}</td>
             </tr>`).join('') : '<tr><td colspan="7" class="px-5 py-10 text-center text-slate-400">No attendance records for this date.</td></tr>'}
           </tbody>
         </table>
@@ -254,13 +261,13 @@ async function refreshDashboard() {
   if (selectedDashboardDate !== isoToday()) return;
   dashboardLoadInFlight = true;
   try {
-    const s = await Api.get('/api/v1/dashboard/live');
-    const o = s.attendanceOverview || {};
+    const live = await Api.get('/api/v1/dashboard/live?date='+encodeURIComponent(selectedDashboardDate));
+    const o = live.attendanceOverview || {};
     const values = {
-      Total: o.total ?? s.totalEmployees ?? 0,
-      Present: o.present ?? s.presentToday ?? 0,
-      Absent: o.absent ?? s.absentToday ?? 0,
-      'Late Comers': o.lateComers ?? s.lateToday ?? 0,
+      Total: o.total ?? live.totalEmployees ?? 0,
+      Present: o.present ?? live.presentToday ?? 0,
+      Absent: o.absent ?? live.absentToday ?? 0,
+      'Late Comers': o.lateComers ?? live.lateToday ?? 0,
       'Half Day': o.halfDay ?? 0,
       'Early leaving': o.earlyLeaving ?? 0,
       'On Break': o.onBreak ?? 0,
@@ -272,6 +279,15 @@ async function refreshDashboard() {
     });
     const missPunch = document.querySelector('[data-attendance-miss-punch]');
     if (missPunch) missPunch.textContent = String(Number(o.missPunch) || 0);
+    (live.employees || []).forEach(row => {
+      const id = CSS.escape(String(row.employeeId));
+      const statusEl = document.querySelector('[data-dashboard-status="'+id+'"]');
+      const inEl = document.querySelector('[data-dashboard-in="'+id+'"]');
+      const outEl = document.querySelector('[data-dashboard-out="'+id+'"]');
+      if (statusEl) statusEl.textContent = [row.primaryStatus || '—', row.isLate ? 'Late' : '', row.isEarlyLeaving ? 'Early Leaving' : '', row.isOnBreak ? 'On Break' : ''].filter(Boolean).join(' · ');
+      if (inEl) inEl.textContent = row.punchIn || '—';
+      if (outEl) outEl.textContent = row.punchOut || '—';
+    });
   } finally {
     dashboardLoadInFlight = false;
   }
