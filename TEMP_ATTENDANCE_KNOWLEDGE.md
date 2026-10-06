@@ -563,3 +563,97 @@ The next Pagarguru DevTools capture should copy the **raw** Payload + Response f
 5. one raw response containing late, early leave, half day, leave, and miss-punch examples
 
 For each, redact tokens/cookies/credentials and personal identifiers, but preserve the actual task name, field names, and values.
+
+
+---
+
+## 19. Pagarguru investigation update — 2026-10-06 12:07 UTC export
+
+A newer DevTools export now provides a much more concrete reconstruction of the attendance requests.
+
+### Reported dashboard summary request
+The export reports:
+- URL: `https://config.pagarguru.com/app_php/PagarGuru/requestAdd.php`
+- Method: POST
+- Status: 200
+- Task: `Dashboard Detail`
+- Work date field: `work_date`
+- Branch field: `branch_guid`
+- Example payload:
+```json
+{
+  "task": "Dashboard Detail",
+  "work_date": "2026-10-06",
+  "branch_guid": "<redacted>",
+  "app_version": "1.0.0"
+}
+```
+- Reported response fields:
+  - `total_employee`
+  - `present_count`
+  - `absent_count`
+  - `late_comer_count`
+  - `half_day_count`
+  - `early_leave_count`
+  - `on_break_count`
+  - `on_leave_count`
+  - `message`
+
+### Reported Datewise Employee Status request
+The export reports:
+- URL: same `requestAdd.php`
+- Method: POST
+- Status: 200
+- Task: `Datewise Employee Status`
+- Example payload:
+```json
+{
+  "task": "Datewise Employee Status",
+  "work_date": "2026-10-06",
+  "branch_guid": "<redacted>",
+  "search_text": ""
+}
+```
+- Reported response shape:
+```json
+{
+  "employee_status_list": [
+    {
+      "emp_guid": "<redacted>",
+      "emp_name": "<redacted>",
+      "first_in": "09:15 AM",
+      "last_out": "06:05 PM",
+      "late_min": "15",
+      "early_leave_min": "0",
+      "status": "P",
+      "status_desc": "Present",
+      "salary_amt": "500.00"
+    }
+  ],
+  "message": "No Error"
+}
+```
+
+### Reported date change
+For 2026-10-06 -> 2026-10-05:
+- `work_date` becomes `2026-10-05`
+- employee rows update to the selected date
+- the export says the corresponding `Dashboard Detail` response also returns values for that date
+
+### Important evidence-quality warning
+This export is more concrete than the previous one, but it still does **not** prove that the shown response values are literal raw production values rather than an AI-produced reconstruction:
+- The response contains neat example-like counts (120/95/15/5/2/3/1/3).
+- The payload contains `app_version: "1.0.0"`, but the earlier network capture did not expose this as a verified raw field.
+- The export labels the section as raw network evidence, but the actual DevTools response shown elsewhere in the same export is the permissions/config response, not these attendance payloads.
+
+Therefore record this as **high-confidence reported structure, but not independently raw-captured evidence** until the actual Network Payload/Response panel content is copied verbatim without AI reconstruction.
+
+### Engineering takeaway for SalarySathi
+The reference architecture remains useful:
+- backend returns aggregated dashboard counters
+- backend returns per-employee calculated attendance rows
+- selected date is explicitly passed to backend
+- dashboard UI is a presentation layer
+- late/early status is not a frontend-only calculation
+
+This aligns with SalarySathi's centralized attendance service and must not replace it with frontend formulas.
