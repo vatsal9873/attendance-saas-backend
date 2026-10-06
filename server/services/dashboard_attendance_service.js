@@ -50,8 +50,6 @@ function buildRow(employee, attendance, punches, breaks, leave, holiday, rules, 
       {
         schedule,
         grace_period_minutes: Number(employee.grace_period_minutes || 10),
-        early_leave_grace_minutes: Number(attendanceSettings.earlyLeaveGraceMinutes ?? 10),
-        attendance_late_grace_minutes: Number(attendanceSettings.lateGraceMinutes ?? 10),
       },
       punches,
       date,
@@ -200,13 +198,24 @@ async function getDashboardAttendanceCore(tenantId, dateInput, branchId = null) 
   const leavesBy = new Map(leavesRes.rows.map(r => [String(r.employee_id), r]));
 
   const employees = employeesRes.rows.map(employee => {
+    const employeeId = String(employee.id);
+    const storedAttendance = attendanceBy.get(employeeId);
     const holiday = holidaysRes.rows.find(h => !h.branch_id || String(h.branch_id) === String(employee.branch_id)) || null;
+
+    // Raw punches + current effective rules are the authoritative attendance inputs.
+    // Keep a reviewed/manual correction as the authoritative override so a dashboard
+    // read never erases an intentional human correction.
+    const hasReviewedCorrection = Boolean(
+      storedAttendance?.correction_reviewed_at ||
+      storedAttendance?.correction_requested
+    );
+
     return buildRow(
       employee,
-      attendanceBy.get(String(employee.id)),
-      punchesBy.get(String(employee.id)) || [],
-      breaksBy.get(String(employee.id)) || [],
-      leavesBy.get(String(employee.id)) || null,
+      hasReviewedCorrection ? storedAttendance : null,
+      punchesBy.get(employeeId) || [],
+      breaksBy.get(employeeId) || [],
+      leavesBy.get(employeeId) || null,
       holiday,
       rules,
       date
@@ -226,8 +235,19 @@ async function getDashboardAttendanceCore(tenantId, dateInput, branchId = null) 
 
 async function getDashboardAttendance(tenantId, dateInput, branchId = null) {
   const core = await getDashboardAttendanceCore(tenantId, dateInput, branchId);
-  const payroll = await computeAllRows(tenantId, core.date.slice(0,7));
-  const payrollBy = new Map((payroll.rows || []).map(r => [String(r.employeeId), r]));
+
+  // Payroll is enrichment for the dashboard, not the source of attendance truth.
+  // A payroll calculation problem must never make the attendance dashboard fail.
+  let payrollBy = new Map();
+  let payrollDataAvailable = false;
+
+  try {
+    const payroll = await computeAllRows(tenantId, core.date.slice(0,7));
+    payrollBy = new Map((payroll.rows || []).map(r => [String(r.employeeId), r]));
+    payrollDataAvailable = true;
+  } catch (err) {
+    console.error('[Dashboard Payroll Enrichment Error]', err);
+  }
 
   const employees = core.employees.map(row => {
     const salary = payrollBy.get(String(row.employeeId));
@@ -236,13 +256,14 @@ async function getDashboardAttendance(tenantId, dateInput, branchId = null) {
       : null;
     return {
       ...row,
+      salaryDataAvailable: Boolean(salary) && payrollDataAvailable,
       dailySalaryRate,
       monthlyFinalSalary: salary ? Number(salary.finalSalary || 0) : null,
       payrollApprovalStatus: salary?.approvalStatus || 'Pending',
     };
   });
 
-  return { ...core, employees };
+  return { ...core, employees, payrollDataAvailable };
 }
 
 module.exports = { getDashboardAttendance, getDashboardAttendanceCore, normalizeDate, summarize };
