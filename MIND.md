@@ -164,6 +164,16 @@ If a feature changes, update code/tests first, then update `MIND.md`.
 
 ---
 
+## Attendance working-memory file
+
+For all future attendance, dashboard, shift, grace, biometric, and payroll-attendance investigations, also read:
+
+`TEMP_ATTENDANCE_KNOWLEDGE.md`
+
+This is the current temporary engineering notebook containing discovered attendance rules, root causes, external reference findings, test matrices, and unresolved investigation items. Update it whenever an important attendance finding or plan is discovered. Source code, database schema, and tests remain authoritative if this file ever conflicts with implementation.
+
+---
+
 ## 4. AI operating instructions
 
 This section is intended to be read before making code changes.
