@@ -175,6 +175,8 @@ router.get('/summary', async (req, res) => {
       date: selectedDate,
       isToday: dashboardAttendance.isToday,
       attendance: dashboardAttendance.employees,
+      leaves: dashboardAttendance.leaves || [],
+      holidays: dashboardAttendance.holidays || [],
       presentToday, absentToday, lateToday, totalEmployees: attendanceOverview.total,
       attendanceOverview,
       weeklyTrend,
