@@ -87,6 +87,9 @@ jobs:
       - name: Phase 19 attendance status calculation regression
         run: npm run test:phase19
 
+      - name: Phase 25 dashboard single-source attendance regression
+        run: npm run test:phase25
+
       - name: SaaS isolated regression
         id: saas
         shell: bash
