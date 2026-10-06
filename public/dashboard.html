@@ -51,8 +51,8 @@ async function load() {
     status: [a.primaryStatus || a.status || '—', a.isLate ? 'Late' : '', a.isEarlyLeaving ? 'Early Leaving' : '', a.isOnBreak ? 'On Break' : ''].filter(Boolean).join(' · '),
     first_in: a.punchIn,
     last_out: a.punchOut,
-    dailySalaryDisplay: a.salaryConfigured && a.dailySalaryRate !== null ? '₹'+Number(a.dailySalaryRate).toLocaleString('en-IN',{maximumFractionDigits:2}) : 'Not configured',
-    monthlySalaryDisplay: a.salaryConfigured && a.monthlyFinalSalary !== null ? '₹'+Number(a.monthlyFinalSalary).toLocaleString('en-IN') : 'Not configured'
+    dailySalaryDisplay: !a.salaryConfigured ? 'Not configured' : (a.dailySalaryRate !== null ? '₹'+Number(a.dailySalaryRate).toLocaleString('en-IN',{maximumFractionDigits:2}) : 'Unavailable'),
+    monthlySalaryDisplay: !a.salaryConfigured ? 'Not configured' : (a.monthlyFinalSalary !== null ? '₹'+Number(a.monthlyFinalSalary).toLocaleString('en-IN') : 'Unavailable')
   }));
   const selectedOverview = {
     total: daySummary.total || 0,
