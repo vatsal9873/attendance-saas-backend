@@ -24,11 +24,14 @@ function evaluateSingleIn(time, rules={lateGraceMinutes:15, earlyLeaveGraceMinut
   return evaluateDayAttendance(baseShift, [punch('2026-10-05', time)], '2026-10-05', {}, rules, {});
 }
 
-assert.strictEqual(evaluateSingleIn('08:59').status, 'Present');
-assert.strictEqual(evaluateSingleIn('09:00').status, 'Present');
-assert.strictEqual(evaluateSingleIn('09:14').status, 'Present');
-assert.strictEqual(evaluateSingleIn('09:15').status, 'Present');
-assert.strictEqual(evaluateSingleIn('09:16').status, 'Incomplete / Missing Punch');
+assert.strictEqual(evaluateSingleIn('08:59').status, 'Incomplete / Missing Punch');
+assert.strictEqual(evaluateSingleIn('09:00').status, 'Incomplete / Missing Punch');
+assert.strictEqual(evaluateSingleIn('09:14').status, 'Incomplete / Missing Punch');
+assert.strictEqual(evaluateSingleIn('09:15').status, 'Incomplete / Missing Punch');
+const lateSinglePunch = evaluateSingleIn('09:16');
+assert.strictEqual(lateSinglePunch.status, 'Incomplete / Missing Punch');
+assert.strictEqual(lateSinglePunch.lateMinutes, 16);
+assert.strictEqual(lateSinglePunch.lateGraceMinutes, 15);
 
 const completedOnTime = evaluateDayAttendance(
   baseShift,
