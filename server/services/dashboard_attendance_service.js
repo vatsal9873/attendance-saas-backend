@@ -31,6 +31,12 @@ function normalizeDate(value) {
   return Number.isNaN(d.getTime()) || d.toISOString().slice(0,10) !== date ? null : date;
 }
 
+function nextDate(dateStr) {
+  const d = new Date(String(dateStr) + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0,10);
+}
+
 function buildRow(employee, attendance, punches, breaks, leave, holiday, rules, date) {
   const schedule = parseSchedule(employee.schedule);
   const rule = schedule[dayKey(date)] || { working:false };
@@ -142,6 +148,7 @@ async function getDashboardAttendanceCore(tenantId, dateInput, branchId = null) 
   }
 
   const rules = await getRulesForDate(tenantId, ['attendance','break'], date);
+  const next = nextDate(date);
   const [employeesRes, attendanceRes, punchesRes, breaksRes, leavesRes, holidaysRes] = await Promise.all([
     query(`SELECT e.id,e.tenant_id,e.name,e.emp_code,e.department,e.branch_id,e.shift_id,e.base_salary,e.date_joined,
                   s.schedule,s.grace_period_minutes
@@ -155,8 +162,12 @@ async function getDashboardAttendanceCore(tenantId, dateInput, branchId = null) 
            FROM punch_logs
            WHERE tenant_id=$1
              AND punch_time >= $2::timestamptz
-             AND punch_time < ($2::date + INTERVAL '1 day') AT TIME ZONE 'Asia/Kolkata'
-           ORDER BY employee_id,punch_time ASC`, [tenantId, date + 'T00:00:00+05:30']),
+             AND punch_time < $3::timestamptz
+           ORDER BY employee_id,punch_time ASC`, [
+      tenantId,
+      date + 'T00:00:00+05:30',
+      next + 'T00:00:00+05:30'
+    ]),
     query(`SELECT employee_id,started_at,ended_at
            FROM attendance_breaks
            WHERE tenant_id=$1 AND work_date=$2::date
