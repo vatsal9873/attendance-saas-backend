@@ -113,7 +113,7 @@ async function getActiveBreakCount(tenantId, dateStr) {
      FROM attendance_breaks b
      JOIN employees e ON e.id=b.employee_id
      WHERE b.tenant_id=$1 AND b.work_date=$2::date
-       AND b.ended_at IS NULL AND e.status='Active'\`,
+       AND b.ended_at IS NULL AND e.status='Active'`,
     [tenantId, dateStr]
   );
   return Number(result.rows[0]?.count || 0);
