@@ -3565,11 +3565,11 @@ This section records the current testing-branch remediation work. It does not ch
 
 ### Verification record
 
-On 2026-10-16, the testing branch head `3c367b205967d79f9053a68c2d60c4e8c21c8a3d` passed these GitHub Actions workflows:
+On 2026-10-16, the testing branch passed both GitHub Actions workflows on successive commits. The latest verification was on `1c8fc2d192e18b6fd45037a1e6fb855770397a5c`:
 
-- CI Regression, run 507.
-- Payroll Critical Verification, run 224.
+- CI Regression, run 511 — passed.
+- Payroll Critical Verification, run 228 — passed.
 
-The CI run includes the ADMS parser, Phase 1–19 attendance/security/regression checks, Phase 26–28 dashboard/attendance checks, the payroll critical formula/UI-syntax test, the isolated SaaS API regression suite, and the HTTP integration smoke test. The isolated suite uses `pg-mem` and explicitly refuses to run against a configured Neon/PostgreSQL database. It covers manual punch edge cases and Unicode reasons, leave validation, payroll approval/finalization, device serial uniqueness and key rotation, device online status, branch-reference deletion protection, password recovery, subscription enforcement, and tenant isolation.
+The CI run includes the ADMS parser, Phase 1–19 attendance/security/regression checks, Phase 26–28 dashboard/attendance checks, payroll calculation and inline-script syntax checks, Platform Admin recovery UI/authorization checks, the isolated SaaS API regression suite, and the HTTP integration smoke test. The isolated suite uses `pg-mem` and explicitly refuses to run against a configured Neon/PostgreSQL database. It covers manual punch edge cases and Unicode reasons, leave validation, payroll approval/finalization, device serial uniqueness and key rotation, device online status, branch-reference deletion protection, password recovery, subscription enforcement, and tenant isolation.
 
 Passing CI does not replace a browser-based responsive/UI pass against the intended Render testing service. No Neon data was modified and no Render deployment was triggered during this remediation. Before live testing, identify the correct Render testing workspace and verify it is not production.
