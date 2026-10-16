@@ -135,6 +135,7 @@ function computeRow(emp,attendance,leaves,evaluationDates,denominatorDates,holid
   return{
     employeeId:emp.id,employeeName:emp.name,empCode:emp.emp_code,department:emp.department,baseSalary:Number(emp.base_salary||0),
     scheduledDays:scheduledDays.length,daysPresent:present,daysHalf:half,daysAbsent:absent,daysLeave:leave,daysIncomplete:incomplete,
+    deductions:totalDeductions,
     deductionUnits:Math.round(totalDeductionUnits*100)/100,attendanceDeductions,statutoryDeductions:compliance.employeeTotal,statutory:{employee:compliance.employee,employer:compliance.employer,employerTotal:compliance.employerTotal},
     advanceDeduction:Math.round(advanceDeduction),overtimePay,overtimeMinutes,overtimeHours:Math.round((overtimeMinutes/60)*100)/100,overtimeByType,
     grossSalary,totalDeductions,finalSalary,pendingOvertimeMinutes,flagged:absent>2||incomplete>0||pendingOvertimeMinutes>0||overtimeMinutes>10*60
