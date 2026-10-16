@@ -1,5 +1,5 @@
 const express = require('express');
-const { query } = require('../config/database');
+const { query, getClient } = require('../config/database');
 const { verifyToken, requireRoles } = require('../middleware/auth');
 const { tenantContext } = require('../middleware/tenant_context');
 const { checkEmployeeQuota } = require('../middleware/quota_guard');
@@ -438,6 +438,57 @@ router.put('/:id/shift', requireRoles('owner', 'admin', 'manager'), async (req, 
     if (err.code === '22P02') return res.status(400).json({ error: 'Invalid employee or shift ID.' });
     console.error('[Update Employee Shift Error]', err);
     res.status(500).json({ error: 'Failed to update employee shift.', code:'EMPLOYEE_SHIFT_UPDATE_FAILED' });
+  }
+});
+
+
+router.put('/bulk-status', requireRoles('owner', 'admin'), async (req, res) => {
+  const employeeIds = Array.isArray(req.body?.employeeIds) ? req.body.employeeIds.map(String) : [];
+  const status = req.body?.status;
+  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  if (!employeeIds.length || employeeIds.length > 500) return res.status(400).json({ error: 'Select between 1 and 500 employees.' });
+  if (employeeIds.some(id => !uuidPattern.test(id)) || new Set(employeeIds).size !== employeeIds.length) return res.status(400).json({ error: 'Employee IDs must be valid and unique.' });
+  if (!ALLOWED_EMPLOYEE_STATUSES.includes(status)) return res.status(400).json({ error: 'Choose Active, Inactive, or Resigned.' });
+  let client;
+  try {
+    client = await getClient();
+    await client.query('BEGIN');
+    const current = await client.query(
+      'SELECT id,status FROM employees WHERE tenant_id=$1 AND id=ANY($2::uuid[]) FOR UPDATE',
+      [req.tenantId, employeeIds]
+    );
+    if (current.rows.length !== employeeIds.length) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'One or more selected employees do not belong to this organization.' });
+    }
+    const changed = current.rows.filter(row => row.status !== status);
+    if (changed.length) {
+      await client.query(
+        'UPDATE employees SET status=$1,updated_at=NOW() WHERE tenant_id=$2 AND id=ANY($3::uuid[])',
+        [status, req.tenantId, changed.map(row => row.id)]
+      );
+      for (const row of changed) {
+        await client.query(
+          'INSERT INTO employee_status_history(tenant_id,employee_id,previous_status,new_status,reason,changed_by) VALUES($1,$2,$3,$4,$5,$6)',
+          [req.tenantId, row.id, row.status, status, 'Bulk status edit', req.user.id]
+        );
+      }
+    }
+    await client.query('COMMIT');
+    for (const row of changed) {
+      await audit({
+        tenantId: req.tenantId, userId: req.user.id, action: 'employee.status_changed',
+        entityType: 'employee', entityId: row.id,
+        metadata: { from: row.status, to: status, bulk: true }, ipAddress: req.ip
+      });
+    }
+    res.json({ updated: employeeIds.length, changed: changed.length, status });
+  } catch (err) {
+    if (client) { try { await client.query('ROLLBACK'); } catch {} }
+    console.error('[Bulk Employee Status Error]', err);
+    res.status(500).json({ error: 'Failed to update employee statuses.' });
+  } finally {
+    if (client) client.release();
   }
 });
 

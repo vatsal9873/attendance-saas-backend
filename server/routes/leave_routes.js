@@ -53,9 +53,9 @@ function validatePolicyInput(body, existing = {}) {
       : (body.effectiveTo !== undefined ? String(body.effectiveTo) : (existing.effective_to ? cleanDate(existing.effective_to) : null)),
   };
   if (!merged.name || merged.name.length > 100) return { error: 'Leave type name is required and must be 100 characters or fewer.' };
-  if (!Number.isFinite(merged.annualAllowance) || merged.annualAllowance < 0 || merged.annualAllowance > 9999) return { error: 'Annual allowance must be between 0 and 9999 days.' };
-  if (merged.maxConsecutiveDays !== null && (!Number.isInteger(merged.maxConsecutiveDays) || merged.maxConsecutiveDays < 1 || merged.maxConsecutiveDays > 9999)) return { error: 'Maximum consecutive days must be a positive whole number or blank.' };
-  if (!Number.isFinite(merged.carryForwardMax) || merged.carryForwardMax < 0 || merged.carryForwardMax > 9999) return { error: 'Carry-forward maximum must be between 0 and 9999 days.' };
+  if (!Number.isInteger(merged.annualAllowance) || merged.annualAllowance < 0 || merged.annualAllowance > 365) return { error: 'Annual allowance must be a whole number from 0 to 365 days.' };
+  if (merged.maxConsecutiveDays !== null && (!Number.isInteger(merged.maxConsecutiveDays) || merged.maxConsecutiveDays < 1 || merged.maxConsecutiveDays > 365)) return { error: 'Maximum consecutive days must be a whole number from 1 to 365 or blank.' };
+  if (!Number.isInteger(merged.carryForwardMax) || merged.carryForwardMax < 0 || merged.carryForwardMax > 365) return { error: 'Carry-forward maximum must be a whole number from 0 to 365 days.' };
   if (!merged.carryForward) merged.carryForwardMax = 0;
   if (!VALID_APPLICABILITY.has(merged.applicability)) return { error: 'Applicability must be all or selected.' };
   if (!parseDateOnly(merged.effectiveFrom)) return { error: 'Effective-from date must be YYYY-MM-DD.' };
@@ -112,7 +112,10 @@ async function approvedUsageForBalance(tenantId, employeeId, policy, startYear, 
 }
 
 router.get('/settings', requireRoles('owner', 'admin', 'manager', 'viewer'), async (req, res) => {
-  try { res.json(await ensureAndReadSettings(req.tenantId, yearOf())); }
+  const currentYear = yearOf();
+  const year = req.query.year === undefined ? currentYear : Number(req.query.year);
+  if (!Number.isInteger(year) || year < currentYear - 1 || year > currentYear + 5) return res.status(400).json({ error: 'Choose a valid leave year.' });
+  try { res.json(await ensureAndReadSettings(req.tenantId, year)); }
   catch (err) { console.error('[Get Leave Settings Error]', err); res.status(500).json({ error: 'Failed to load leave settings.' }); }
 });
 
@@ -162,46 +165,96 @@ router.delete('/settings/policies/:id', requireRoles('owner'), async (req,res) =
 });
 
 router.post('/settings/balances/adjust', requireRoles('owner'), async (req,res) => {
-  const employeeId=String(req.body?.employeeId||''), policyId=String(req.body?.policyId||''), delta=Number(req.body?.delta), reason=String(req.body?.reason||'').trim();
-  if (!employeeId || !policyId || !Number.isFinite(delta) || delta===0 || !reason) return res.status(400).json({error:'employeeId, policyId, non-zero delta and reason are required.'});
-  if (Math.abs(delta)>9999) return res.status(400).json({error:'Balance adjustment is too large.'});
+  const employeeId=String(req.body?.employeeId||'');
+  const policyId=String(req.body?.policyId||'');
+  const delta=Number(req.body?.delta);
+  const reason=typeof req.body?.reason==='string'?req.body.reason.trim():'';
+  const currentYear=yearOf();
+  const year=req.body?.year===undefined?currentYear:Number(req.body.year);
+  if(!employeeId||!policyId||!Number.isInteger(delta)||delta===0||Math.abs(delta)>365||!reason||reason.length>500) {
+    return res.status(400).json({error:'Choose an employee and leave type, enter a whole-number adjustment between -365 and 365 days (excluding zero), and give a reason up to 500 characters.'});
+  }
+  if(!Number.isInteger(year)||year<currentYear-1||year>currentYear+5) return res.status(400).json({error:'Choose a valid leave year.'});
+  let client;
   try {
-    const [employeeRes,policyRes]=await Promise.all([query('SELECT id,name,status FROM employees WHERE id=$1 AND tenant_id=$2',[employeeId,req.tenantId]),query('SELECT * FROM leave_policies WHERE id=$1 AND tenant_id=$2',[policyId,req.tenantId])]);
-    if (!employeeRes.rows.length) return res.status(404).json({error:'Employee not found.'});
-    if (!policyRes.rows.length) return res.status(404).json({error:'Leave policy not found.'});
+    const [employeeRes,policyRes]=await Promise.all([
+      query('SELECT id,name,status FROM employees WHERE id=$1 AND tenant_id=$2',[employeeId,req.tenantId]),
+      query('SELECT * FROM leave_policies WHERE id=$1 AND tenant_id=$2',[policyId,req.tenantId])
+    ]);
+    if(!employeeRes.rows.length)return res.status(404).json({error:'Employee not found.'});
+    if(!policyRes.rows.length)return res.status(404).json({error:'Leave policy not found.'});
     const policy=mapPolicy(policyRes.rows[0]);
-    if (!policy.deductsBalance) return res.status(400).json({error:'This leave type does not use a balance.'});
-    if (!(await employeeEligible(req.tenantId,employeeId,policy,getISTDateStr()))) return res.status(400).json({error:'Employee is not eligible for this leave policy.'});
-    const balance=await ensureBalance(req.tenantId,employeeId,policy,yearOf());
+    if(!policy.deductsBalance)return res.status(400).json({error:'This leave type does not use a balance.'});
+    if(!(await employeeEligible(req.tenantId,employeeId,policy,year+'-01-01')))return res.status(400).json({error:'Employee is not eligible for this leave policy.'});
+    const ensured=await ensureBalance(req.tenantId,employeeId,policy,year);
+    client=await getClient();
+    await client.query('BEGIN');
+    const locked=await client.query('SELECT * FROM leave_balances WHERE id=$1 AND tenant_id=$2 FOR UPDATE',[ensured.id,req.tenantId]);
+    if(!locked.rows.length){await client.query('ROLLBACK');return res.status(404).json({error:'Leave balance not found.'});}
+    const balance=locked.rows[0];
     const after=number(balance.adjustment_days)+delta;
     const available=number(balance.allocated_days)+after-number(balance.used_days);
-    if (available<0) return res.status(400).json({error:'This adjustment would make the available balance negative.'});
-    const updated=await query('UPDATE leave_balances SET adjustment_days=$1,updated_at=NOW() WHERE id=$2 RETURNING *',[after,balance.id]);
-    await audit({tenantId:req.tenantId,userId:req.user.id,action:'leave.balance.adjusted',entityType:'leave_balance',entityId:balance.id,metadata:{employeeId,policyId,delta,reason},ipAddress:req.ip});
-    res.json({balance:snapshot(updated.rows[0]),message:'Leave balance adjusted.'});
-  } catch(err){console.error('[Adjust Leave Balance Error]',err);res.status(500).json({error:'Failed to adjust leave balance.'});}
+    if(available<0){await client.query('ROLLBACK');return res.status(400).json({error:'This adjustment would make the available balance negative.'});}
+    const updated=await client.query('UPDATE leave_balances SET adjustment_days=$1,updated_at=NOW() WHERE id=$2 AND tenant_id=$3 RETURNING *',[after,balance.id,req.tenantId]);
+    await client.query('COMMIT');
+    try {
+      await audit({tenantId:req.tenantId,userId:req.user.id,action:'leave.balance.adjusted',entityType:'leave_balance',entityId:balance.id,metadata:{employeeId,policyId,delta,reason,year},ipAddress:req.ip});
+    } catch(auditErr) { console.error('[Leave Balance Adjustment Audit Error]',auditErr); }
+    return res.json({balance:snapshot(updated.rows[0]),message:'Leave balance adjusted.'});
+  } catch(err) {
+    if(client){try{await client.query('ROLLBACK')}catch{}}
+    console.error('[Adjust Leave Balance Error]',err);
+    return res.status(500).json({error:'Failed to adjust leave balance.'});
+  } finally { if(client)client.release(); }
 });
 
 router.post('/settings/balances/reset', requireRoles('owner'), async (req,res) => {
   const year=Number(req.body?.year), current=yearOf(), confirmReset=req.body?.confirm===true;
   if (!Number.isInteger(year)||year<current-1||year>current+5) return res.status(400).json({error:'Provide a valid leave year.'});
   if (year<=current&&!confirmReset) return res.status(400).json({error:'Resetting an existing leave year requires confirm=true.'});
+  let client;
   try {
-    const [employeesRes,policiesRes]=await Promise.all([query("SELECT id FROM employees WHERE tenant_id=$1 AND status='Active' ORDER BY id",[req.tenantId]),query('SELECT * FROM leave_policies WHERE tenant_id=$1 AND is_active=TRUE',[req.tenantId])]);
+    client=await getClient();
+    await client.query('BEGIN');
+    await client.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE',[req.tenantId]);
+    const [employeesRes,policiesRes]=await Promise.all([
+      client.query("SELECT id FROM employees WHERE tenant_id=$1 AND status='Active' ORDER BY id",[req.tenantId]),
+      client.query('SELECT * FROM leave_policies WHERE tenant_id=$1 AND is_active=TRUE',[req.tenantId])
+    ]);
     let count=0;
     for(const employee of employeesRes.rows){
       for(const row of policiesRes.rows){
-        const policy=mapPolicy(row); if(!policy.deductsBalance) continue;
-        if(policy.applicability==='selected'){const assigned=await query('SELECT 1 FROM leave_policy_assignments WHERE policy_id=$1 AND employee_id=$2',[policy.id,employee.id]);if(!assigned.rows.length)continue;}
+        const policy=mapPolicy(row);
+        if(!policy.deductsBalance)continue;
+        if(policy.applicability==='selected'){
+          const assigned=await client.query('SELECT 1 FROM leave_policy_assignments WHERE tenant_id=$1 AND policy_id=$2 AND employee_id=$3',[req.tenantId,policy.id,employee.id]);
+          if(!assigned.rows.length)continue;
+        }
         let carry=0;
-        if(policy.carryForward&&year>1){const prev=await query('SELECT allocated_days,used_days,adjustment_days FROM leave_balances WHERE tenant_id=$1 AND employee_id=$2 AND policy_id=$3 AND leave_year=$4',[req.tenantId,employee.id,policy.id,year-1]);if(prev.rows.length){const available=number(prev.rows[0].allocated_days)+number(prev.rows[0].adjustment_days)-number(prev.rows[0].used_days);carry=Math.max(0,Math.min(available,number(policy.carryForwardMax)));}}
-        await query(`INSERT INTO leave_balances(tenant_id,employee_id,policy_id,leave_year,allocated_days,used_days,adjustment_days) VALUES($1,$2,$3,$4,$5,0,0) ON CONFLICT(tenant_id,employee_id,policy_id,leave_year) DO UPDATE SET allocated_days=$5,used_days=0,adjustment_days=0,updated_at=NOW()`,[req.tenantId,employee.id,policy.id,year,number(policy.annualAllowance)+carry]);
+        if(policy.carryForward&&year>1){
+          const prev=await client.query('SELECT allocated_days,used_days,adjustment_days FROM leave_balances WHERE tenant_id=$1 AND employee_id=$2 AND policy_id=$3 AND leave_year=$4',[req.tenantId,employee.id,policy.id,year-1]);
+          if(prev.rows.length){
+            const available=number(prev.rows[0].allocated_days)+number(prev.rows[0].adjustment_days)-number(prev.rows[0].used_days);
+            carry=Math.max(0,Math.min(available,number(policy.carryForwardMax)));
+          }
+        }
+        await client.query(
+          "INSERT INTO leave_balances(tenant_id,employee_id,policy_id,leave_year,allocated_days,used_days,adjustment_days) VALUES($1,$2,$3,$4,$5,0,0) ON CONFLICT(tenant_id,employee_id,policy_id,leave_year) DO UPDATE SET allocated_days=$5,used_days=0,adjustment_days=0,updated_at=NOW()",
+          [req.tenantId,employee.id,policy.id,year,number(policy.annualAllowance)+carry]
+        );
         count++;
       }
     }
-    await audit({tenantId:req.tenantId,userId:req.user.id,action:'leave.balance.reset',entityType:'leave_balance',metadata:{year,count},ipAddress:req.ip});
-    res.json({message:`Leave balances initialized/reset for ${year}.`,year,count});
-  } catch(err){console.error('[Reset Leave Balances Error]',err);res.status(500).json({error:'Failed to reset leave balances.'});}
+    await client.query('COMMIT');
+    try {
+      await audit({tenantId:req.tenantId,userId:req.user.id,action:'leave.balance.reset',entityType:'leave_balance',metadata:{year,count},ipAddress:req.ip});
+    } catch(auditErr) { console.error('[Leave Balance Reset Audit Error]',auditErr); }
+    return res.json({message:'Leave balances initialized/reset for '+year+'.',year,count});
+  } catch(err) {
+    if(client){try{await client.query('ROLLBACK')}catch{}}
+    console.error('[Reset Leave Balances Error]',err);
+    return res.status(500).json({error:'Failed to reset leave balances.'});
+  } finally { if(client)client.release(); }
 });
 
 router.get('/', async (req,res) => {
@@ -216,8 +269,8 @@ router.get('/', async (req,res) => {
 
 router.post('/', requireRoles('owner','admin','manager'), async (req,res) => {
   const {employeeId,leavePolicyId,leaveType,type,startDate,endDate,daysCount,days,reason}=req.body||{}; const finalDays=Number(daysCount!==undefined?daysCount:days); const start=parseDateOnly(startDate),end=parseDateOnly(endDate);
-  if(!employeeId||!start||!end||end<start||!Number.isFinite(finalDays)||finalDays<=0)return res.status(400).json({error:'Provide a valid employee, leave type, start date, end date and positive number of days.'});
-  const calendarDays=inclusiveDays(start,end); if(!Number.isInteger(calendarDays)||finalDays!==calendarDays)return res.status(400).json({error:`Leave days must exactly match the selected date range (${calendarDays} day(s)).`});
+  if(!employeeId||!start||!end||end<start||!Number.isInteger(finalDays)||finalDays<=0)return res.status(400).json({error:'Provide a valid employee, leave type, start date, end date and a positive whole number of days.'});
+  const calendarDays=inclusiveDays(start,end); if(!Number.isInteger(calendarDays)||calendarDays<1||calendarDays>365||finalDays!==calendarDays)return res.status(400).json({error:`A leave request must be 1–365 whole days and exactly match the selected date range (${calendarDays} day(s)).`});
   try{
     const policy=await getPolicyForLeave(req.tenantId,{policyId:leavePolicyId,leaveType:leaveType||type});
     if(!policy||!policy.isActive)return res.status(400).json({error:'Select a valid active leave type.'});
@@ -237,9 +290,9 @@ async function transitionLeave(req,status,leaveId){
   let client;
   try{
     client=await getClient(); await client.query('BEGIN');
-    const existingRes=await client.query(`SELECT l.*,p.deducts_balance AS policy_deducts_balance,p.paid AS policy_paid,p.id AS policy_id_actual,p.name AS policy_name FROM leave_requests l LEFT JOIN leave_policies p ON p.id=l.leave_policy_id WHERE l.id=$1 AND l.tenant_id=$2 FOR UPDATE OF l`,[leaveId,req.tenantId]);
+    const existingRes=await client.query('SELECT * FROM leave_requests WHERE id=$1 AND tenant_id=$2 FOR UPDATE',[leaveId,req.tenantId]);
     if(!existingRes.rows.length){await client.query('ROLLBACK');return{code:404,body:{error:'Leave request not found.'}};}
-    const existing=existingRes.rows[0]; if(existing.status===status){await client.query('ROLLBACK');return{code:409,body:{error:`Leave request is already ${status}.`}};} if(existing.status!=='Pending'){await client.query('ROLLBACK');return{code:409,body:{error:'Only pending leave requests can be approved or rejected.'}};}
+    const existing=existingRes.rows[0]; const policyMeta=existing.leave_policy_id?await client.query('SELECT id,deducts_balance,paid,name FROM leave_policies WHERE id=$1 AND tenant_id=$2',[existing.leave_policy_id,req.tenantId]):{rows:[]}; const metadataPolicy=policyMeta.rows[0]; existing.policy_deducts_balance=metadataPolicy?.deducts_balance; existing.policy_paid=metadataPolicy?.paid; existing.policy_id_actual=metadataPolicy?.id||null; existing.policy_name=metadataPolicy?.name||existing.leave_type; if(existing.status===status){await client.query('ROLLBACK');return{code:409,body:{error:`Leave request is already ${status}.`}};} if(existing.status!=='Pending'){await client.query('ROLLBACK');return{code:409,body:{error:'Only pending leave requests can be approved or rejected.'}};}
     let balanceBefore=null,balanceAfter=null;
     if(status==='Approved'){
       let policy = null;
@@ -287,3 +340,4 @@ router.patch('/:id/status',requireRoles('owner','admin','manager'),async(req,res
 router.post('/:id/approve',requireRoles('owner','admin','manager'),async(req,res)=>{const result=await transitionLeave(req,'Approved',req.params.id);res.status(result.code).json(result.body);});
 router.post('/:id/reject',requireRoles('owner','admin','manager'),async(req,res)=>{const result=await transitionLeave(req,'Rejected',req.params.id);res.status(result.code).json(result.body);});
 module.exports=router;
+module.exports.validatePolicyInput=validatePolicyInput;

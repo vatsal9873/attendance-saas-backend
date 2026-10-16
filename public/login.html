@@ -56,7 +56,7 @@ body{font-family:'Inter',sans-serif;background:linear-gradient(135deg,#eef4ff 0%
     // endpoint instead of checking localStorage for an authentication token.
     Api.loadCurrentUser().then(() => { window.location.href = 'dashboard.html'; }).catch(() => {});
 
-    document.getElementById('forgot-password').addEventListener('click', () => { const el=document.getElementById('login-help'); el.textContent='For security, password reset is handled by your company Owner/Admin. Ask them to create a new password for your Salary Sathi login.'; el.classList.remove('hidden'); });
+    document.getElementById('forgot-password').addEventListener('click', () => { const el=document.getElementById('login-help'); el.textContent='Ask another Owner/Admin to reset your password from Settings. If this is the only Owner account, this deployment has no email-based recovery configured; use an identity-verified recovery process with your trusted hosting administrator.'; el.classList.remove('hidden'); });
     document.getElementById('request-access').addEventListener('click', () => { const el=document.getElementById('login-help'); el.textContent='Ask your company Owner/Admin to create a Salary Sathi login from Settings → Team & Access. No public self-signup is enabled yet.'; el.classList.remove('hidden'); });
 
     document.getElementById('login-form').addEventListener('submit', async (e) => {

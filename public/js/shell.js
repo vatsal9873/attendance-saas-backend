@@ -1,3 +1,4 @@
+(function(){try{document.documentElement.classList.toggle('sf-dark',localStorage.getItem('salarysathi-theme')==='dark')}catch(_){}})();
 (function(){const href='css/salary-sathi-modern.css';if(!document.querySelector('link[href="'+href+'"]')){const l=document.createElement('link');l.rel='stylesheet';l.href=href;document.head.appendChild(l);}})();
 // Renders the sidebar + topbar into #app-shell on every authenticated page.
 const SEARCH_CONTEXT = {
@@ -5,7 +6,8 @@ const SEARCH_CONTEXT = {
   attendance: { placeholder: 'Search employee...', aria: 'Search attendance records' },
   devices: { placeholder: 'Search devices...', aria: 'Search devices' },
   branches: { placeholder: 'Search branches...', aria: 'Search branches' },
-  leave: { placeholder: 'Search employee or leave...', aria: 'Search leave management' }
+  leave: { placeholder: 'Search employee or leave...', aria: 'Search leave management' },
+  payroll: { placeholder: 'Search employee payroll...', aria: 'Search payroll' }
 };
 
 const NAV_ITEMS = [
@@ -58,8 +60,9 @@ function renderShell(user = null) {
       ${SEARCH_CONTEXT[page] ? `<label class="sf-search" aria-label="${SEARCH_CONTEXT[page].aria}">
         <span class="material-symbols-outlined text-[18px]">search</span>
         <input id="global-search" type="search" placeholder="${SEARCH_CONTEXT[page].placeholder}" autocomplete="off" />
-      </label>` : '<div class="sf-topbar-spacer" aria-hidden="true"></div>'}
+      </label><button id="mobile-search-btn" class="sf-icon-btn sf-mobile-search-btn" type="button" aria-label="Open search" aria-expanded="false"><span class="material-symbols-outlined">search</span></button>` : '<div class="sf-topbar-spacer" aria-hidden="true"></div>'}
       <div class="sf-top-actions">
+        <button id="theme-toggle" class="sf-icon-btn sf-theme-toggle" type="button" aria-label="Switch to dark mode" title="Switch to dark mode"><span class="material-symbols-outlined">dark_mode</span></button>
         <div class="relative"><button id="notifications-btn" class="sf-icon-btn" type="button" aria-label="Notifications" aria-haspopup="menu" aria-expanded="false">
           <span class="material-symbols-outlined">notifications</span><span class="sf-dot"></span>
         </button><div id="notifications-panel" class="hidden absolute right-0 top-12 z-50 w-80 max-w-[calc(100vw-2rem)] bg-white border border-slate-200 rounded-xl shadow-xl p-4"><div class="flex items-center justify-between mb-3"><strong class="text-sm text-slate-900">Recent attendance activity</strong><span id="notifications-status" class="text-[11px] text-slate-400"></span></div><div id="notifications-list" class="space-y-1 text-sm text-slate-600">Loading…</div><a href="attendance.html" class="block mt-3 pt-3 border-t border-slate-100 text-xs font-semibold text-indigo-600">Open attendance records →</a></div></div>
@@ -81,6 +84,24 @@ function renderShell(user = null) {
     </main>`;
 
   document.getElementById('mobile-menu-btn')?.addEventListener('click', () => document.getElementById('mobile-nav')?.classList.toggle('hidden'));
+  const themeToggle = document.getElementById('theme-toggle');
+  const syncThemeButton = () => {
+    const dark = document.documentElement.classList.contains('sf-dark');
+    if (themeToggle) {
+      themeToggle.setAttribute('aria-label', dark ? 'Switch to light mode' : 'Switch to dark mode');
+      themeToggle.setAttribute('title', dark ? 'Switch to light mode' : 'Switch to dark mode');
+      const icon = themeToggle.querySelector('.material-symbols-outlined');
+      if (icon) icon.textContent = dark ? 'light_mode' : 'dark_mode';
+    }
+  };
+  syncThemeButton();
+  themeToggle?.addEventListener('click', () => {
+    const dark = !document.documentElement.classList.contains('sf-dark');
+    document.documentElement.classList.toggle('sf-dark', dark);
+    try { localStorage.setItem('salarysathi-theme', dark ? 'dark' : 'light'); } catch (_) {}
+    syncThemeButton();
+  });
+
 
   const notificationsBtn = document.getElementById('notifications-btn');
   const notificationsPanel = document.getElementById('notifications-panel');
@@ -132,6 +153,26 @@ function renderShell(user = null) {
     }
   });
   const globalSearch = document.getElementById('global-search');
+  const mobileSearchButton = document.getElementById('mobile-search-btn');
+  const syncMobileSearch = (open) => {
+    if (!globalSearch) return;
+    const searchLabel = globalSearch.closest('.sf-search');
+    searchLabel?.classList.toggle('sf-search-open', open);
+    mobileSearchButton?.setAttribute('aria-expanded', String(open));
+    mobileSearchButton?.setAttribute('aria-label', open ? 'Close search' : 'Open search');
+    const icon = mobileSearchButton?.querySelector('.material-symbols-outlined');
+    if (icon) icon.textContent = open ? 'close' : 'search';
+    if (open) globalSearch.focus();
+  };
+  mobileSearchButton?.addEventListener('click', () => {
+    const searchLabel = globalSearch?.closest('.sf-search');
+    syncMobileSearch(!searchLabel?.classList.contains('sf-search-open'));
+  });
+  document.addEventListener('click', event => {
+    if (!event.target.closest('.sf-search') && !event.target.closest('#mobile-search-btn')) {
+      syncMobileSearch(false);
+    }
+  });
   if (globalSearch) {
     globalSearch.addEventListener('input', event => {
       clearTimeout(globalSearch._searchTimer);

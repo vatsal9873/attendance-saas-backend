@@ -48,7 +48,7 @@ async function load() {
         <span class="text-xs px-2 py-0.5 rounded-full ${(ROLE_INFO[u.role]||{}).color || 'bg-slate-100 text-slate-600'}">${esc(u.role)}</span>
       </td>
       <td class="py-3 px-4 text-right">
-        ${canManageAccess && u.id !== me.id ? `<button onclick="revokeAccess('${u.id}', '${u.name.replace(/'/g,"\\'")}')" class="text-xs text-red-600 font-medium">Revoke Access</button>` : ''}
+        ${canManageAccess && u.id !== me.id ? `<button onclick="revokeAccess('${u.id}', '${u.name.replace(/'/g,"\\'")}')" class="text-xs text-red-600 font-medium">Revoke Access</button><button onclick="resetUserPassword('${u.id}')" class="text-xs text-indigo-600 font-medium ml-3">Reset Password</button>` : ''}
       </td>
     </tr>`).join('');
 
@@ -104,6 +104,29 @@ async function load() {
       <div class="flex items-center justify-between mb-4"><div><h2 class="font-semibold text-slate-900">Branches</h2><p class="text-xs text-slate-500">Separate locations under this company</p></div>${canManageAccess ? '<button id="add-branch-btn" class="h-9 px-3 bg-slate-900 text-white rounded-lg text-sm">+ Add Branch</button>' : ''}</div>
       <div id="branch-list" class="grid grid-cols-1 md:grid-cols-2 gap-3">${branchesData.branches.length ? branchesData.branches.map(b => `<div class="border border-slate-200 rounded-lg p-3"><div class="font-medium">${esc(b.name)}</div><div class="text-xs text-slate-500">${esc(b.code)} · ${b.employeeCount||0} active employees</div></div>`).join('') : '<p class="text-sm text-slate-400">No branches yet.</p>'}</div>
     </div>
+
+
+    <section class="bg-white border border-slate-200 rounded-xl p-5 mb-8">
+      <div class="mb-4">
+        <h2 class="font-semibold text-slate-900">Security</h2>
+        <p class="text-xs text-slate-500 mt-1">Change the password for your own Salary Sathi login. You will need to sign in again afterward.</p>
+      </div>
+      <form id="password-form" class="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <label class="text-xs font-medium text-slate-600">Current password
+          <input required name="currentPassword" type="password" autocomplete="current-password" class="mt-1 w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+        </label>
+        <label class="text-xs font-medium text-slate-600">New password
+          <input required name="newPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" class="mt-1 w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+        </label>
+        <label class="text-xs font-medium text-slate-600">Confirm new password
+          <input required name="confirmPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" class="mt-1 w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+        </label>
+        <div class="md:col-span-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <p id="password-message" role="status" class="text-sm text-slate-500" aria-live="polite"></p>
+          <button id="password-submit" type="submit" class="h-10 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium">Update password</button>
+        </div>
+      </form>
+    </section>
 
     <div class="flex items-center justify-between mb-3">
       <div>
@@ -168,6 +191,40 @@ async function load() {
     catch (err) { UI.toast(err.message, 'error'); }
   });
 
+
+  const passwordForm = document.getElementById('password-form');
+  if (passwordForm) passwordForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const currentPassword = form.elements.currentPassword.value;
+    const newPassword = form.elements.newPassword.value;
+    const confirmPassword = form.elements.confirmPassword.value;
+    const message = document.getElementById('password-message');
+    const button = document.getElementById('password-submit');
+    message.className = 'text-sm text-red-600';
+    if (newPassword.length < 8 || newPassword.length > 128) {
+      message.textContent = 'New password must be between 8 and 128 characters.';
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      message.textContent = 'The new password and confirmation do not match.';
+      return;
+    }
+    UI.setBusy(button, true, 'Updating…');
+    try {
+      await Api.post('/api/v1/auth/change-password', { currentPassword, newPassword });
+      Api.clearSession();
+      message.className = 'text-sm text-emerald-600';
+      message.textContent = 'Password updated. Redirecting you to sign in…';
+      form.reset();
+      setTimeout(() => { window.location.href = 'login.html'; }, 800);
+    } catch (err) {
+      message.textContent = err.message || 'Unable to update password.';
+    } finally {
+      UI.setBusy(button, false);
+    }
+  });
+
   const addForm = document.getElementById('add-form');
   if (addForm) addForm.addEventListener('submit', submitAdd);
 }
@@ -189,6 +246,45 @@ async function submitAdd(e) {
     errEl.classList.remove('hidden');
     UI.toast(err.message,'error');
   } finally { UI.setBusy(button,false); }
+}
+
+async function resetUserPassword(userId) {
+  const old = document.getElementById('reset-password-modal');
+  if (old) old.remove();
+  const overlay = document.createElement('div');
+  overlay.id = 'reset-password-modal';
+  overlay.className = 'fixed inset-0 z-[110] overflow-y-auto bg-slate-950/50 p-4 flex items-start sm:items-center justify-center';
+  const panel = document.createElement('section');
+  panel.className = 'my-auto w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl';
+  panel.setAttribute('role','dialog'); panel.setAttribute('aria-modal','true'); panel.setAttribute('aria-labelledby','reset-password-title');
+  const title = document.createElement('h2'); title.id='reset-password-title'; title.className='text-xl font-bold text-slate-900'; title.textContent='Reset team member password';
+  const note = document.createElement('p'); note.className='mt-2 text-sm text-slate-500'; note.textContent='This invalidates the member’s existing sessions. Share the new password through a trusted channel, then ask them to change it after signing in.';
+  const form = document.createElement('form'); form.className='mt-5 space-y-4';
+  const makePassword = (name,labelText) => {
+    const label=document.createElement('label'); label.className='block text-sm font-medium text-slate-700'; label.textContent=labelText;
+    const input=document.createElement('input'); input.type='password'; input.name=name; input.required=true; input.minLength=8; input.maxLength=128; input.autocomplete='new-password'; input.className='mt-1 h-11 w-full rounded-lg border border-slate-300 px-3 text-sm'; label.appendChild(input); return {label,input};
+  };
+  const first=makePassword('newPassword','New password');
+  const second=makePassword('confirmPassword','Confirm password');
+  const message=document.createElement('p'); message.className='hidden text-sm text-red-600'; message.setAttribute('role','alert');
+  const actions=document.createElement('div'); actions.className='flex flex-col-reverse sm:flex-row sm:justify-end gap-2';
+  const cancel=document.createElement('button'); cancel.type='button'; cancel.className='sf-secondary-btn'; cancel.textContent='Cancel';
+  const save=document.createElement('button'); save.type='submit'; save.className='sf-primary-btn'; save.textContent='Reset password';
+  const close=()=>overlay.remove(); cancel.addEventListener('click',close); overlay.addEventListener('click',event=>{if(event.target===overlay)close()});
+  form.addEventListener('submit',async event=>{
+    event.preventDefault();
+    const password=first.input.value;
+    if(password.length<8||password.length>128){message.textContent='Password must be between 8 and 128 characters.';message.classList.remove('hidden');return}
+    if(password!==second.input.value){message.textContent='The passwords do not match.';message.classList.remove('hidden');return}
+    UI.setBusy(save,true,'Resetting…');
+    try{
+      const result=await Api.post('/api/v1/users/'+encodeURIComponent(userId)+'/reset-password',{newPassword:password});
+      UI.toast(result.message||'Password reset.');
+      close();
+    }catch(err){message.textContent=err.message||'Unable to reset this password.';message.classList.remove('hidden');}
+    finally{UI.setBusy(save,false);}
+  });
+  actions.append(cancel,save); form.append(first.label,second.label,message,actions); panel.append(title,note,form); overlay.appendChild(panel); document.body.appendChild(overlay); first.input.focus();
 }
 
 async function revokeAccess(id) {

@@ -135,13 +135,14 @@ function computeRow(emp,attendance,leaves,evaluationDates,denominatorDates,holid
   return{
     employeeId:emp.id,employeeName:emp.name,empCode:emp.emp_code,department:emp.department,baseSalary:Number(emp.base_salary||0),
     scheduledDays:scheduledDays.length,daysPresent:present,daysHalf:half,daysAbsent:absent,daysLeave:leave,daysIncomplete:incomplete,
+    deductions:totalDeductions,
     deductionUnits:Math.round(totalDeductionUnits*100)/100,attendanceDeductions,statutoryDeductions:compliance.employeeTotal,statutory:{employee:compliance.employee,employer:compliance.employer,employerTotal:compliance.employerTotal},
     advanceDeduction:Math.round(advanceDeduction),overtimePay,overtimeMinutes,overtimeHours:Math.round((overtimeMinutes/60)*100)/100,overtimeByType,
     grossSalary,totalDeductions,finalSalary,pendingOvertimeMinutes,flagged:absent>2||incomplete>0||pendingOvertimeMinutes>0||overtimeMinutes>10*60
   };
 }
 async function computeAllRows(tenantId,month){
-  const {start,end}=monthRange(month);const today=getISTDateStr();const effectiveEnd=end>today?nextDate(today):end;const effectiveDates=dateRange(start,effectiveEnd);const denominatorDates=dateRange(start,end);
+  const {start,end}=monthRange(month);const today=getISTDateStr();const effectiveEnd=end>today?today:end;const effectiveDates=dateRange(start,effectiveEnd);const denominatorDates=dateRange(start,end);
   const [employeesRes,attendanceRes,leaveRes,holidayRes,rulesRes,advanceRes,otApprovalRes,approvalRes]=await Promise.all([
     query(`SELECT e.*,s.schedule,p.basic_salary,p.hra,p.special_allowance,p.variable_pay,p.pf_applicable,p.esic_applicable,p.pt_applicable,p.tds_applicable FROM employees e LEFT JOIN shifts s ON e.shift_id=s.id LEFT JOIN employee_profiles p ON p.employee_id=e.id WHERE e.tenant_id=$1 AND e.status='Active'`,[tenantId]),
     query('SELECT * FROM daily_attendance WHERE tenant_id=$1 AND work_date >= $2 AND work_date < $3',[tenantId,start,end]),
@@ -184,14 +185,16 @@ router.get('/',async(req,res)=>{
 
 router.put('/approve',requireRoles('owner','admin'),async(req,res)=>{
   const{month,employeeIds,status}=req.body||{};
-  if(!/^\d{4}-\d{2}$/.test(String(month||''))||!Array.isArray(employeeIds)||!employeeIds.length)return res.status(400).json({error:'month and a non-empty employeeIds array are required'});
+  if(!Array.isArray(employeeIds)||!employeeIds.length||employeeIds.length>500)return res.status(400).json({error:'Provide between 1 and 500 employee IDs.'});
+  try{monthRange(String(month||''))}catch{return res.status(400).json({error:'Invalid payroll month.'})}
   if(!['Ready','Pending'].includes(status))return res.status(400).json({error:'status must be "Ready" or "Pending"'});
   if(employeeIds.some(id=>!isUuid(id))||new Set(employeeIds).size!==employeeIds.length)return res.status(400).json({error:'employeeIds must be valid and unique UUIDs.'});
-  const lock=await query('SELECT status FROM payroll_runs WHERE tenant_id=$1 AND period_month=$2',[req.tenantId,month]);if(lock.rows[0]?.status==='Finalized')return res.status(409).json({error:'Payroll is finalized and locked.'});
   let client;
   try{
     client=await getClient();await client.query('BEGIN');await client.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE',[req.tenantId]);
-    const placeholders=employeeIds.map((_,i)=>`$\{i+2}`).join(',');
+     const lockedRun=await client.query('SELECT status FROM payroll_runs WHERE tenant_id=$1 AND period_month=$2 FOR UPDATE',[req.tenantId,month]);
+     if(lockedRun.rows[0]?.status==='Finalized'){await client.query('ROLLBACK');return res.status(409).json({error:'Payroll is finalized and locked.'})}
+    const placeholders = employeeIds.map((_, i) => "$" + (i + 2)).join(",");
     const valid=await client.query(`SELECT id FROM employees WHERE tenant_id=$1 AND status='Active' AND id IN (${placeholders}) FOR UPDATE`,[req.tenantId,...employeeIds]);
     if(valid.rows.length!==employeeIds.length){await client.query('ROLLBACK');return res.status(400).json({error:'One or more employees are invalid for this organization.'})}
     for(const id of employeeIds)await client.query(`INSERT INTO payroll_approvals(tenant_id,employee_id,period_month,status,updated_at) VALUES($1,$2,$3,$4,NOW()) ON CONFLICT(tenant_id,employee_id,period_month) DO UPDATE SET status=$4,updated_at=NOW()`,[req.tenantId,id,month,status]);

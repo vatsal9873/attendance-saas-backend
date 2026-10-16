@@ -35,7 +35,7 @@ async function load() {
       </div>
       <p class="text-xs text-slate-500 mb-1">${esc(d.location)}</p>
       <p class="text-xs text-slate-400 mb-3">${esc(d.type)} · ${esc(d.serial)}</p>
-      <p class="text-sm text-slate-600 mb-3">Today's throughput: <span class="font-semibold text-slate-900">${d.todaysCheckIns} check-ins</span></p>
+      <p class="text-sm text-slate-600 mb-3">Today's throughput: <span class="font-semibold text-slate-900">${Number(d.todays_check_ins ?? d.todaysCheckIns ?? 0)} check-ins</span></p>
       <div class="flex gap-2">
         <select id="emp-select-${d.id}" onchange="updatePunchButtonLabel('${d.id}', this.value)" class="flex-1 h-9 px-2 border border-slate-300 rounded-lg text-xs">
           ${employeesCache.map(e => `<option value="${e.id}">${esc(e.name)}</option>`).join('')}
@@ -62,11 +62,13 @@ async function load() {
 
     <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">${cards}</div>
 
-    <div id="add-modal" class="hidden fixed inset-0 bg-slate-900/40 flex items-center justify-center z-50">
+    <div id="add-modal" class="hidden fixed inset-0 z-50 overflow-y-auto bg-slate-900/40 p-4 flex items-start sm:items-center justify-center">
       <div class="bg-white rounded-xl p-6 w-full max-w-md">
         <h2 class="text-lg font-semibold text-slate-900 mb-4">Add Device</h2>
         <form id="add-form" class="space-y-3">
           <input required name="name" placeholder="Device name (e.g. Front Door)" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+          <input required name="serialNumber" maxlength="100" autocomplete="off" placeholder="Device serial number (from device label)" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+          <p class="text-xs text-slate-500">Use the serial printed on the physical device. It must be unique within this company.</p>
           <input required name="location" placeholder="Location / branch" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
           <select required name="type" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm">
             <option value="Fingerprint">Fingerprint</option>
@@ -111,17 +113,86 @@ async function submitAdd(e) {
   try {
     const result = await Api.post('/api/v1/devices', body);
     closeAddModal();
-    UI.toast('Device created successfully. The API key is shown in the dialog below.');
-    window.prompt('Save this API key now — it is shown only once:', result.apiKey);
+    showDeviceApiKey(result.device?.name || body.name, result.apiKey, false);
     await load();
   } catch (err) { UI.toast(err.message, 'error'); } finally { UI.setBusy(button, false); }
+}
+
+
+function showDeviceApiKey(name, apiKey, rotated) {
+  const previous = document.getElementById('device-api-key-dialog');
+  if (previous) previous.remove();
+  const overlay = document.createElement('div');
+  overlay.id = 'device-api-key-dialog';
+  overlay.className = 'fixed inset-0 z-[100] overflow-y-auto bg-slate-950/60 p-4 flex items-start sm:items-center justify-center';
+  const panel = document.createElement('section');
+  panel.className = 'my-auto w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl';
+  panel.setAttribute('role', 'dialog');
+  panel.setAttribute('aria-modal', 'true');
+  panel.setAttribute('aria-labelledby', 'device-api-key-title');
+  const title = document.createElement('h2');
+  title.id = 'device-api-key-title';
+  title.className = 'text-xl font-bold text-slate-900';
+  title.textContent = rotated ? 'New device API key' : 'Device API key created';
+  const description = document.createElement('p');
+  description.className = 'mt-2 text-sm text-slate-600';
+  description.textContent = name + (rotated
+    ? ' — the previous key is now invalid. Update the device or its collector with this new key.'
+    : ' — save this key in the device or collector configuration. The device stays offline until it sends a heartbeat.') +
+    ' This is the only time the raw key is shown.';
+  const label = document.createElement('label');
+  label.htmlFor = 'device-api-key-value';
+  label.className = 'block mt-5 text-xs font-semibold text-slate-500';
+  label.textContent = 'API KEY';
+  const input = document.createElement('input');
+  input.id = 'device-api-key-value';
+  input.type = 'text';
+  input.readOnly = true;
+  input.spellcheck = false;
+  input.value = apiKey;
+  input.className = 'mt-2 w-full rounded-lg border border-slate-300 bg-slate-50 p-3 font-mono text-sm select-all';
+  const copyStatus = document.createElement('p');
+  copyStatus.className = 'mt-2 min-h-5 text-xs text-slate-500';
+  copyStatus.setAttribute('aria-live', 'polite');
+  const actions = document.createElement('div');
+  actions.className = 'mt-5 flex flex-col-reverse sm:flex-row sm:justify-end gap-2';
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'h-10 px-4 rounded-lg border border-slate-300 text-sm';
+  close.textContent = 'Close';
+  const copy = document.createElement('button');
+  copy.type = 'button';
+  copy.className = 'h-10 px-4 rounded-lg bg-indigo-600 text-white text-sm font-semibold';
+  copy.textContent = 'Copy API key';
+  const closeDialog = () => overlay.remove();
+  close.addEventListener('click', closeDialog);
+  overlay.addEventListener('click', event => { if (event.target === overlay) closeDialog(); });
+  copy.addEventListener('click', async () => {
+    try {
+      if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(apiKey);
+      else {
+        input.focus(); input.select();
+        if (!document.execCommand('copy')) throw new Error('Clipboard access unavailable');
+      }
+      copyStatus.textContent = 'Copied. Store this key securely; it cannot be retrieved again.';
+    } catch {
+      input.focus(); input.select();
+      copyStatus.textContent = 'Automatic copy failed. The key is selected; press Ctrl+C to copy it.';
+    }
+  });
+  actions.append(close, copy);
+  panel.append(title, description, label, input, copyStatus, actions);
+  overlay.appendChild(panel);
+  document.body.appendChild(overlay);
+  input.focus();
+  input.select();
 }
 
 async function rotateKey(id, name) {
   if (!confirm(`Rotate the API key for ${name}? The current key will stop working immediately.`)) return;
   try {
     const result = await Api.post(`/api/v1/devices/${id}/rotate-key`, {});
-    window.prompt(`New API key for ${name}. Save it now — it is shown only once:`, result.apiKey); UI.toast('Device API key rotated.');
+    showDeviceApiKey(name, result.apiKey, true);
   } catch (err) { UI.toast(err.message, 'error'); }
 }
 
@@ -146,7 +217,9 @@ async function simulatePunch(deviceId) {
 }
 
 async function setOnline(id) {
-  try { await Api.put(`/api/v1/devices/${id}`, { status: 'online' }); UI.toast('Device marked online.'); load(); } catch (err) { UI.toast(err.message, 'error'); }
+  const btn = document.querySelector(`[onclick="setOnline('${id}')"]`);
+  if (btn) UI.setBusy(btn, true, 'Updating…');
+  try { await Api.put(`/api/v1/devices/${id}`, { status: 'online' }); UI.toast('Device marked online. It will return to offline after 5 minutes without a heartbeat.'); await load(); } catch (err) { UI.toast(err.message, 'error'); } finally { if (btn) UI.setBusy(btn, false); }
 }
 
 async function removeDevice(id) {

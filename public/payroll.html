@@ -6,133 +6,268 @@
 <title>Payroll — Salary Sathi</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined" rel="stylesheet">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<style>body{font-family:'Inter',sans-serif;}.material-symbols-outlined{font-family:'Material Symbols Outlined';font-weight:normal;font-style:normal;font-size:20px;line-height:1;display:inline-block;white-space:nowrap;}</style>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/salary-sathi-modern.css">
+<style>
+body{font-family:Inter,sans-serif}
+.material-symbols-outlined{font-family:'Material Symbols Outlined';font-size:20px;line-height:1;display:inline-block;white-space:nowrap}
+.payroll-metric{border:1px solid #e2e8f0;background:#fff;border-radius:16px;padding:18px;min-width:0}
+.payroll-label{font-size:12px;color:#64748b;font-weight:600}
+.payroll-value{font-size:24px;line-height:1.2;font-weight:800;letter-spacing:-.035em;color:#0f172a;margin-top:8px;overflow-wrap:anywhere}
+.payroll-pill{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:4px 9px;font-size:11px;font-weight:700;white-space:nowrap}
+.payroll-action{min-height:38px;display:inline-flex;align-items:center;justify-content:center;gap:7px;border-radius:10px;padding:0 12px;font-size:12px;font-weight:700;transition:background-color .16s ease,border-color .16s ease,transform .16s ease}
+.payroll-action:active{transform:scale(.98)}
+.payroll-action:disabled{opacity:.45;cursor:not-allowed;transform:none}
+html.sf-dark .payroll-metric{background:#111c2f;border-color:#2b3a50}
+html.sf-dark .payroll-value{color:#e2e8f0}
+@media print{body *{visibility:hidden!important}#payslip-dialog,#payslip-dialog *{visibility:visible!important}#payslip-dialog{position:static!important;display:block!important;background:transparent!important;padding:0!important}#payslip-dialog section{max-height:none!important;overflow:visible!important;box-shadow:none!important;max-width:none!important}.no-print{display:none!important}}
+</style>
 </head>
 <body data-page="payroll" class="bg-slate-50">
 <div id="app-shell"></div>
-
 <script src="js/api.js"></script>
 <script src="js/ui.js"></script>
 <script src="js/shell.js"></script>
 <script>
-function currentMonth() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
-}
-let selectedMonth = currentMonth();
-let currentRows = [];
-
-async function load() {
-  const el = document.getElementById('page-content');
-  const data = await Api.get(`/api/v1/payroll?month=${encodeURIComponent(selectedMonth)}`);
-  const safeData = data && typeof data === 'object' ? data : {};
-  currentRows = Array.isArray(safeData.rows) ? safeData.rows.filter(r => r && typeof r === 'object') : [];
-  const me = Api.user();
-  const canApprove = me && ['Owner', 'Admin'].includes(me.role);
-
-  const rowList = Array.isArray(currentRows) ? currentRows : [];
-  const rows = (() => { const out=[]; for (const r of rowList) { out.push(`
-    <tr class="border-b border-slate-100 ${r.flagged ? 'bg-amber-50/40' : ''}">
-      <td class="py-3 px-4">
-        <input type="checkbox" class="row-check" data-emp="${esc(r.employeeId)}" ${r.approvalStatus === 'Ready' ? 'checked' : ''} ${canApprove ? '' : 'disabled'} onchange="toggleOne(this)" />
-      </td>
-      <td class="py-3 px-4">
-        <div class="font-medium text-slate-900">${esc(r.employeeName)}</div>
-        <div class="text-xs text-slate-400">${esc(r.empCode)} · ${esc(r.department)}</div>
-      </td>
-      <td class="py-3 px-4 text-sm text-slate-600">₹${Number(r.baseSalary || 0).toLocaleString('en-IN')}</td>
-      <td class="py-3 px-4 text-sm text-slate-600">${Number(r.daysPresent || 0)}${r.daysIncomplete ? ' <span class="text-amber-600">('+Number(r.daysIncomplete)+' inc.)</span>' : ''}</td>
-      <td class="py-3 px-4 text-sm text-slate-600">₹${Number(r.grossSalary || r.baseSalary || 0).toLocaleString('en-IN')}</td>
-      <td class="py-3 px-4 text-sm text-red-600">-${Number(r.attendanceDeductions || 0) ? '₹'+Number(r.attendanceDeductions).toLocaleString('en-IN') : '₹0'}</td>
-      <td class="py-3 px-4 text-sm text-red-600">-${Number(r.statutoryDeductions || 0) ? '₹'+Number(r.statutoryDeductions).toLocaleString('en-IN') : '₹0'}</td>
-      <td class="py-3 px-4 text-sm text-red-600">-${Number(r.advanceDeduction || 0) ? '₹'+Number(r.advanceDeduction).toLocaleString('en-IN') : '₹0'}</td>
-      <td class="py-3 px-4 text-sm ${r.overtimePay ? 'text-emerald-600' : 'text-slate-400'}">${r.overtimePay ? '+₹'+Number(r.overtimePay).toLocaleString('en-IN') : '₹0'}</td>
-      <td class="py-3 px-4 text-sm font-semibold text-slate-900">₹${Number(r.finalSalary || 0).toLocaleString('en-IN')}</td>
-      <td class="py-3 px-4"><span class="text-xs px-2 py-0.5 rounded-full ${r.approvalStatus === 'Ready' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}">${esc(r.approvalStatus || 'Pending')}</span>${r.pendingOvertimeMinutes ? '<div class="text-[10px] text-amber-600 mt-1">OT approval pending</div>' : ''}</td>
-      <td class="py-3 px-4"><button type="button" class="text-xs text-indigo-600 font-medium" onclick="generatePayslip('${esc(r.employeeId)}')">Payslip</button></td>
-    </tr>`); } return out.join(''); })();
-
-  el.innerHTML = `
-    <div class="flex items-center justify-between mb-6">
-      <div>
-        <h1 class="text-2xl font-bold text-slate-900">Payroll</h1>
-        <p class="text-sm text-slate-500">Only rows marked <b>Ready</b> are included in the locked payroll total. Statutory deductions and salary-advance deductions are shown separately.</p>
-      </div>
-      <div class="flex items-center gap-2">
-        <input id="month-input" type="month" value="${esc(selectedMonth)}" class="h-10 px-3 border border-slate-300 rounded-lg text-sm" />
-        <button id="export-payroll" onclick="exportPayrollCsv()" class="h-10 px-4 border border-slate-300 text-sm font-medium rounded-lg">Export CSV</button><button id="run-payroll" onclick="runPayroll()" class="h-10 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg">${safeData.locked ? 'Re-run & Lock' : 'Run Payroll & Lock'}</button>
-      </div>
-    </div>
-
-    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
-      <div class="bg-white border border-slate-200 rounded-xl p-5"><p class="text-xs text-slate-500 mb-1">Total Payroll (Ready only)</p><p class="text-2xl font-bold text-slate-900">₹${Number(safeData.totalPayroll || 0).toLocaleString('en-IN')}</p></div>
-      <div class="bg-white border border-slate-200 rounded-xl p-5"><p class="text-xs text-slate-500 mb-1">Ready</p><p class="text-2xl font-bold text-emerald-600">${Number(safeData.readyCount || 0)}</p></div>
-      <div class="bg-white border border-slate-200 rounded-xl p-5"><p class="text-xs text-slate-500 mb-1">Pending</p><p class="text-2xl font-bold text-amber-600">${Number(safeData.pendingCount || 0)}</p></div>
-      <div class="bg-white border border-slate-200 rounded-xl p-5"><p class="text-xs text-slate-500 mb-1">Status</p><p class="text-2xl font-bold ${safeData.locked ? 'text-indigo-600' : 'text-slate-400'}">${safeData.locked ? 'Locked' : 'Draft'}</p></div>
-    </div>
-
-    <div class="bg-white border border-slate-200 rounded-xl overflow-hidden overflow-x-auto">
-      <table class="w-full text-left">
-        <thead class="bg-slate-50 text-xs uppercase text-slate-500">
-          <tr>
-            <th class="py-3 px-4"><input type="checkbox" id="select-all" ${canApprove ? '' : 'disabled'} onchange="toggleAll(this)" /></th>
-            <th class="py-3 px-4">Employee</th><th class="py-3 px-4">Base</th><th class="py-3 px-4">Present</th><th class="py-3 px-4">Gross</th><th class="py-3 px-4">Attendance Deduction</th><th class="py-3 px-4">Statutory</th><th class="py-3 px-4">Advance</th><th class="py-3 px-4">Overtime</th><th class="py-3 px-4">Net Payable</th><th class="py-3 px-4">Status</th><th class="py-3 px-4">Actions</th>
-          </tr>
-        </thead>
-        <tbody>${rows || '<tr><td colspan="12" class="py-8 px-4 text-center text-sm text-slate-500">No active employees found for this payroll period.</td></tr>'}</tbody>
-      </table>
-    </div>
-    ${!canApprove ? '<p class="text-xs text-slate-400 mt-2">Only an Owner or Admin can mark payroll rows Ready.</p>' : ''}
-  `;
-
-  const monthInput = document.getElementById('month-input');
-  if (monthInput) monthInput.addEventListener('change', (e) => {
-    if (!/^\d{4}-\d{2}$/.test(e.target.value)) { UI.toast('Please select a valid payroll month.', 'error'); return; }
-    selectedMonth = e.target.value;
-    UI.run(load);
+const $ = function(id){ return document.getElementById(id); };
+function escapeHtml(value){
+  return String(value == null ? '' : value).replace(/[&<>"']/g,function(ch){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch];
   });
-  const selectAll = document.getElementById('select-all');
-  if (selectAll) selectAll.checked = currentRows.length > 0 && currentRows.every(r => r.approvalStatus === 'Ready');
 }
-
-async function setApproval(employeeIds, status) {
-  await Api.put('/api/v1/payroll/approve', { month: selectedMonth, employeeIds, status });
+function istMonth(){
+  const parts = new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit'}).formatToParts(new Date());
+  const get = function(type){return parts.find(function(p){return p.type===type;})?.value || '';};
+  return get('year') + '-' + get('month');
 }
-
-async function toggleOne(checkbox) {
-  const empId = checkbox.dataset.emp; checkbox.disabled=true;
-  try { await setApproval([empId], checkbox.checked ? 'Ready' : 'Pending'); UI.toast(checkbox.checked?'Payroll row marked Ready.':'Payroll row returned to Pending.'); await load(); } catch (err) { checkbox.checked = !checkbox.checked; UI.toast(err.message, 'error'); } finally { checkbox.disabled=false; }
+function money(value){return '₹' + Number(value || 0).toLocaleString('en-IN',{maximumFractionDigits:2});}
+function number(value){const n=Number(value);return Number.isFinite(n)?n:0;}
+function totalDeductions(row){return number(row.attendanceDeductions)+number(row.statutoryDeductions)+number(row.advanceDeduction);}
+function pill(status){
+  const map={
+    Ready:'bg-emerald-50 text-emerald-700',
+    Pending:'bg-amber-50 text-amber-700',
+    Finalized:'bg-indigo-50 text-indigo-700'
+  };
+  return '<span class="payroll-pill '+(map[status]||'bg-slate-100 text-slate-600')+'">'+escapeHtml(status||'Pending')+'</span>';
 }
+let selectedMonth=istMonth();
+let currentData=null;
+let currentRows=[];
+let payrollFilter='all';
+let payrollSearch='';
+let selectedIds=new Set();
+let payrollLoading=false;
 
-async function toggleAll(checkbox) {
-  const allIds = currentRows.map(r => r.employeeId); if (!allIds.length) return; checkbox.disabled=true;
-  try { await setApproval(allIds, checkbox.checked ? 'Ready' : 'Pending'); UI.toast(`${allIds.length} payroll row(s) updated.`); await load(); } catch (err) { UI.toast(err.message, 'error'); await load(); } finally { checkbox.disabled=false; }
+function filteredRows(){
+  const q=payrollSearch.trim().toLowerCase();
+  return currentRows.filter(function(row){
+    const status=String(row.approvalStatus||'Pending');
+    if(payrollFilter==='ready'&&status!=='Ready')return false;
+    if(payrollFilter==='pending'&&status==='Ready')return false;
+    if(payrollFilter==='flagged'&&!row.flagged&&!number(row.pendingOvertimeMinutes))return false;
+    if(!q)return true;
+    return [row.employeeName,row.empCode,row.department,row.approvalStatus].some(function(value){return String(value||'').toLowerCase().includes(q);});
+  });
 }
-
-function exportPayrollCsv(){const btn=document.getElementById('export-payroll');UI.setBusy(btn,true,'Exporting…');try{const header=['Employee','Employee Code','Department','Base Salary','Present Days','Absent Days','Leave Days','Gross Salary','Attendance Deductions','Statutory Deductions','Advance Deduction','Overtime','Net Payable','Approval'];const lines=currentRows.map(r=>[r.employeeName,r.empCode,r.department,r.baseSalary,r.daysPresent,r.daysAbsent,r.daysLeave,r.grossSalary,r.attendanceDeductions,r.statutoryDeductions,r.advanceDeduction,r.overtimePay,r.finalSalary,r.approvalStatus].map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(','));const blob=new Blob([[header.join(','),'\n',lines.join('\n')].join('')],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='salary-sathi-payroll-'+selectedMonth+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),500);UI.toast('Payroll CSV exported.');}finally{UI.setBusy(btn,false)}}
-function generatePayslip(employeeId){const r=currentRows.find(x=>String(x.employeeId)===String(employeeId));if(!r)return UI.toast('Employee payroll row not found.','error');const existing=document.getElementById('payslip-modal');if(existing)existing.remove();const statutory=r.statutory?.employee||{};const employer=r.statutory?.employer||{};const modal=document.createElement('div');modal.id='payslip-modal';modal.className='fixed inset-0 z-[90] bg-slate-900/50 flex items-center justify-center p-4';modal.innerHTML='<div id="payslip-print" class="bg-white rounded-xl p-6 w-full max-w-2xl"><div class="flex justify-between items-start mb-6"><div><h2 class="text-xl font-bold">Salary Sathi Payslip</h2><p class="text-sm text-slate-500">Pay period: '+selectedMonth+'</p></div><button type="button" onclick="document.getElementById(\'payslip-modal\').remove()" class="no-print text-slate-400 text-xl">✕</button></div><div class="grid grid-cols-2 gap-3 text-sm mb-5"><div><span class="text-slate-400">Employee</span><div class="font-medium">'+esc(r.employeeName)+'</div></div><div><span class="text-slate-400">Employee ID</span><div class="font-medium">'+esc(r.empCode)+'</div></div><div><span class="text-slate-400">Department</span><div class="font-medium">'+esc(r.department)+'</div></div><div><span class="text-slate-400">Approval</span><div class="font-medium">'+esc(r.approvalStatus)+'</div></div></div><div class="border rounded-lg overflow-hidden"><div class="flex justify-between p-3 border-b"><span>Base salary</span><b>₹'+Number(r.baseSalary||0).toLocaleString('en-IN')+'</b></div><div class="flex justify-between p-3 border-b"><span>Overtime</span><b>+₹'+Number(r.overtimePay||0).toLocaleString('en-IN')+'</b></div><div class="flex justify-between p-3 border-b"><span>Gross salary</span><b>₹'+Number(r.grossSalary||0).toLocaleString('en-IN')+'</b></div><div class="flex justify-between p-3 border-b"><span>Attendance deductions</span><b>-₹'+Number(r.attendanceDeductions||0).toLocaleString('en-IN')+'</b></div><div class="p-3 border-b"><div class="flex justify-between"><span>Statutory deductions</span><b>-₹'+Number(r.statutoryDeductions||0).toLocaleString('en-IN')+'</b></div><div class="text-xs text-slate-400 mt-1">'+(statutory.pf?'PF ₹'+statutory.pf+' · ':'')+(statutory.esi?'ESI ₹'+statutory.esi+' · ':'')+(statutory.pt?'PT ₹'+statutory.pt+' · ':'')+(statutory.tds?'TDS ₹'+statutory.tds:'')+(r.statutoryDeductions?'':'None configured')+'</div></div><div class="flex justify-between p-3 border-b"><span>Salary advance / loan</span><b>-₹'+Number(r.advanceDeduction||0).toLocaleString('en-IN')+'</b></div><div class="flex justify-between p-3 bg-slate-50"><span class="font-semibold">Net payable</span><b>₹'+Number(r.finalSalary||0).toLocaleString('en-IN')+'</b></div></div><div class="mt-4 text-xs text-slate-500">Employer contributions: '+(employer.pf?'PF ₹'+employer.pf+' · ':'')+(employer.esi?'ESI ₹'+employer.esi:'')+(r.statutory?.employerTotal?'':'None configured')+'</div><div class="no-print flex justify-end gap-2 mt-5"><button type="button" onclick="document.getElementById(\'payslip-modal\').remove()" class="h-9 px-4 border border-slate-300 rounded-lg text-sm">Close</button><button type="button" onclick="window.print()" class="h-9 px-4 bg-indigo-600 text-white rounded-lg text-sm">Print / Save PDF</button></div></div>';document.body.appendChild(modal);}
-
-async function runPayroll() {
-  if (!/^\d{4}-\d{2}$/.test(selectedMonth)) { UI.toast('Please select a valid payroll month.', 'error'); return; }
-  if (!confirm(`Run and lock payroll for ${selectedMonth}? Pending employees will remain excluded.`)) return;
-  const button = document.getElementById('run-payroll');
-  UI.setBusy(button, true, 'Running…');
-  try {
-    const res = await Api.post('/api/v1/payroll/run', { month: selectedMonth });
-    let msg = `Payroll run for ${selectedMonth}: ${res.paidCount} employee(s) paid.`;
-    if (res.pendingCount > 0) msg += ` ${res.pendingCount} still Pending and excluded from this run.`;
-    UI.toast(msg);
+function renderRow(row,canApprove,locked){
+  const id=escapeHtml(row.employeeId);
+  const name=escapeHtml(row.employeeName||'Unnamed employee');
+  const code=escapeHtml(row.empCode||'');
+  const dept=escapeHtml(row.department||'—');
+  const status=String(row.approvalStatus||'Pending');
+  const ready=status==='Ready';
+  const deductions=totalDeductions(row);
+  const checked=selectedIds.has(String(row.employeeId));
+  const warning=Boolean(row.flagged||number(row.pendingOvertimeMinutes));
+  const checkbox='<input type="checkbox" class="payroll-row-check rounded border-slate-300" data-employee-id="'+id+'" '+(checked?'checked ':'')+(!canApprove||locked?'disabled ':'')+'aria-label="Select '+name+'" />';
+  const warningPill=warning?'<span class="payroll-pill bg-amber-50 text-amber-700 mt-1">Review needed</span>':'';
+  return {
+    desktop:'<tr class="border-b border-slate-100 hover:bg-slate-50/70">'+
+      '<td class="py-3 px-4">'+checkbox+'</td>'+
+      '<td class="py-3 px-4 min-w-48"><div class="font-semibold text-slate-900">'+name+'</div><div class="text-xs text-slate-500 mt-1">'+code+' · '+dept+'</div>'+warningPill+'</td>'+
+      '<td class="py-3 px-4 text-sm text-slate-600 whitespace-nowrap">'+number(row.daysPresent)+' present<div class="text-xs text-slate-400 mt-1">'+number(row.daysAbsent)+' absent · '+number(row.daysLeave)+' leave</div></td>'+
+      '<td class="py-3 px-4 text-sm text-slate-700 whitespace-nowrap">'+money(row.baseSalary)+'</td>'+
+      '<td class="py-3 px-4 text-sm text-slate-700 whitespace-nowrap">'+money(row.grossSalary||row.baseSalary)+'</td>'+
+      '<td class="py-3 px-4 text-sm text-rose-600 whitespace-nowrap">−'+money(deductions)+'</td>'+
+      '<td class="py-3 px-4 text-sm whitespace-nowrap '+(number(row.overtimePay)>0?'text-emerald-700':'text-slate-400')+'">'+(number(row.overtimePay)>0?'+' :'')+money(row.overtimePay)+'</td>'+
+      '<td class="py-3 px-4 text-sm font-bold text-slate-900 whitespace-nowrap">'+money(row.finalSalary)+'</td>'+
+      '<td class="py-3 px-4">'+pill(status)+(number(row.pendingOvertimeMinutes)?'<div class="text-[10px] text-amber-600 mt-1">OT approval pending</div>':'')+'</td>'+
+      '<td class="py-3 px-4"><button type="button" class="payroll-action border border-slate-200 text-indigo-700 hover:bg-indigo-50" data-payslip="'+id+'">Payslip</button></td>'+
+    '</tr>',
+    mobile:'<article class="rounded-xl border border-slate-200 bg-white p-4">'+
+      '<div class="flex items-start gap-3">'+checkbox+'<div class="min-w-0 flex-1"><div class="font-semibold text-slate-900 break-words">'+name+'</div><div class="text-xs text-slate-500 mt-1">'+code+' · '+dept+'</div></div><div>'+pill(status)+'</div></div>'+
+      (warning?'<p class="mt-2 text-xs font-semibold text-amber-700">Review needed'+(number(row.pendingOvertimeMinutes)?' · overtime approval pending':'')+'</p>':'')+
+      '<div class="grid grid-cols-2 gap-3 mt-4"><div><div class="payroll-label">Gross</div><div class="text-sm font-semibold mt-1">'+money(row.grossSalary||row.baseSalary)+'</div></div><div><div class="payroll-label">Deductions</div><div class="text-sm font-semibold text-rose-600 mt-1">−'+money(deductions)+'</div></div><div><div class="payroll-label">Attendance</div><div class="text-sm mt-1">'+number(row.daysPresent)+' present · '+number(row.daysAbsent)+' absent</div></div><div><div class="payroll-label">Overtime</div><div class="text-sm mt-1">'+money(row.overtimePay)+'</div></div></div>'+
+      '<div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between"><div><div class="payroll-label">Net payable</div><div class="text-xl font-extrabold mt-1">'+money(row.finalSalary)+'</div></div><button type="button" class="payroll-action border border-slate-200 text-indigo-700" data-payslip="'+id+'">View payslip</button></div>'+
+    '</article>'
+  };
+}
+function render(){
+  const data=currentData||{};
+  const me=Api.user()||{};
+  const canApprove=['Owner','Admin','owner','admin'].includes(me.role);
+  const locked=Boolean(data.locked||data.status==='Finalized');
+  const shown=filteredRows();
+  const readyCount=number(data.readyCount);
+  const pendingCount=number(data.pendingCount);
+  const flaggedCount=number(data.flaggedCount);
+  const selectedVisible=shown.filter(function(row){return selectedIds.has(String(row.employeeId));});
+  const allVisibleSelected=shown.length>0&&selectedVisible.length===shown.length;
+  const desktopRows=shown.map(function(row){return renderRow(row,canApprove,locked).desktop;}).join('');
+  const mobileRows=shown.map(function(row){return renderRow(row,canApprove,locked).mobile;}).join('');
+  const selectedCount=selectedIds.size;
+  const lockBanner=locked
+    ? '<div class="mb-5 rounded-xl border border-indigo-200 bg-indigo-50 p-4 text-sm text-indigo-900"><strong>Payroll finalized and locked.</strong> Approval changes and another payroll run are disabled for this month.</div>'
+    : '<div class="mb-5 rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">Check the attendance and flagged rows before marking employees <strong>Ready</strong>. Finalizing locks the month and saves a snapshot of payroll calculations.</div>';
+  $('page-content').innerHTML=
+    '<div class="sf-titlebar"><div><h1 class="sf-page-title">Payroll</h1><p>Review attendance-based pay, deductions, and overtime before finalizing a month.</p></div>'+
+    '<div class="flex flex-wrap items-center gap-2"><label class="text-xs font-semibold text-slate-500" for="payroll-month">Pay period</label><input id="payroll-month" type="month" value="'+escapeHtml(selectedMonth)+'" class="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm" />'+
+    '<button type="button" id="payroll-export" class="payroll-action border border-slate-300 bg-white text-slate-700 hover:bg-slate-50">Export CSV</button>'+
+    '<button type="button" id="payroll-finalize" class="payroll-action bg-indigo-600 text-white hover:bg-indigo-700" '+(locked||!canApprove||!readyCount?'disabled':'')+'>'+(locked?'Finalized': 'Finalize payroll')+'</button></div></div>'+
+    lockBanner+
+    '<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-6">'+
+      '<div class="payroll-metric"><div class="payroll-label">Ready to pay</div><div class="payroll-value">'+money(data.totalPayroll)+'</div><div class="text-xs text-slate-500 mt-2">Approved rows only</div></div>'+
+      '<div class="payroll-metric"><div class="payroll-label">Ready employees</div><div class="payroll-value">'+readyCount+'</div><div class="text-xs text-slate-500 mt-2">Included in payroll total</div></div>'+
+      '<div class="payroll-metric"><div class="payroll-label">Pending review</div><div class="payroll-value">'+pendingCount+'</div><div class="text-xs text-slate-500 mt-2">Excluded until marked Ready</div></div>'+
+      '<div class="payroll-metric"><div class="payroll-label">Rows to check</div><div class="payroll-value">'+flaggedCount+'</div><div class="text-xs text-slate-500 mt-2">Flags or overtime awaiting review</div></div>'+
+    '</div>'+
+    '<section class="rounded-2xl border border-slate-200 bg-white overflow-hidden">'+
+      '<div class="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 p-4 sm:p-5 border-b border-slate-100">'+
+        '<div><h2 class="font-bold text-slate-900">Employee pay review</h2><p class="text-xs text-slate-500 mt-1">'+shown.length+' of '+currentRows.length+' employee row(s) · Amounts shown in INR</p></div>'+
+        '<div class="flex flex-col sm:flex-row gap-2">'+
+          '<input id="payroll-local-search" type="search" value="'+escapeHtml(payrollSearch)+'" placeholder="Search name, code, department" class="h-10 min-w-0 sm:w-64 rounded-lg border border-slate-300 px-3 text-sm" />'+
+          '<select id="payroll-filter" class="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm" aria-label="Filter payroll rows">'+
+            '<option value="all" '+(payrollFilter==='all'?'selected':'')+'>All statuses</option><option value="ready" '+(payrollFilter==='ready'?'selected':'')+'>Ready</option><option value="pending" '+(payrollFilter==='pending'?'selected':'')+'>Pending</option><option value="flagged" '+(payrollFilter==='flagged'?'selected':'')+'>Needs review</option>'+
+          '</select>'+
+        '</div>'+
+      '</div>'+
+      '<div class="flex flex-wrap items-center gap-2 p-4 bg-slate-50 border-b border-slate-100">'+
+        '<label class="flex items-center gap-2 text-sm text-slate-600 mr-2"><input id="payroll-select-all" type="checkbox" '+(allVisibleSelected?'checked':'')+' '+(!canApprove||locked||!shown.length?'disabled':'')+' /> Select visible</label>'+
+        '<span class="text-xs text-slate-500 mr-auto">'+selectedCount+' selected</span>'+
+        '<button type="button" id="payroll-mark-ready" class="payroll-action border border-emerald-200 bg-white text-emerald-700" '+(!canApprove||locked||!selectedCount?'disabled':'')+'>Mark Ready</button>'+
+        '<button type="button" id="payroll-mark-pending" class="payroll-action border border-slate-300 bg-white text-slate-700" '+(!canApprove||locked||!selectedCount?'disabled':'')+'>Return to Pending</button>'+
+      '</div>'+
+      '<div class="hidden md:block overflow-x-auto"><table class="w-full text-left min-w-[1120px]"><thead class="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr><th class="py-3 px-4">Select</th><th class="py-3 px-4">Employee</th><th class="py-3 px-4">Attendance</th><th class="py-3 px-4">Base</th><th class="py-3 px-4">Gross</th><th class="py-3 px-4">Deductions</th><th class="py-3 px-4">Overtime</th><th class="py-3 px-4">Net payable</th><th class="py-3 px-4">Review status</th><th class="py-3 px-4">Details</th></tr></thead><tbody>'+(desktopRows||'<tr><td colspan="10" class="py-12 text-center text-sm text-slate-500">No employees match this filter.</td></tr>')+'</tbody></table></div>'+
+      '<div class="md:hidden p-3 space-y-3">'+(mobileRows||'<p class="py-8 text-center text-sm text-slate-500">No employees match this filter.</p>')+'</div>'+
+      '<div class="border-t border-slate-100 px-4 py-3 text-xs text-slate-500">Net payable = gross salary − attendance deductions − statutory deductions − advance deductions + overtime. Check the employee’s detailed payslip for the breakdown.</div>'+
+    '</section>'+
+    (!canApprove?'<p class="mt-3 text-xs text-slate-500">Only an Owner or Admin can change payroll approval status or finalize a month.</p>':'');
+  const monthInput=$('payroll-month');
+  monthInput.addEventListener('change',function(){
+    if(!/^\d{4}-\d{2}$/.test(monthInput.value)){UI.toast('Choose a valid payroll month.','error');monthInput.value=selectedMonth;return;}
+    selectedMonth=monthInput.value;selectedIds.clear();load();
+  });
+  $('payroll-local-search').addEventListener('input',function(event){payrollSearch=event.target.value;render();const input=$('payroll-local-search');input.focus();input.setSelectionRange(input.value.length,input.value.length);});
+  $('payroll-filter').addEventListener('change',function(event){payrollFilter=event.target.value;render();});
+  $('payroll-select-all').addEventListener('change',function(event){
+    if(event.target.checked)shown.forEach(function(row){selectedIds.add(String(row.employeeId));});
+    else shown.forEach(function(row){selectedIds.delete(String(row.employeeId));});
+    render();
+  });
+  document.querySelectorAll('.payroll-row-check').forEach(function(box){
+    box.addEventListener('change',function(){
+      const id=String(box.dataset.employeeId);
+      if(box.checked)selectedIds.add(id);else selectedIds.delete(id);
+      render();
+    });
+  });
+  $('payroll-mark-ready').addEventListener('click',function(){bulkApproval('Ready');});
+  $('payroll-mark-pending').addEventListener('click',function(){bulkApproval('Pending');});
+  $('payroll-export').addEventListener('click',exportPayrollCsv);
+  $('payroll-finalize').addEventListener('click',runPayroll);
+  document.querySelectorAll('[data-payslip]').forEach(function(button){
+    button.addEventListener('click',function(){generatePayslip(button.dataset.payslip);});
+  });
+}
+async function load(){
+  payrollLoading=true;
+  try{
+    currentData=await Api.get('/api/v1/payroll?month='+encodeURIComponent(selectedMonth));
+    currentRows=Array.isArray(currentData.rows)?currentData.rows.filter(function(row){return row&&typeof row==='object';}):[];
+    selectedIds=new Set(Array.from(selectedIds).filter(function(id){return currentRows.some(function(row){return String(row.employeeId)===id;});}));
+    render();
+  }catch(err){
+    $('page-content').innerHTML='<div class="rounded-2xl border border-red-200 bg-white p-6"><h1 class="text-xl font-bold text-slate-900">Payroll could not be loaded</h1><p class="mt-2 text-sm text-red-600">'+escapeHtml(err.message||'Please try again.')+'</p><button type="button" id="payroll-retry" class="payroll-action mt-4 bg-indigo-600 text-white">Try again</button></div>';
+    $('payroll-retry').addEventListener('click',load);
+  }finally{payrollLoading=false;}
+}
+async function bulkApproval(status){
+  const data=currentData||{};
+  if(data.locked||data.status==='Finalized')return UI.toast('Finalized payroll cannot be changed.','error');
+  const ids=Array.from(selectedIds);
+  if(!ids.length)return UI.toast('Select at least one employee.','error');
+  if(!confirm('Set '+ids.length+' selected employee(s) to '+status+' for '+selectedMonth+'?'))return;
+  const button=$(status==='Ready'?'payroll-mark-ready':'payroll-mark-pending');
+  UI.setBusy(button,true,'Saving…');
+  try{
+    await Api.put('/api/v1/payroll/approve',{month:selectedMonth,employeeIds:ids,status:status});
+    selectedIds.clear();
+    UI.toast('Payroll approval statuses updated.');
     await load();
-  } catch (err) {
-    UI.toast(err.message || 'Failed to run payroll.', 'error');
-  } finally {
-    UI.setBusy(button, false);
-  }
+  }catch(err){UI.toast(err.message||'Unable to update approvals.','error');}
+  finally{UI.setBusy(button,false);}
 }
-
-UI.run(() => load());
+async function runPayroll(){
+  const data=currentData||{};
+  if(data.locked||data.status==='Finalized')return UI.toast('This payroll month is already finalized.','error');
+  if(!number(data.readyCount))return UI.toast('Mark at least one employee Ready before finalizing payroll.','error');
+  if(!confirm('Finalize payroll for '+selectedMonth+'? Only Ready rows are included. This locks the month and cannot be undone from this screen.'))return;
+  const button=$('payroll-finalize');
+  UI.setBusy(button,true,'Finalizing…');
+  try{
+    const result=await Api.post('/api/v1/payroll/run',{month:selectedMonth});
+    UI.toast('Payroll finalized for '+selectedMonth+'. '+number(result.paidCount)+' employee(s) included; '+number(result.pendingCount)+' remain pending.');
+    selectedIds.clear();
+    await load();
+  }catch(err){UI.toast(err.message||'Failed to finalize payroll.','error');}
+  finally{UI.setBusy(button,false);}
+}
+function exportPayrollCsv(){
+  const header=['Employee','Employee Code','Department','Base Salary','Present Days','Absent Days','Leave Days','Gross Salary','Attendance Deductions','Statutory Deductions','Advance Deduction','Overtime Pay','Net Payable','Approval Status'];
+  const lines=currentRows.map(function(row){return [row.employeeName,row.empCode,row.department,row.baseSalary,row.daysPresent,row.daysAbsent,row.daysLeave,row.grossSalary,row.attendanceDeductions,row.statutoryDeductions,row.advanceDeduction,row.overtimePay,row.finalSalary,row.approvalStatus].map(function(value){return '"'+String(value==null?'':value).replace(/"/g,'""')+'"';}).join(',');});
+  const blob=new Blob([header.join(',')+'\r\n'+lines.join('\r\n')],{type:'text/csv;charset=utf-8;'});
+  const url=URL.createObjectURL(blob);
+  const link=document.createElement('a');link.href=url;link.download='salary-sathi-payroll-'+selectedMonth+'.csv';document.body.appendChild(link);link.click();link.remove();setTimeout(function(){URL.revokeObjectURL(url);},1000);
+  UI.toast('Payroll CSV exported.');
+}
+function generatePayslip(employeeId){
+  const row=currentRows.find(function(item){return String(item.employeeId)===String(employeeId);});
+  if(!row)return UI.toast('Employee payroll row not found.','error');
+  const old=$('payslip-dialog');if(old)old.remove();
+  const overlay=document.createElement('div');overlay.id='payslip-dialog';overlay.className='fixed inset-0 z-[110] overflow-y-auto bg-slate-950/60 p-4 flex items-start sm:items-center justify-center';
+  const panel=document.createElement('section');panel.className='my-auto w-full max-w-2xl max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl';
+  const heading=document.createElement('div');heading.className='flex items-start justify-between gap-4 mb-6';
+  const titleBlock=document.createElement('div');const title=document.createElement('h2');title.className='text-xl font-bold text-slate-900';title.textContent='Salary Sathi payslip';
+  const subtitle=document.createElement('p');subtitle.className='text-sm text-slate-500 mt-1';subtitle.textContent='Pay period: '+selectedMonth;titleBlock.append(title,subtitle);
+  const closeTop=document.createElement('button');closeTop.type='button';closeTop.className='no-print text-slate-500 text-xl';closeTop.textContent='×';closeTop.setAttribute('aria-label','Close payslip');
+  heading.append(titleBlock,closeTop);
+  const employeeBlock=document.createElement('div');employeeBlock.className='grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm mb-5';
+  function info(label,value){const box=document.createElement('div');box.className='rounded-lg border border-slate-200 p-3';const small=document.createElement('div');small.className='text-xs text-slate-500';small.textContent=label;const val=document.createElement('div');val.className='font-semibold text-slate-800 mt-1';val.textContent=String(value==null||value===''?'—':value);box.append(small,val);return box;}
+  employeeBlock.append(info('Employee',row.employeeName),info('Employee code',row.empCode),info('Department',row.department),info('Payroll status',row.approvalStatus));
+  const amounts=document.createElement('div');amounts.className='border border-slate-200 rounded-xl overflow-hidden';
+  const detailRows=[
+    ['Base salary',money(row.baseSalary)],
+    ['Gross salary',money(row.grossSalary||row.baseSalary)],
+    ['Attendance deductions','−'+money(row.attendanceDeductions)],
+    ['Statutory deductions','−'+money(row.statutoryDeductions)],
+    ['Advance deductions','−'+money(row.advanceDeduction)],
+    ['Overtime pay','+'+money(row.overtimePay)],
+    ['Net payable',money(row.finalSalary)]
+  ];
+  detailRows.forEach(function(item,index){const line=document.createElement('div');line.className='flex items-center justify-between gap-4 p-3 '+(index===detailRows.length-1?'bg-slate-50 font-bold':'border-b border-slate-100');const label=document.createElement('span');label.className='text-sm text-slate-600';label.textContent=item[0];const val=document.createElement('span');val.className='text-sm text-slate-900';val.textContent=item[1];line.append(label,val);amounts.appendChild(line);});
+  const notes=document.createElement('p');notes.className='mt-4 text-xs text-slate-500';notes.textContent='This payslip reflects Salary Sathi’s current attendance and configured payroll rules for this month. Check company policy and statutory settings before paying salary.';
+  const actions=document.createElement('div');actions.className='no-print mt-5 flex justify-end gap-2';
+  const closeBottom=document.createElement('button');closeBottom.type='button';closeBottom.className='payroll-action border border-slate-300';closeBottom.textContent='Close';
+  const print=document.createElement('button');print.type='button';print.className='payroll-action bg-indigo-600 text-white';print.textContent='Print / Save PDF';
+  const close=function(){overlay.remove();};closeTop.addEventListener('click',close);closeBottom.addEventListener('click',close);overlay.addEventListener('click',function(event){if(event.target===overlay)close();});print.addEventListener('click',function(){window.print();});
+  actions.append(closeBottom,print);panel.append(heading,employeeBlock,amounts,notes,actions);overlay.appendChild(panel);document.body.appendChild(overlay);closeTop.focus();
+}
+document.addEventListener('salary-sathi:search',function(event){
+  payrollSearch=String(event.detail?.query||'').trim();
+  render();
+});
+UI.run(function(){load();});
 </script>
 </body>
 </html>

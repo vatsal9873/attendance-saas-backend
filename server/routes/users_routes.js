@@ -86,6 +86,46 @@ router.put('/:id', requireRoles('owner', 'admin'), async (req, res) => {
   }
 });
 
+router.post('/:id/reset-password', requireRoles('owner', 'admin'), async (req, res) => {
+  const newPassword = req.body?.newPassword;
+  if (typeof newPassword !== 'string' || newPassword.length < 8 || newPassword.length > 128) {
+    return res.status(400).json({ error: 'New password must be between 8 and 128 characters.' });
+  }
+  if (req.params.id === req.user.id) {
+    return res.status(400).json({ error: 'Use the Security section to change your own password after confirming your current password.' });
+  }
+  try {
+    const target = await query(
+      'SELECT id,role,password_hash FROM users WHERE id=$1 AND tenant_id=$2',
+      [req.params.id, req.tenantId]
+    );
+    if (!target.rows.length) return res.status(404).json({ error: 'User not found.' });
+    if (target.rows[0].role === 'owner' && req.user.role !== 'owner') {
+      return res.status(403).json({ error: 'Only an Owner can reset another Owner password.' });
+    }
+    if (await bcrypt.compare(newPassword, target.rows[0].password_hash)) {
+      return res.status(400).json({ error: 'Choose a new password different from the current password.' });
+    }
+    const passwordHash = await bcrypt.hash(newPassword, 12);
+    const updated = await query(
+      'UPDATE users SET password_hash=$1,auth_version=auth_version+1,updated_at=NOW() WHERE id=$2 AND tenant_id=$3 RETURNING id,name,role',
+      [passwordHash, req.params.id, req.tenantId]
+    );
+    if (!updated.rows.length) return res.status(404).json({ error: 'User not found.' });
+    try {
+      await audit({
+        tenantId: req.tenantId, userId: req.user.id, action: 'user.password_reset',
+        entityType: 'user', entityId: req.params.id,
+        metadata: { targetRole: updated.rows[0].role }, ipAddress: req.ip
+      });
+    } catch (auditErr) { console.error('[Reset User Password Audit Error]', auditErr); }
+    return res.json({ message: 'Password reset. Share the temporary password through a trusted channel.' });
+  } catch (err) {
+    console.error('[Reset User Password Error]', err);
+    return res.status(500).json({ error: 'Failed to reset password.' });
+  }
+});
+
 router.delete('/:id', requireRoles('owner', 'admin'), async (req, res) => {
   if (req.params.id === req.user.id) return res.status(400).json({ error: 'You cannot remove your own access' });
   try {
