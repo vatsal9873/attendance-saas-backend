@@ -180,7 +180,7 @@ function evaluateDayAttendance(shift,punches,dateStr,calendar={},attendanceRules
     status='Incomplete / Missing Punch';
   }else if(absentThreshold>0&&effectiveMinutes<absentThreshold){
     status='Absent';
-  }else if(halfDayThreshold>0&&effectiveMinutes<halfDayThreshold){
+  }else if(dayRule.isHalfDay===true||(halfDayThreshold>0&&effectiveMinutes<halfDayThreshold)){
     status='Half Day';
   }else if(lateMinutes>0&&earlyLeaveMinutes>0){
     status='Late + Early Leave';
