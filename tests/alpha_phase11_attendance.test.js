@@ -20,7 +20,8 @@ const deviceServiceSource = fs.readFileSync(path.join(__dirname, '..', 'server',
     { punch_time:'2026-09-16T22:30:00+05:30', punch_type:'in' },
     { punch_time:'2026-09-17T05:45:00+05:30', punch_type:'out' },
   ], '2026-09-17');
-  assert.strictEqual(overnight.status, 'Late');
+  // The employee is late at arrival and leaves 15 minutes before shift end, beyond the 10-minute grace.
+  assert.strictEqual(overnight.status, 'Late + Early Leave');
   assert.strictEqual(overnight.effectiveMinutes, 435);
   assert.strictEqual(overnight.overtimeMinutes, 0);
 
