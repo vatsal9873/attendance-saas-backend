@@ -469,7 +469,45 @@ function fillProfileForm(data){
   }
 }
 
-async function bulkEditStatus(){const ids=[...document.querySelectorAll('.employee-check:checked')].map(x=>x.dataset.id);if(!ids.length)return UI.toast('Select at least one employee.','error');const status=prompt('Set status to Active, Inactive, or Resigned:','Active');if(!['Active','Inactive','Resigned'].includes(status))return UI.toast('Choose Active, Inactive, or Resigned.','error');if(!confirm(`Update ${ids.length} employee(s) to ${status}?`))return;const btn=document.getElementById('bulk-status-btn');UI.setBusy(btn,true,'Updating…');try{await Promise.all(ids.map(id=>Api.put(`/api/v1/employees/${id}`,{status})));UI.toast(`${ids.length} employee(s) updated.`);await load(document.getElementById('search-input').value,document.getElementById('status-filter').value);}catch(err){UI.toast(err.message,'error');}finally{UI.setBusy(btn,false);}}
+async function bulkEditStatus(){
+  const ids=[...document.querySelectorAll('.employee-check:checked')].map(x=>x.dataset.id);
+  if(!ids.length)return UI.toast('Select at least one employee.','error');
+  document.getElementById('bulk-status-modal')?.remove();
+  const overlay=document.createElement('div');
+  overlay.id='bulk-status-modal';
+  overlay.className='fixed inset-0 z-[100] bg-slate-950/50 flex items-center justify-center p-4';
+  const panel=document.createElement('form');
+  panel.className='w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl';
+  const heading=document.createElement('h2');heading.className='text-lg font-bold text-slate-900';heading.textContent='Bulk edit employee status';
+  const help=document.createElement('p');help.className='mt-2 text-sm text-slate-600';help.textContent='Choose the status for '+ids.length+' selected employee(s).';
+  const label=document.createElement('label');label.className='mt-4 block text-sm font-medium text-slate-700';label.textContent='New status';
+  const select=document.createElement('select');select.name='status';select.required=true;select.className='mt-2 h-11 w-full rounded-lg border border-slate-300 px-3 text-sm';
+  for(const status of ['Active','Inactive','Resigned']){const option=document.createElement('option');option.value=status;option.textContent=status;select.append(option);}
+  const actions=document.createElement('div');actions.className='mt-5 flex justify-end gap-2';
+  const cancel=document.createElement('button');cancel.type='button';cancel.className='h-10 rounded-lg border border-slate-300 px-4 text-sm';cancel.textContent='Cancel';
+  const submit=document.createElement('button');submit.type='submit';submit.className='h-10 rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white';submit.textContent='Update status';
+  cancel.addEventListener('click',()=>overlay.remove());
+  actions.append(cancel,submit);label.append(select);panel.append(heading,help,label,actions);overlay.append(panel);
+  overlay.addEventListener('click',event=>{if(event.target===overlay)overlay.remove();});
+  document.body.append(overlay);
+  select.focus();
+  panel.addEventListener('submit',async event=>{
+    event.preventDefault();
+    const status=select.value;
+    if(!['Active','Inactive','Resigned'].includes(status))return UI.toast('Select a valid employee status.','error');
+    if(!confirm('Update '+ids.length+' employee(s) to '+status+'?'))return;
+    const btn=document.getElementById('bulk-status-btn');UI.setBusy(submit,true,'Updating…');if(btn)btn.disabled=true;
+    try{
+      const results=await Promise.allSettled(ids.map(id=>Api.put('/api/v1/employees/'+encodeURIComponent(id),{status})));
+      const failed=results.filter(item=>item.status==='rejected');
+      if(failed.length)UI.toast((ids.length-failed.length)+' employee(s) updated; '+failed.length+' failed. Check permissions and retry failed rows.','error');
+      else UI.toast(ids.length+' employee(s) updated.');
+      overlay.remove();
+      await load(document.getElementById('search-input')?.value||'',document.getElementById('status-filter')?.value||'All');
+    }catch(err){UI.toast(err.message,'error');}
+    finally{UI.setBusy(submit,false);if(btn)btn.disabled=false;}
+  });
+}
 async function bulkArchiveEmployees(){const ids=[...document.querySelectorAll('.employee-check:checked')].map(x=>x.dataset.id);if(!ids.length)return UI.toast('Select at least one employee.','error');if(!confirm(`Archive ${ids.length} selected employee(s)? Attendance history will be preserved.`))return;const btn=document.getElementById('bulk-delete-btn');UI.setBusy(btn,true,'Archiving…');try{await Promise.all(ids.map(id=>Api.del(`/api/v1/employees/${id}`)));UI.toast(`${ids.length} employee(s) archived.`);await load(document.getElementById('search-input').value,document.getElementById('status-filter').value);}catch(err){UI.toast(err.message,'error');}finally{UI.setBusy(btn,false);}}
 
 async function assignShift(id, shiftId) { const select=document.querySelector(`select[onchange="assignShift('${id}', this.value)"]`); if(select) select.disabled=true; try { await Api.put(`/api/v1/employees/${id}/shift`, { shiftId: shiftId || null }); UI.toast('Shift updated.'); await load(document.getElementById('search-input')?.value||'',document.getElementById('status-filter')?.value||'All'); } catch (err) { UI.toast(err.message, 'error'); await load(document.getElementById('search-input')?.value||'',document.getElementById('status-filter')?.value||'All'); } finally { if(select) select.disabled=false; } }
