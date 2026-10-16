@@ -234,3 +234,15 @@ html.sf-dark table tr:hover{background-color:#182437!important}
 @media (prefers-reduced-motion:reduce){
   .sf-theme-toggle,html.sf-dark body,html.sf-dark .sf-main{transition:none!important}
 }
+
+
+.sf-mobile-search-btn{display:none}
+@media (max-width:640px){
+  .sf-mobile-search-btn{display:inline-flex;flex:0 0 auto}
+  .sf-search.sf-search-open{
+    display:flex;position:fixed;top:70px;left:12px;right:12px;width:auto;max-width:none;min-width:0;
+    z-index:80;background:#fff;border-color:#cbd5e1;box-shadow:0 12px 32px rgba(15,23,42,.18)
+  }
+  .sf-search.sf-search-open input{min-width:0}
+  html.sf-dark .sf-search.sf-search-open{background:#111c2f;border-color:#475569}
+}
