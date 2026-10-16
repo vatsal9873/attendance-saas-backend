@@ -29,7 +29,7 @@ function fieldHtml(f,val){
 
 async function load(){
   const me=Api.user()||await Api.ensureSession();
-  if(!me||me.role!=='Owner'){
+  if(!me||String(me.role||'').trim().toLowerCase()!=='owner'){
     $('page-content').innerHTML='<div class="bg-white border border-red-200 rounded-2xl p-7"><h1 class="text-xl font-bold">Owner access required</h1><p class="text-sm text-slate-500 mt-2">Company rules can only be changed by the Owner.</p></div>';
     return;
   }
