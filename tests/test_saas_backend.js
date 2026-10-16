@@ -295,6 +295,43 @@ async function runTests() {
   assert(prematureRun.status===400,'Payroll cannot be finalized before the selected month ends');
 
 
+  console.log('\\n[Test Step 8] Device, branch and password reset regressions');
+  const noSerial=await api('/api/v1/devices',{method:'POST',headers:{Authorization:'Bearer '+globex.token},body:{name:'QA terminal without serial',location:'QA lab',type:'Fingerprint'}});
+  assert(noSerial.status===400,'Device registration requires an explicit hardware serial');
+  const qaSerial='QA-'+Date.now().toString().slice(-8);
+  const addedDevice=await api('/api/v1/devices',{method:'POST',headers:{Authorization:'Bearer '+globex.token},body:{name:'QA terminal',location:'QA lab',type:'Fingerprint',serialNumber:qaSerial}});
+  assert(addedDevice.status===201&&addedDevice.data.device.status==='offline','New devices start offline until a heartbeat is observed');
+  const duplicateDevice=await api('/api/v1/devices',{method:'POST',headers:{Authorization:'Bearer '+globex.token},body:{name:'Duplicate QA terminal',location:'QA lab',type:'Fingerprint',serialNumber:qaSerial.toLowerCase()}});
+  assert(duplicateDevice.status===409,'Device serial uniqueness is case-insensitive within an organization');
+  const deviceId=addedDevice.data.device.id, originalApiKey=addedDevice.data.apiKey;
+  const onlineDevice=await api('/api/v1/devices/'+deviceId,{method:'PUT',headers:{Authorization:'Bearer '+globex.token},body:{status:'online'}});
+  assert(onlineDevice.status===200,'Device can be marked online');
+  const devicesAfterOnline=await api('/api/v1/devices',{headers:{Authorization:'Bearer '+globex.token}});
+  assert(devicesAfterOnline.status===200&&devicesAfterOnline.data.devices.some(d=>d.id===deviceId&&d.status==='online'),'Online state survives device-list status calculation');
+  const rotated=await api('/api/v1/devices/'+deviceId+'/rotate-key',{method:'POST',headers:{Authorization:'Bearer '+globex.token},body:{apiKey:'client supplied value must be ignored'}});
+  assert(rotated.status===200&&rotated.data.apiKey!==originalApiKey,'API key rotation generates a new server-owned key');
+  const oldDeviceKey=await api('/api/v1/devices/punch',{method:'POST',headers:{'X-Device-Serial':qaSerial,'X-Device-Key':originalApiKey},body:{biometricPin:'1001'}});
+  assert(oldDeviceKey.status===401,'Old device API key is invalidated after rotation');
+
+  const branchCode='QA-'+Date.now().toString().slice(-8);
+  const branchCreated=await api('/api/v1/branches',{method:'POST',headers:{Authorization:'Bearer '+globex.token},body:{name:'Temporary QA branch '+branchCode,code:branchCode}});
+  assert(branchCreated.status===201,'Test branch can be created');
+  const branchDeleted=await api('/api/v1/branches/'+branchCreated.data.branch.id,{method:'DELETE',headers:{Authorization:'Bearer '+globex.token}});
+  assert(branchDeleted.status===204,'Unassigned branch can be deleted');
+
+  const teamCreated=await api('/api/v1/users',{method:'POST',headers:{Authorization:'Bearer '+globex.token},body:{name:'QA Password Test',email:'qa-password-'+Date.now()+'@example.test',password:'InitialQaPass2026!',role:'Manager',title:'Regression test'}});
+  assert(teamCreated.status===201,'Owner can create a temporary QA login');
+  const teamId=teamCreated.data.user.id;
+  const teamReset=await api('/api/v1/users/'+teamId+'/reset-password',{method:'POST',headers:{Authorization:'Bearer '+globex.token},body:{newPassword:'ResetQaPass2026!'}});
+  assert(teamReset.status===200,'Owner/admin password reset endpoint succeeds for another user');
+  const teamLogin=await api('/api/v1/auth/login',{method:'POST',body:{email:teamCreated.data.user.email,password:'ResetQaPass2026!'}});
+  assert(teamLogin.status===200,'Reset user can sign in with the new password');
+
+  const ownerReset=await api('/api/v1/saas/tenants/'+globex.user.tenantId+'/reset-owner-password',{method:'POST',headers:{Authorization:'Bearer '+superAdmin.token},body:{ownerUserId:globex.user.id}});
+  assert(ownerReset.status===200&&typeof ownerReset.data.temporaryPassword==='string','SuperAdmin can issue a temporary password for a locked-out owner');
+  const ownerRelogin=await api('/api/v1/auth/login',{method:'POST',body:{email:'sarah@globex.demo',password:ownerReset.data.temporaryPassword}});
+  assert(ownerRelogin.status===200,'Owner can log in with the issued recovery password');
+
   console.log('\n[Test Step 7] Subscription lifecycle enforcement');
   await query("UPDATE subscriptions SET current_period_end = NOW() - INTERVAL '1 day' WHERE tenant_id = $1", [acme.user.tenantId]);
   const expiredTenantAccess = await api('/api/v1/employees', {
@@ -304,43 +341,6 @@ async function runTests() {
   assert(expiredTenantAccess.data?.code === 'SUBSCRIPTION_INACTIVE', 'Expired subscription returns a stable lifecycle error code');
 
   console.log('\n========================================================');
-
-  console.log('\\n[Test Step 8] Device, branch and password reset regressions');
-  const noSerial=await api('/api/v1/devices',{method:'POST',headers:{Authorization:'Bearer '+acme.token},body:{name:'QA terminal without serial',location:'QA lab',type:'Fingerprint'}});
-  assert(noSerial.status===400,'Device registration requires an explicit hardware serial');
-  const qaSerial='QA-'+Date.now().toString().slice(-8);
-  const addedDevice=await api('/api/v1/devices',{method:'POST',headers:{Authorization:'Bearer '+acme.token},body:{name:'QA terminal',location:'QA lab',type:'Fingerprint',serialNumber:qaSerial}});
-  assert(addedDevice.status===201&&addedDevice.data.device.status==='offline','New devices start offline until a heartbeat is observed');
-  const duplicateDevice=await api('/api/v1/devices',{method:'POST',headers:{Authorization:'Bearer '+acme.token},body:{name:'Duplicate QA terminal',location:'QA lab',type:'Fingerprint',serialNumber:qaSerial.toLowerCase()}});
-  assert(duplicateDevice.status===409,'Device serial uniqueness is case-insensitive within an organization');
-  const deviceId=addedDevice.data.device.id, originalApiKey=addedDevice.data.apiKey;
-  const onlineDevice=await api('/api/v1/devices/'+deviceId,{method:'PUT',headers:{Authorization:'Bearer '+acme.token},body:{status:'online'}});
-  assert(onlineDevice.status===200,'Device can be marked online');
-  const devicesAfterOnline=await api('/api/v1/devices',{headers:{Authorization:'Bearer '+acme.token}});
-  assert(devicesAfterOnline.status===200&&devicesAfterOnline.data.devices.some(d=>d.id===deviceId&&d.status==='online'),'Online state survives device-list status calculation');
-  const rotated=await api('/api/v1/devices/'+deviceId+'/rotate-key',{method:'POST',headers:{Authorization:'Bearer '+acme.token},body:{apiKey:'client supplied value must be ignored'}});
-  assert(rotated.status===200&&rotated.data.apiKey!==originalApiKey,'API key rotation generates a new server-owned key');
-  const oldDeviceKey=await api('/api/v1/devices/punch',{method:'POST',headers:{'X-Device-Serial':qaSerial,'X-Device-Key':originalApiKey},body:{biometricPin:'1001'}});
-  assert(oldDeviceKey.status===401,'Old device API key is invalidated after rotation');
-
-  const branchCode='QA-'+Date.now().toString().slice(-8);
-  const branchCreated=await api('/api/v1/branches',{method:'POST',headers:{Authorization:'Bearer '+acme.token},body:{name:'Temporary QA branch '+branchCode,code:branchCode}});
-  assert(branchCreated.status===201,'Test branch can be created');
-  const branchDeleted=await api('/api/v1/branches/'+branchCreated.data.branch.id,{method:'DELETE',headers:{Authorization:'Bearer '+acme.token}});
-  assert(branchDeleted.status===204,'Unassigned branch can be deleted');
-
-  const teamCreated=await api('/api/v1/users',{method:'POST',headers:{Authorization:'Bearer '+acme.token},body:{name:'QA Password Test',email:'qa-password-'+Date.now()+'@example.test',password:'InitialQaPass2026!',role:'Manager',title:'Regression test'}});
-  assert(teamCreated.status===201,'Owner can create a temporary QA login');
-  const teamId=teamCreated.data.user.id;
-  const teamReset=await api('/api/v1/users/'+teamId+'/reset-password',{method:'POST',headers:{Authorization:'Bearer '+acme.token},body:{newPassword:'ResetQaPass2026!'}});
-  assert(teamReset.status===200,'Owner/admin password reset endpoint succeeds for another user');
-  const teamLogin=await api('/api/v1/auth/login',{method:'POST',body:{email:teamCreated.data.user.email,password:'ResetQaPass2026!'}});
-  assert(teamLogin.status===200,'Reset user can sign in with the new password');
-
-  const ownerReset=await api('/api/v1/saas/tenants/'+acme.user.tenantId+'/reset-owner-password',{method:'POST',headers:{Authorization:'Bearer '+superAdmin.token},body:{ownerUserId:acme.user.id}});
-  assert(ownerReset.status===200&&typeof ownerReset.data.temporaryPassword==='string','SuperAdmin can issue a temporary password for a locked-out owner');
-  const ownerRelogin=await api('/api/v1/auth/login',{method:'POST',body:{email:'elena@staffivo.demo',password:ownerReset.data.temporaryPassword}});
-  assert(ownerRelogin.status===200,'Owner can log in with the issued recovery password');
 
   console.log(' SAFE SAAS BACKEND VERIFICATION SUITE PASSED');
   console.log('========================================================');
