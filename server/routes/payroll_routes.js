@@ -184,13 +184,15 @@ router.get('/',async(req,res)=>{
 
 router.put('/approve',requireRoles('owner','admin'),async(req,res)=>{
   const{month,employeeIds,status}=req.body||{};
-  if(!/^\d{4}-\d{2}$/.test(String(month||''))||!Array.isArray(employeeIds)||!employeeIds.length)return res.status(400).json({error:'month and a non-empty employeeIds array are required'});
+  if(!Array.isArray(employeeIds)||!employeeIds.length||employeeIds.length>500)return res.status(400).json({error:'Provide between 1 and 500 employee IDs.'});
+  try{monthRange(String(month||''))}catch{return res.status(400).json({error:'Invalid payroll month.'})}
   if(!['Ready','Pending'].includes(status))return res.status(400).json({error:'status must be "Ready" or "Pending"'});
   if(employeeIds.some(id=>!isUuid(id))||new Set(employeeIds).size!==employeeIds.length)return res.status(400).json({error:'employeeIds must be valid and unique UUIDs.'});
-  const lock=await query('SELECT status FROM payroll_runs WHERE tenant_id=$1 AND period_month=$2',[req.tenantId,month]);if(lock.rows[0]?.status==='Finalized')return res.status(409).json({error:'Payroll is finalized and locked.'});
   let client;
   try{
     client=await getClient();await client.query('BEGIN');await client.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE',[req.tenantId]);
+     const lockedRun=await client.query('SELECT status FROM payroll_runs WHERE tenant_id=$1 AND period_month=$2 FOR UPDATE',[req.tenantId,month]);
+     if(lockedRun.rows[0]?.status==='Finalized'){await client.query('ROLLBACK');return res.status(409).json({error:'Payroll is finalized and locked.'})}
     const placeholders = employeeIds.map((_, i) => "$" + (i + 2)).join(",");
     const valid=await client.query(`SELECT id FROM employees WHERE tenant_id=$1 AND status='Active' AND id IN (${placeholders}) FOR UPDATE`,[req.tenantId,...employeeIds]);
     if(valid.rows.length!==employeeIds.length){await client.query('ROLLBACK');return res.status(400).json({error:'One or more employees are invalid for this organization.'})}
