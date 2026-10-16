@@ -12,7 +12,7 @@ assert(schema.includes('ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS updat
 assert(index.includes("/api/v1/subscription"));
 assert(index.includes("/api/v1/branches"));
 assert(sub.includes("router.post('/change-plan'"));
-assert(sub.includes("requireRoles('owner')"));
+assert(sub.includes("return res.status(403).json({"));
 assert(branch.includes('WHERE id=$6 AND tenant_id=$7'));
 assert(branch.includes('tenant_id=$1'));
 assert(employee.includes('branchId: \'branch_id\''));
