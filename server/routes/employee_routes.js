@@ -1,5 +1,5 @@
 const express = require('express');
-const { query } = require('../config/database');
+const { query, getClient } = require('../config/database');
 const { verifyToken, requireRoles } = require('../middleware/auth');
 const { tenantContext } = require('../middleware/tenant_context');
 const { checkEmployeeQuota } = require('../middleware/quota_guard');
@@ -551,6 +551,106 @@ router.put('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) =
     if (err.code === '22P02') return res.status(400).json({ error: 'One of the selected employee fields has an invalid ID format.' });
     console.error('[Update Employee Error]', err);
     res.status(500).json({ error: 'Failed to update employee.', code: 'EMPLOYEE_UPDATE_FAILED' });
+  }
+});
+
+router.delete('/:id/permanent', requireRoles('owner', 'admin'), async (req, res) => {
+  let client;
+  let transactionOpen = false;
+  try {
+    client = await getClient();
+    await client.query('BEGIN');
+    transactionOpen = true;
+
+    const current = await client.query(
+      'SELECT id, name, emp_code, status FROM employees WHERE id=$1 AND tenant_id=$2 FOR UPDATE',
+      [req.params.id, req.tenantId]
+    );
+    if (!current.rows.length) {
+      await client.query('ROLLBACK');
+      transactionOpen = false;
+      return res.status(404).json({ error: 'Employee not found in this organization.' });
+    }
+
+    const employee = current.rows[0];
+    // Keep deletion auditable and measure the employee-linked rows that will be removed.
+    // Table names come from this fixed list, never from request data.
+    const linkedTables = [
+      { key: 'punchLogs', table: 'punch_logs', tenantScoped: true },
+      { key: 'attendanceRecords', table: 'daily_attendance', tenantScoped: true },
+      { key: 'leaveRequests', table: 'leave_requests', tenantScoped: true },
+      { key: 'payrollApprovals', table: 'payroll_approvals', tenantScoped: true },
+      { key: 'salaryAdvances', table: 'salary_advances', tenantScoped: true },
+      { key: 'overtimeApprovals', table: 'overtime_approvals', tenantScoped: true },
+      { key: 'breakRecords', table: 'attendance_breaks', tenantScoped: true },
+      { key: 'leavePolicyAssignments', table: 'leave_policy_assignments', tenantScoped: true },
+      { key: 'leaveBalances', table: 'leave_balances', tenantScoped: true },
+      { key: 'employeeDocuments', table: 'employee_documents', tenantScoped: true },
+      { key: 'employeeStatusHistory', table: 'employee_status_history', tenantScoped: true },
+      { key: 'employeeProfile', table: 'employee_profiles', tenantScoped: false },
+      { key: 'employeePrivateData', table: 'employee_private_data', tenantScoped: false },
+    ];
+    const deletedRecords = {};
+    for (const item of linkedTables) {
+      const sql = item.tenantScoped
+        ? 'SELECT COUNT(*)::int AS total FROM ' + item.table + ' WHERE employee_id=$1 AND tenant_id=$2'
+        : 'SELECT COUNT(*)::int AS total FROM ' + item.table + ' WHERE employee_id=$1';
+      const params = item.tenantScoped ? [employee.id, req.tenantId] : [employee.id];
+      const count = await client.query(sql, params);
+      deletedRecords[item.key] = Number(count.rows[0]?.total || 0);
+    }
+
+    await client.query(
+      'INSERT INTO audit_logs (tenant_id, user_id, action, entity_type, entity_id, metadata, ip_address) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+      [
+        req.tenantId,
+        req.user.id,
+        'employee.permanently_deleted',
+        'employee',
+        employee.id,
+        JSON.stringify({
+          employeeName: employee.name,
+          employeeCode: employee.emp_code,
+          previousStatus: employee.status,
+          deletedRecords,
+        }),
+        typeof req.ip === 'string' ? req.ip.slice(0, 45) : null,
+      ]
+    );
+
+    // Employee foreign keys are configured with ON DELETE CASCADE. The audit event
+    // remains because audit_logs intentionally has no foreign key to employees.
+    const deleted = await client.query(
+      'DELETE FROM employees WHERE id=$1 AND tenant_id=$2 RETURNING id',
+      [employee.id, req.tenantId]
+    );
+    if (!deleted.rows.length) {
+      await client.query('ROLLBACK');
+      transactionOpen = false;
+      return res.status(404).json({ error: 'Employee not found in this organization.' });
+    }
+
+    await client.query('COMMIT');
+    transactionOpen = false;
+    return res.json({
+      message: 'Employee permanently deleted. Employee-linked attendance, leave, payroll approvals, advances, documents, and profile records were removed.',
+      employee: { id: employee.id, name: employee.name, empCode: employee.emp_code },
+      deletedRecords,
+    });
+  } catch (err) {
+    if (client && transactionOpen) {
+      try { await client.query('ROLLBACK'); } catch {}
+    }
+    if (err.code === '23503') {
+      return res.status(409).json({
+        error: 'This employee has linked records that prevent permanent deletion. Archive the employee to preserve business history.',
+      });
+    }
+    if (err.code === '22P02') return res.status(400).json({ error: 'Invalid employee ID.' });
+    console.error('[Permanent Employee Delete Error]', err);
+    return res.status(500).json({ error: 'Failed to permanently delete employee.' });
+  } finally {
+    if (client) client.release();
   }
 });
 
