@@ -81,6 +81,24 @@ function renderShell(user = null) {
     </main>`;
 
   document.getElementById('mobile-menu-btn')?.addEventListener('click', () => document.getElementById('mobile-nav')?.classList.toggle('hidden'));
+  const themeToggle = document.getElementById('theme-toggle');
+  const themeIcon = document.getElementById('theme-toggle-icon');
+  const applyTheme = (dark) => {
+    document.documentElement.classList.toggle('sf-dark', dark);
+    if (themeIcon) themeIcon.textContent = dark ? 'light_mode' : 'dark_mode';
+    if (themeToggle) {
+      themeToggle.setAttribute('aria-label', dark ? 'Switch to light mode' : 'Switch to dark mode');
+      themeToggle.setAttribute('aria-pressed', String(dark));
+    }
+  };
+  let savedTheme = 'light';
+  try { savedTheme = localStorage.getItem('salarysathi-theme') || 'light'; } catch {}
+  applyTheme(savedTheme === 'dark');
+  themeToggle?.addEventListener('click', () => {
+    const dark = !document.documentElement.classList.contains('sf-dark');
+    applyTheme(dark);
+    try { localStorage.setItem('salarysathi-theme', dark ? 'dark' : 'light'); } catch {}
+  });
 
   const notificationsBtn = document.getElementById('notifications-btn');
   const notificationsPanel = document.getElementById('notifications-panel');
