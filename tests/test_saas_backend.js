@@ -266,7 +266,7 @@ async function runTests() {
   assert(payrollPreview.data.rows.length === 2, 'Payroll preview contains both active Acme employees');
   const tejasPayroll = payrollPreview.data.rows.find(r => r.employeeId === tejas.id);
   assert(tejasPayroll && tejasPayroll.daysLeave >= 2, 'Payroll recognizes approved paid leave');
-  assert(Number(tejasPayroll.deductions) >= 0 && Number(tejasPayroll.finalSalary) >= 0, 'Payroll produces non-negative salary values');
+  assert(Number(tejasPayroll.totalDeductions) >= 0 && Number(tejasPayroll.finalSalary) >= 0, 'Payroll produces non-negative salary values');
 
   const payrollApprove = await api('/api/v1/payroll/approve', {
     method: 'PUT',
