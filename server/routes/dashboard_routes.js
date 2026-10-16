@@ -64,11 +64,16 @@ function calculateAttendanceOverview(records, activeBreakCount = 0, now = new Da
     if (isAbsent) overview.absent += 1;
     if (status === 'Half Day' || record.is_half_day) overview.halfDay += 1;
     if (Number(record.late_minutes || 0) > 0 || status === 'Late' || status === 'Late + Early Leave') overview.lateComers += 1;
-    if (Number(record.early_leave_minutes || 0) > 0 || status === 'Early Leave' || status === 'Late + Early Leave') overview.earlyLeaving += 1;
-    if (onLeave) overview.onLeave += 1;
-
     const workDate = workDateString(record.work_date);
     const endInstant = scheduledEndInstant(workDate, record.schedule);
+    let checkedOutEarly = false;
+    if (record.last_out && endInstant && !record.is_weekly_off && !record.is_holiday) {
+      const checkout = new Date(record.last_out);
+      checkedOutEarly = !Number.isNaN(checkout.getTime()) && checkout < endInstant;
+    }
+    if (Number(record.early_leave_minutes || 0) > 0 || status === 'Early Leave' || status === 'Late + Early Leave' || checkedOutEarly) overview.earlyLeaving += 1;
+    if (onLeave) overview.onLeave += 1;
+
     if (hasPunch && !record.last_out && endInstant) {
       const nowDate = now instanceof Date ? now : new Date(now);
       if (!Number.isNaN(nowDate.getTime()) && nowDate >= endInstant) overview.missPunch += 1;
