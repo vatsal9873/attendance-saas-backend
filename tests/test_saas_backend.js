@@ -320,8 +320,12 @@ async function runTests() {
   const branchCode='QA-'+Date.now().toString().slice(-8);
   const branchCreated=await api('/api/v1/branches',{method:'POST',headers:{Authorization:'Bearer '+globex.token},body:{name:'Temporary QA branch '+branchCode,code:branchCode}});
   assert(branchCreated.status===201,'Test branch can be created');
+  const branchHoliday=await query("INSERT INTO company_holidays(tenant_id,holiday_date,name,paid,overtime_enabled,branch_id) VALUES($1,$2::date,$3,TRUE,TRUE,$4) RETURNING id",[globex.user.tenantId,'2026-12-25','QA branch reference '+branchCode,branchCreated.data.branch.id]);
+  const blockedBranchDelete=await api('/api/v1/branches/'+branchCreated.data.branch.id,{method:'DELETE',headers:{Authorization:'Bearer '+globex.token}});
+  assert(blockedBranchDelete.status===409,'Branch deletion is blocked while a branch-specific holiday references it');
+  await query('DELETE FROM company_holidays WHERE tenant_id=$1 AND id=$2',[globex.user.tenantId,branchHoliday.rows[0].id]);
   const branchDeleted=await api('/api/v1/branches/'+branchCreated.data.branch.id,{method:'DELETE',headers:{Authorization:'Bearer '+globex.token}});
-  assert(branchDeleted.status===204,'Unassigned branch can be deleted');
+  assert(branchDeleted.status===204,'Unreferenced branch can be deleted');
 
   const teamCreated=await api('/api/v1/users',{method:'POST',headers:{Authorization:'Bearer '+globex.token},body:{name:'QA Password Test',email:'qa-password-'+Date.now()+'@example.test',password:'InitialQaPass2026!',role:'Manager',title:'Regression test'}});
   assert(teamCreated.status===201,'Owner can create a temporary QA login');
