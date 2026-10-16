@@ -469,7 +469,22 @@ function fillProfileForm(data){
   }
 }
 
-async function bulkEditStatus(){const ids=[...document.querySelectorAll('.employee-check:checked')].map(x=>x.dataset.id);if(!ids.length)return UI.toast('Select at least one employee.','error');const status=prompt('Set status to Active, Inactive, or Resigned:','Active');if(!['Active','Inactive','Resigned'].includes(status))return UI.toast('Choose Active, Inactive, or Resigned.','error');if(!confirm(`Update ${ids.length} employee(s) to ${status}?`))return;const btn=document.getElementById('bulk-status-btn');UI.setBusy(btn,true,'Updating…');try{await Promise.all(ids.map(id=>Api.put(`/api/v1/employees/${id}`,{status})));UI.toast(`${ids.length} employee(s) updated.`);await load(document.getElementById('search-input').value,document.getElementById('status-filter').value);}catch(err){UI.toast(err.message,'error');}finally{UI.setBusy(btn,false);}}
+async function bulkEditStatus(){
+ const ids=[...document.querySelectorAll('.employee-check:checked')].map(x=>x.dataset.id);
+ if(!ids.length)return UI.toast('Select at least one employee.','error');
+ const prior=document.getElementById('bulk-status-modal');if(prior)prior.remove();
+ const overlay=document.createElement('div');overlay.id='bulk-status-modal';overlay.className='fixed inset-0 z-[70] bg-slate-950/50 flex items-center justify-center p-4';
+ overlay.innerHTML='<div class="w-full max-w-sm rounded-xl bg-white p-5 shadow-xl"><h2 class="text-lg font-semibold mb-1">Bulk edit status</h2><p class="text-sm text-slate-500 mb-4">Choose a status for '+ids.length+' selected employee(s).</p><label class="block text-sm font-medium mb-1" for="bulk-status-select">New status</label><select id="bulk-status-select" class="w-full h-10 px-3 border rounded-lg text-sm"><option value="Active">Active</option><option value="Inactive">Inactive</option><option value="Resigned">Resigned</option></select><div class="flex justify-end gap-2 mt-5"><button type="button" id="bulk-status-cancel" class="h-10 px-4 border rounded-lg text-sm">Cancel</button><button type="button" id="bulk-status-apply" class="h-10 px-4 bg-indigo-600 text-white rounded-lg text-sm font-medium">Apply status</button></div></div>';
+ document.body.appendChild(overlay);
+ document.getElementById('bulk-status-cancel').onclick=()=>overlay.remove();
+ document.getElementById('bulk-status-apply').onclick=async()=>{
+   const status=document.getElementById('bulk-status-select').value;
+   if(!confirm('Update '+ids.length+' employee(s) to '+status+'?'))return;
+   const btn=document.getElementById('bulk-status-apply');UI.setBusy(btn,true,'Updating…');
+   try{await Promise.all(ids.map(id=>Api.put('/api/v1/employees/'+id,{status})));overlay.remove();UI.toast(ids.length+' employee(s) updated.');await load(document.getElementById('search-input').value,document.getElementById('status-filter').value);}
+   catch(err){UI.toast(err.message,'error');}finally{if(document.body.contains(btn))UI.setBusy(btn,false);}
+ };
+}
 async function bulkArchiveEmployees(){const ids=[...document.querySelectorAll('.employee-check:checked')].map(x=>x.dataset.id);if(!ids.length)return UI.toast('Select at least one employee.','error');if(!confirm(`Archive ${ids.length} selected employee(s)? Attendance history will be preserved.`))return;const btn=document.getElementById('bulk-delete-btn');UI.setBusy(btn,true,'Archiving…');try{await Promise.all(ids.map(id=>Api.del(`/api/v1/employees/${id}`)));UI.toast(`${ids.length} employee(s) archived.`);await load(document.getElementById('search-input').value,document.getElementById('status-filter').value);}catch(err){UI.toast(err.message,'error');}finally{UI.setBusy(btn,false);}}
 
 async function assignShift(id, shiftId) { const select=document.querySelector(`select[onchange="assignShift('${id}', this.value)"]`); if(select) select.disabled=true; try { await Api.put(`/api/v1/employees/${id}/shift`, { shiftId: shiftId || null }); UI.toast('Shift updated.'); await load(document.getElementById('search-input')?.value||'',document.getElementById('status-filter')?.value||'All'); } catch (err) { UI.toast(err.message, 'error'); await load(document.getElementById('search-input')?.value||'',document.getElementById('status-filter')?.value||'All'); } finally { if(select) select.disabled=false; } }
