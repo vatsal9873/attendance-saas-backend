@@ -96,6 +96,9 @@ jobs:
       - name: Phase 19 attendance status calculation regression
         run: npm run test:phase19
 
+      - name: Payroll critical formula and UI syntax regression
+        run: npm run test:payroll
+
       - name: SaaS isolated regression
         id: saas
         shell: bash
