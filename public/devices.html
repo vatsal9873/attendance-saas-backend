@@ -35,7 +35,7 @@ async function load() {
       </div>
       <p class="text-xs text-slate-500 mb-1">${esc(d.location)}</p>
       <p class="text-xs text-slate-400 mb-3">${esc(d.type)} · ${esc(d.serial)}</p>
-      <p class="text-sm text-slate-600 mb-3">Today's throughput: <span class="font-semibold text-slate-900">${d.todaysCheckIns} check-ins</span></p>
+      <p class="text-sm text-slate-600 mb-3">Today's throughput: <span class="font-semibold text-slate-900">${Number(d.todays_check_ins ?? d.todaysCheckIns ?? 0)} check-ins</span></p>
       <div class="flex gap-2">
         <select id="emp-select-${d.id}" onchange="updatePunchButtonLabel('${d.id}', this.value)" class="flex-1 h-9 px-2 border border-slate-300 rounded-lg text-xs">
           ${employeesCache.map(e => `<option value="${e.id}">${esc(e.name)}</option>`).join('')}
@@ -62,12 +62,12 @@ async function load() {
 
     <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">${cards}</div>
 
-    <div id="add-modal" class="hidden fixed inset-0 bg-slate-900/40 flex items-center justify-center z-50">
+    <div id="add-modal" class="hidden fixed inset-0 z-50 overflow-y-auto bg-slate-900/40 p-4 flex items-start sm:items-center justify-center">
       <div class="bg-white rounded-xl p-6 w-full max-w-md">
         <h2 class="text-lg font-semibold text-slate-900 mb-4">Add Device</h2>
         <form id="add-form" class="space-y-3">
           <input required name="name" placeholder="Device name (e.g. Front Door)" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
-          <input required name="location" placeholder="Location / branch" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+          <input required name="serialNumber" maxlength="100" autocomplete="off" placeholder="Device serial number (from device label)" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />\n          <p class="text-xs text-slate-500">Use the serial printed on the physical device. It must be unique within this company.</p>\n          <input required name="location" placeholder="Location / branch" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
           <select required name="type" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm">
             <option value="Fingerprint">Fingerprint</option>
             <option value="Face Recognition">Face Recognition</option>
