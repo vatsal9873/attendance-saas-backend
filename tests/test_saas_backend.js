@@ -335,6 +335,92 @@ async function runTests() {
   const teamLogin=await api('/api/v1/auth/login',{method:'POST',body:{email:teamCreated.data.user.email,password:'ResetQaPass2026!'}});
   assert(teamLogin.status===200,'Reset user can sign in with the new password');
 
+  console.log('\n[Test Step 8.5] Permanent employee deletion safety and cascade audit');
+  const deletionEmployeeRes = await query(
+    "INSERT INTO employees(tenant_id,emp_code,name,department,role,base_salary,status) VALUES($1,$2,$3,$4,$5,$6,'Active') RETURNING id",
+    [acme.user.tenantId, 'DEL-QA-' + Date.now(), 'Permanent Delete QA Employee', 'QA', 'Tester', 25000]
+  );
+  const deletionEmployeeId = deletionEmployeeRes.rows[0].id;
+  await query(
+    "INSERT INTO punch_logs(tenant_id,employee_id,punch_time,punch_type) VALUES($1,$2,$3,'in')",
+    [acme.user.tenantId, deletionEmployeeId, '2026-10-15T09:00:00+05:30']
+  );
+  await query(
+    "INSERT INTO daily_attendance(tenant_id,employee_id,work_date,status,first_in,last_out) VALUES($1,$2,'2026-10-15','Present',$3,$4)",
+    [acme.user.tenantId, deletionEmployeeId, '2026-10-15T09:00:00+05:30', '2026-10-15T18:00:00+05:30']
+  );
+  await query(
+    "INSERT INTO leave_requests(tenant_id,employee_id,leave_type,start_date,end_date,days_count,reason,status) VALUES($1,$2,'Casual Leave','2026-10-20','2026-10-20',1,'QA cascade test','Pending')",
+    [acme.user.tenantId, deletionEmployeeId]
+  );
+  await query(
+    "INSERT INTO payroll_approvals(tenant_id,employee_id,period_month,status) VALUES($1,$2,'2026-10','Pending')",
+    [acme.user.tenantId, deletionEmployeeId]
+  );
+  await query(
+    "INSERT INTO salary_advances(tenant_id,employee_id,original_amount,remaining_balance,monthly_deduction,start_month,status) VALUES($1,$2,1000,1000,100,'2026-10','Active')",
+    [acme.user.tenantId, deletionEmployeeId]
+  );
+  await query(
+    "INSERT INTO overtime_approvals(tenant_id,employee_id,work_date,overtime_minutes,status) VALUES($1,$2,'2026-10-15',60,'Pending')",
+    [acme.user.tenantId, deletionEmployeeId]
+  );
+  await query(
+    "INSERT INTO attendance_breaks(tenant_id,employee_id,work_date,started_at,ended_at) VALUES($1,$2,'2026-10-15','2026-10-15T12:00:00+05:30','2026-10-15T12:30:00+05:30')",
+    [acme.user.tenantId, deletionEmployeeId]
+  );
+  await query(
+    "INSERT INTO employee_documents(tenant_id,employee_id,document_type,original_name,mime_type,size_bytes,encrypted_content,uploaded_by) VALUES($1,$2,'other','qa.txt','text/plain',1,'encrypted-test',$3)",
+    [acme.user.tenantId, deletionEmployeeId, acme.user.id]
+  );
+  await query(
+    "INSERT INTO employee_status_history(tenant_id,employee_id,previous_status,new_status,reason,changed_by) VALUES($1,$2,NULL,'Active','QA deletion fixture',$3)",
+    [acme.user.tenantId, deletionEmployeeId, acme.user.id]
+  );
+
+  const crossTenantPreview = await api('/api/v1/employees/' + deletionEmployeeId + '/permanent-delete-preview', {
+    headers: { Authorization: 'Bearer ' + globex.token }
+  });
+  assert(crossTenantPreview.status === 404, 'Another tenant cannot preview a different tenant employee for deletion');
+  const survivesCrossTenantAttempt = await query('SELECT id FROM employees WHERE tenant_id=$1 AND id=$2', [acme.user.tenantId, deletionEmployeeId]);
+  assert(survivesCrossTenantAttempt.rows.length === 1, 'Cross-tenant deletion preview does not mutate employee data');
+
+  const deletePreview = await api('/api/v1/employees/' + deletionEmployeeId + '/permanent-delete-preview', {
+    headers: { Authorization: 'Bearer ' + acme.token }
+  });
+  assert(deletePreview.status === 200, 'Owner can preview permanent employee deletion impact');
+  assert(deletePreview.data.linkedRecords.punchLogs === 1, 'Deletion preview counts linked punch logs');
+  assert(deletePreview.data.linkedRecords.attendanceRecords === 1, 'Deletion preview counts linked attendance history');
+  assert(deletePreview.data.linkedRecords.leaveRequests === 1, 'Deletion preview counts linked leave requests');
+  assert(deletePreview.data.linkedRecords.payrollApprovals === 1, 'Deletion preview counts linked payroll approvals');
+  assert(deletePreview.data.linkedRecords.salaryAdvances === 1, 'Deletion preview counts linked salary advances');
+  assert(deletePreview.data.linkedRecords.employeeDocuments === 1, 'Deletion preview counts linked employee documents');
+
+  const deletedEmployee = await api('/api/v1/employees/' + deletionEmployeeId + '/permanent', {
+    method: 'DELETE',
+    headers: { Authorization: 'Bearer ' + acme.token }
+  });
+  assert(deletedEmployee.status === 200, 'Owner can permanently delete a selected employee');
+  assert(deletedEmployee.data.deletedRecords.attendanceRecords === 1, 'Deletion response reports the linked attendance records removed');
+  const employeeAfterDelete = await query('SELECT id FROM employees WHERE tenant_id=$1 AND id=$2', [acme.user.tenantId, deletionEmployeeId]);
+  assert(employeeAfterDelete.rows.length === 0, 'Permanent deletion removes the employee row');
+  const cascadedRows = await query(
+    "SELECT (SELECT COUNT(*)::int FROM punch_logs WHERE tenant_id=$1 AND employee_id=$2) AS punches, " +
+    "(SELECT COUNT(*)::int FROM daily_attendance WHERE tenant_id=$1 AND employee_id=$2) AS attendance, " +
+    "(SELECT COUNT(*)::int FROM leave_requests WHERE tenant_id=$1 AND employee_id=$2) AS leaves, " +
+    "(SELECT COUNT(*)::int FROM payroll_approvals WHERE tenant_id=$1 AND employee_id=$2) AS payroll, " +
+    "(SELECT COUNT(*)::int FROM salary_advances WHERE tenant_id=$1 AND employee_id=$2) AS advances, " +
+    "(SELECT COUNT(*)::int FROM employee_documents WHERE tenant_id=$1 AND employee_id=$2) AS documents",
+    [acme.user.tenantId, deletionEmployeeId]
+  );
+  assert(Object.values(cascadedRows.rows[0]).every(value => Number(value) === 0), 'Permanent deletion cascades linked records in the tenant');
+  const permanentDeleteAudit = await query(
+    "SELECT id,metadata FROM audit_logs WHERE tenant_id=$1 AND action='employee.permanently_deleted' AND entity_id=$2",
+    [acme.user.tenantId, deletionEmployeeId]
+  );
+  assert(permanentDeleteAudit.rows.length === 1, 'Permanent deletion leaves an audit event after the employee row is removed');
+  assert(permanentDeleteAudit.rows[0].metadata.employeeCode === deletePreview.data.employee.empCode, 'Deletion audit retains the employee code');
+
   const ownerReset=await api('/api/v1/saas/tenants/'+globex.user.tenantId+'/reset-owner-password',{method:'POST',headers:{Authorization:'Bearer '+superAdmin.token},body:{ownerUserId:globex.user.id}});
   assert(ownerReset.status===200&&typeof ownerReset.data.temporaryPassword==='string','SuperAdmin can issue a temporary password for a locked-out owner');
   const ownerRelogin=await api('/api/v1/auth/login',{method:'POST',body:{email:'sarah@globex.demo',password:ownerReset.data.temporaryPassword}});
