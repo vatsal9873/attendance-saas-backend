@@ -6,7 +6,8 @@ const SEARCH_CONTEXT = {
   attendance: { placeholder: 'Search employee...', aria: 'Search attendance records' },
   devices: { placeholder: 'Search devices...', aria: 'Search devices' },
   branches: { placeholder: 'Search branches...', aria: 'Search branches' },
-  leave: { placeholder: 'Search employee or leave...', aria: 'Search leave management' }
+  leave: { placeholder: 'Search employee or leave...', aria: 'Search leave management' },
+  payroll: { placeholder: 'Search employee payroll...', aria: 'Search payroll' }
 };
 
 const NAV_ITEMS = [
