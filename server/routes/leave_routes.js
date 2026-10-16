@@ -163,8 +163,8 @@ router.delete('/settings/policies/:id', requireRoles('owner'), async (req,res) =
 
 router.post('/settings/balances/adjust', requireRoles('owner'), async (req,res) => {
   const employeeId=String(req.body?.employeeId||''), policyId=String(req.body?.policyId||''), delta=Number(req.body?.delta), reason=String(req.body?.reason||'').trim();
-  if (!employeeId || !policyId || !Number.isFinite(delta) || delta===0 || !reason) return res.status(400).json({error:'employeeId, policyId, non-zero delta and reason are required.'});
-  if (Math.abs(delta)>9999) return res.status(400).json({error:'Balance adjustment is too large.'});
+  if (!employeeId || !policyId || !Number.isInteger(delta) || delta===0 || !reason) return res.status(400).json({error:'employeeId, policyId, a non-zero whole-day delta and reason are required.'});
+  if (Math.abs(delta)>366) return res.status(400).json({error:'Balance adjustments must be between -366 and 366 whole days.'});
   try {
     const [employeeRes,policyRes]=await Promise.all([query('SELECT id,name,status FROM employees WHERE id=$1 AND tenant_id=$2',[employeeId,req.tenantId]),query('SELECT * FROM leave_policies WHERE id=$1 AND tenant_id=$2',[policyId,req.tenantId])]);
     if (!employeeRes.rows.length) return res.status(404).json({error:'Employee not found.'});
