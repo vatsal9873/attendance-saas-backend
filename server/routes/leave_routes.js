@@ -216,7 +216,7 @@ router.get('/', async (req,res) => {
 
 router.post('/', requireRoles('owner','admin','manager'), async (req,res) => {
   const {employeeId,leavePolicyId,leaveType,type,startDate,endDate,daysCount,days,reason}=req.body||{}; const finalDays=Number(daysCount!==undefined?daysCount:days); const start=parseDateOnly(startDate),end=parseDateOnly(endDate);
-  if(!employeeId||!start||!end||end<start||!Number.isFinite(finalDays)||finalDays<=0)return res.status(400).json({error:'Provide a valid employee, leave type, start date, end date and positive number of days.'});
+  if(!employeeId||!start||!end||end<start||!Number.isInteger(finalDays)||finalDays<=0)return res.status(400).json({error:'Provide a valid employee, leave type, start date, end date and positive number of days.'});
   const calendarDays=inclusiveDays(start,end); if(!Number.isInteger(calendarDays)||finalDays!==calendarDays)return res.status(400).json({error:`Leave days must exactly match the selected date range (${calendarDays} day(s)).`});
   try{
     const policy=await getPolicyForLeave(req.tenantId,{policyId:leavePolicyId,leaveType:leaveType||type});
