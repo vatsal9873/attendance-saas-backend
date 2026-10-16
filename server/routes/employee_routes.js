@@ -725,6 +725,24 @@ router.get('/:id/status-history', requireRoles('owner', 'admin', 'manager', 'vie
   }
 });
 
+router.get('/:id/photo', requireRoles('owner', 'admin', 'manager', 'viewer'), async (req, res) => {
+  try {
+    const employee = await query('SELECT id FROM employees WHERE id=$1 AND tenant_id=$2', [req.params.id, req.tenantId]);
+    if (!employee.rows.length) return res.status(404).json({ error: 'Employee not found.' });
+    const result = await query(
+      "SELECT id,original_name,mime_type,size_bytes,encrypted_content FROM employee_documents WHERE employee_id=$1 AND tenant_id=$2 AND document_type='profilePhoto' ORDER BY created_at DESC LIMIT 1",
+      [req.params.id, req.tenantId]
+    );
+    if (!result.rows.length) return res.json({ photo: null });
+    const row = result.rows[0];
+    const buffer = decryptBuffer(row.encrypted_content);
+    return res.json({ photo: { id: row.id, fileName: row.original_name, mimeType: row.mime_type, sizeBytes: Number(row.size_bytes), contentBase64: buffer.toString('base64') } });
+  } catch (err) {
+    console.error('[Employee Photo Read Error]', err);
+    return res.status(500).json({ error: 'Failed to load employee photo.' });
+  }
+});
+
 router.get('/:id/documents', requireRoles('owner', 'admin', 'manager', 'viewer'), async (req, res) => {
   try {
     const employee = await query('SELECT id,name FROM employees WHERE id=$1 AND tenant_id=$2', [req.params.id, req.tenantId]);
