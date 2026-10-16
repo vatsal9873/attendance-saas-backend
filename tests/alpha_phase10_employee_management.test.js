@@ -24,6 +24,17 @@ const employeesPage = fs.readFileSync(path.join(__dirname, '..', 'public', 'empl
   assert(routes.includes('decryptBuffer(document.rows[0].encrypted_content)'));
   assert(employeesPage.includes('name="documentFile"'));
   assert(employeesPage.includes('/documents'));
+  assert(routes.includes("router.get('/:id/permanent-delete-preview'"), 'Permanent deletion preview is available');
+  assert(routes.includes("router.delete('/:id/permanent'"), 'Permanent deletion route is separate from archive');
+  assert(routes.includes("employee.permanently_deleted"), 'Permanent deletion writes a durable audit event');
+  assert(employeesPage.includes('data-permanent-delete-employee'), 'Employee rows expose a dedicated permanent Delete button');
+  assert(employeesPage.includes('permanent-delete-preview'), 'Delete UI previews linked-data impact before confirmation');
+  assert(employeesPage.includes('typedCode.trim()'), 'Delete UI requires an exact employee-code confirmation');
+  const inlineScripts = [...employeesPage.matchAll(/<script(?:\\s[^>]*)?>([\\s\\S]*?)<\\/script>/gi)].map(match => match[1]);
+  assert(inlineScripts.length > 0, 'Employee page has inline scripts to check');
+  for (const [index, script] of inlineScripts.entries()) {
+    assert.doesNotThrow(() => new Function(script), `Employee page inline script ${index + 1} parses`);
+  }
 
   const tenant = await db.query("INSERT INTO tenants(slug,name) VALUES($1,$2) RETURNING id", [`phase10-${Date.now()}`, 'Phase 10 Test']);
   const tenantId = tenant.rows[0].id;
