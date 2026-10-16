@@ -89,7 +89,7 @@ DEV_SERIAL_FIELD=$(node -e "console.log(require('/tmp/r.json').devices[0].serial
 echo "  -> device serial field present as 'serial': $DEV_SERIAL_FIELD"
 
 CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/devices -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"Back Door","location":"Warehouse","type":"Fingerprint"}')
-check "add device without a serial number (auto-generated, like the real Add Device form)" 201 "$CODE"
+check "device creation rejects a missing serial number" 400 "$CODE"
 
 echo ""
 echo "=== SIMULATE PUNCH (dashboard demo button, user-auth not device-auth) ==="
@@ -274,9 +274,9 @@ check "update company profile" 200 "$CODE"
 CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" "$BASE/api/v1/subscription" -H "$AUTH")
 check "read subscription" 200 "$CODE"
 CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/subscription/change-plan -H "$AUTH" -H "Content-Type: application/json" -d '{"planTier":"enterprise"}')
-check "change plan to enterprise" 200 "$CODE"
-CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/subscription/change-plan -H "$AUTH" -H "Content-Type: application/json" -d '{"planTier":"pro"}')
-check "change plan back to pro" 200 "$CODE"
+check "tenant user cannot change its subscription plan" 403 "$CODE"
+PLAN_ERROR=$(node -e "console.log(require('/tmp/r.json').error || '')")
+case "$PLAN_ERROR" in *"managed by Salary Sathi administration"*) echo "PASS  blocked plan change explains the supported process" ;; *) echo "FAIL  blocked plan change has unclear guidance"; FAIL=1 ;; esac
 
 echo ""
 echo "=== CRUD: TEAM LOGIN ==="
