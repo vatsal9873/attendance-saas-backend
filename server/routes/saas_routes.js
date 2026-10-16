@@ -1,9 +1,11 @@
 const express = require('express');
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const { query, getClient } = require('../config/database');
 const { verifyToken, requireSuperAdmin } = require('../middleware/auth');
 const { getISTDateStr } = require('../utils/istTime');
 const { getPlan } = require('../services/plan_service');
+const { audit } = require('../services/audit_service');
 
 const router = express.Router();
 
@@ -208,4 +210,34 @@ router.patch('/tenants/:id', async (req, res) => {
     if (client) client.release();
   }
 });
+
+// Recovery for a tenant owner who is locked out. SuperAdmin authorization is
+// enforced by the router-level middleware above. The generated password is
+// returned once and never written to logs or audit metadata.
+router.post('/tenants/:id/reset-owner-password', async (req, res) => {
+  const ownerUserId=String(req.body?.ownerUserId||'');
+  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(ownerUserId)) {
+    return res.status(400).json({error:'Provide the owner user ID to reset.'});
+  }
+  const temporaryPassword=crypto.randomBytes(18).toString('base64url');
+  let client;
+  try {
+    client=await getClient();
+    await client.query('BEGIN');
+    const tenant=await client.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE',[req.params.id]);
+    if(!tenant.rows.length){await client.query('ROLLBACK');return res.status(404).json({error:'Organization not found.'})}
+    const owner=await client.query("SELECT id,name,email FROM users WHERE id=$1 AND tenant_id=$2 AND role='owner' AND is_active=TRUE FOR UPDATE",[ownerUserId,req.params.id]);
+    if(!owner.rows.length){await client.query('ROLLBACK');return res.status(404).json({error:'Active owner account not found for this organization.'})}
+    const hash=await bcrypt.hash(temporaryPassword,12);
+    await client.query('UPDATE users SET password_hash=$1,auth_version=auth_version+1,updated_at=NOW() WHERE id=$2 AND tenant_id=$3',[hash,ownerUserId,req.params.id]);
+    await client.query('COMMIT');
+    await audit({tenantId:req.params.id,userId:req.user.id,action:'owner.password_reset_by_superadmin',entityType:'user',entityId:ownerUserId,metadata:{ownerEmail:owner.rows[0].email},ipAddress:req.ip});
+    return res.json({message:'Owner password reset. Share this temporary password through a verified, private channel. Previous sessions have been revoked.',owner:{id:owner.rows[0].id,name:owner.rows[0].name,email:owner.rows[0].email},temporaryPassword});
+  } catch(err) {
+    if(client){try{await client.query('ROLLBACK')}catch{}}
+    console.error('[SuperAdmin Owner Password Reset Error]',err);
+    return res.status(500).json({error:'Failed to reset owner password.'});
+  } finally {if(client)client.release()}
+});
+
 module.exports = router;
