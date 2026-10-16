@@ -112,7 +112,10 @@ async function approvedUsageForBalance(tenantId, employeeId, policy, startYear, 
 }
 
 router.get('/settings', requireRoles('owner', 'admin', 'manager', 'viewer'), async (req, res) => {
-  try { res.json(await ensureAndReadSettings(req.tenantId, yearOf())); }
+  const currentYear = yearOf();
+  const year = req.query.year === undefined ? currentYear : Number(req.query.year);
+  if (!Number.isInteger(year) || year < currentYear - 1 || year > currentYear + 5) return res.status(400).json({ error: 'Choose a valid leave year.' });
+  try { res.json(await ensureAndReadSettings(req.tenantId, year)); }
   catch (err) { console.error('[Get Leave Settings Error]', err); res.status(500).json({ error: 'Failed to load leave settings.' }); }
 });
 
