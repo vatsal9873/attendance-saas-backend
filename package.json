@@ -34,7 +34,8 @@
     "test:phase25": "node tests/alpha_phase25_dashboard_attendance_metrics.test.js",
     "test:phase26": "node tests/alpha_phase26_dashboard_single_source.test.js",
     "test:phase27": "node tests/alpha_phase27_attendance_shift_grace.test.js",
-    "test:phase28": "node tests/alpha_phase28_dashboard_authoritative_attendance.test.js"
+    "test:phase28": "node tests/alpha_phase28_dashboard_authoritative_attendance.test.js",
+    "test:qa-critical": "node tests/qa_critical_fixes.test.js"
   },
   "dependencies": {
     "@neon/config": "^1.7.0",
