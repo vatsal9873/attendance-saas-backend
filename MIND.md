@@ -3543,3 +3543,33 @@ Customer pays / signs up with SalarySathi
 ```
 
 Do not create customer companies by exposing database credentials or direct public database access. Provision them through the protected backend/SuperAdmin workflow. Passwords and secrets must never be stored in MIND.md.
+
+
+---
+
+## SalarySathi QA remediation log — 2026-10-16
+
+This section records the current testing-branch remediation work. It does not change the product rules above or authorize production deployment.
+
+### Verified fixes and safeguards
+
+- Attendance manual correction requires at least one valid 24-hour `HH:MM` punch time and a non-empty reason. Blank-in/blank-out requests are rejected; valid Unicode reason text is accepted while unsupported control characters and oversized reasons are rejected. Corrections record audit history.
+- The attendance UI presents the ambiguous legacy `Off` value as `Weekly Off`.
+- Device registration requires an explicit normalized hardware serial. Duplicate serials in a tenant are rejected; newly registered devices remain offline until an online action/heartbeat; API-key rotation creates a server-generated key and invalidates the old key. The new secret is shown once by the UI.
+- Branch deletion is blocked when employees, devices, or branch-specific holidays still reference that branch. The UI binds actions using data attributes rather than interpolating branch labels into inline JavaScript.
+- Leave policy annual allowance, maximum consecutive leave and carry-forward maximum must be whole numbers within the 365-day cap. Calendar leave duration must match the selected date range as a whole number. Leave-application modal/date fields adapt to short viewports.
+- Payroll calculation and workflow are covered by a dedicated critical test in CI. Employee approval uses generated PostgreSQL placeholders; seeded historical payroll fixtures now have joining dates before the test period.
+- Tenant owners cannot change their subscription plan from company settings/API; plan changes remain a SalarySathi administration responsibility.
+- A protected Platform Admin page lists tenant owners and provides a SuperAdmin-only owner password-recovery action. The generated temporary password is shown once, existing sessions are revoked, and identity verification is required before use.
+- The shared header has a theme toggle and contextual search input; Employee bulk status uses a constrained selection control rather than free-form status text.
+
+### Verification record
+
+On 2026-10-16, the testing branch passed both GitHub Actions workflows on successive commits. The latest verification was on `1c8fc2d192e18b6fd45037a1e6fb855770397a5c`:
+
+- CI Regression, run 511 — passed.
+- Payroll Critical Verification, run 228 — passed.
+
+The CI run includes the ADMS parser, Phase 1–19 attendance/security/regression checks, Phase 26–28 dashboard/attendance checks, payroll calculation and inline-script syntax checks, Platform Admin recovery UI/authorization checks, the isolated SaaS API regression suite, and the HTTP integration smoke test. The isolated suite uses `pg-mem` and explicitly refuses to run against a configured Neon/PostgreSQL database. It covers manual punch edge cases and Unicode reasons, leave validation, payroll approval/finalization, device serial uniqueness and key rotation, device online status, branch-reference deletion protection, password recovery, subscription enforcement, and tenant isolation.
+
+The user confirmed `vatsallukka55@gmail.com` is the Render testing account. The confirmed Render workspace is `My Workspace` (`tea-dagrgi942hec73ep3f10`); its testing web service is `staffivo` at `https://attendance-saas-backend-c7sb.onrender.com`, connected to this testing repository. Use this workspace/account for future SalarySathi QA work. Never use the separate `salarysathi` Render account/workspace for testing, and never deploy or run destructive tests against production. Passing CI does not replace a browser-based responsive/UI pass against the testing service. No Neon data was modified and no Render deployment was triggered during the initial remediation.

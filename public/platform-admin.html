@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Platform Admin — Salary Sathi</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>body{font-family:'Inter',sans-serif}</style>
+  <link rel="stylesheet" href="css/salary-sathi-modern.css">
+</head>
+<body data-page="platform-admin" class="bg-slate-50">
+  <div id="app-shell"></div>
+  <script src="js/api.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/shell.js"></script>
+  <script>
+    let tenantsCache = [];
+
+    async function load() {
+      const user = await Api.ensureSession();
+      if (String(user?.role || '').toLowerCase() !== 'superadmin') {
+        window.location.href = 'dashboard.html';
+        return;
+      }
+      const data = await Api.get('/api/v1/saas/tenants');
+      tenantsCache = Array.isArray(data.tenants) ? data.tenants : [];
+      render();
+    }
+
+    function render() {
+      const root = document.getElementById('page-content');
+      if (!root) return;
+      const ownerCount = tenantsCache.reduce((sum, tenant) => sum + (Array.isArray(tenant.owners) ? tenant.owners.length : 0), 0);
+      const rows = tenantsCache.map(tenant => {
+        const owners = Array.isArray(tenant.owners) ? tenant.owners : [];
+        const ownerMarkup = owners.length
+          ? owners.map(owner => `
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-3 border-t border-slate-100 first:border-t-0">
+                <div class="min-w-0">
+                  <div class="font-medium text-slate-800">${UI.escapeHtml(owner.name || 'Owner')}</div>
+                  <div class="text-sm text-slate-500 break-all">${UI.escapeHtml(owner.email || '')}</div>
+                </div>
+                <button type="button" class="owner-reset-btn h-9 px-3 shrink-0 border border-amber-300 text-amber-800 hover:bg-amber-50 rounded-lg text-sm font-medium" data-tenant-id="${UI.escapeHtml(tenant.id)}" data-owner-id="${UI.escapeHtml(owner.id)}" data-owner-name="${UI.escapeHtml(owner.name || 'Owner')}" data-owner-email="${UI.escapeHtml(owner.email || '')}">Reset owner password</button>
+              </div>`).join('')
+          : '<p class="text-sm text-slate-500 py-3">No active owner account found.</p>';
+        const status = String(tenant.status || 'unknown');
+        return `
+          <article class="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div class="p-5 flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+              <div class="min-w-0">
+                <h2 class="font-semibold text-slate-900 text-lg">${UI.escapeHtml(tenant.name || 'Unnamed organization')}</h2>
+                <p class="text-sm text-slate-500 mt-1">${UI.escapeHtml(tenant.slug || '')} · ${UI.escapeHtml(tenant.id || '')}</p>
+              </div>
+              <span class="inline-flex self-start px-2.5 py-1 rounded-full text-xs font-semibold ${status.toLowerCase() === 'active' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}">${UI.escapeHtml(status)}</span>
+            </div>
+            <div class="px-5 pb-4 grid grid-cols-2 md:grid-cols-4 gap-3">
+              <div class="rounded-lg bg-slate-50 p-3"><p class="text-xs text-slate-500">Employees</p><p class="text-lg font-semibold text-slate-900">${Number(tenant.employeeCount || 0)}</p></div>
+              <div class="rounded-lg bg-slate-50 p-3"><p class="text-xs text-slate-500">Devices</p><p class="text-lg font-semibold text-slate-900">${Number(tenant.deviceCount || 0)}</p></div>
+              <div class="rounded-lg bg-slate-50 p-3"><p class="text-xs text-slate-500">Logins</p><p class="text-lg font-semibold text-slate-900">${Number(tenant.userCount || 0)}</p></div>
+              <div class="rounded-lg bg-slate-50 p-3"><p class="text-xs text-slate-500">Plan</p><p class="text-lg font-semibold text-slate-900">${UI.escapeHtml(tenant.subTier || tenant.planTier || '—')}</p></div>
+            </div>
+            <div class="px-5 pb-5">
+              <h3 class="text-sm font-semibold text-slate-800 mb-1">Owner recovery</h3>
+              <p class="text-xs text-slate-500 mb-2">A reset creates a one-time temporary password and revokes the owner's current sessions. Verify the owner's identity before using this action.</p>
+              <div class="rounded-lg border border-slate-200 px-3">${ownerMarkup}</div>
+            </div>
+          </article>`;
+      }).join('');
+      root.innerHTML = `
+        <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-6">
+          <div><p class="text-xs uppercase tracking-wide text-indigo-600 font-semibold mb-1">Platform controls</p><h1 class="text-2xl font-bold text-slate-900">Platform Admin</h1><p class="text-sm text-slate-500 mt-1">Manage tenant access recovery. Use owner resets only after identity verification.</p></div>
+          <button type="button" id="platform-refresh" class="h-10 px-4 border border-slate-300 rounded-lg text-sm font-medium hover:bg-slate-50">Refresh tenants</button>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+          <div class="bg-white border border-slate-200 rounded-xl p-4"><p class="text-sm text-slate-500">Organizations</p><p class="text-2xl font-bold text-slate-900 mt-1">${tenantsCache.length}</p></div>
+          <div class="bg-white border border-slate-200 rounded-xl p-4"><p class="text-sm text-slate-500">Active owners</p><p class="text-2xl font-bold text-slate-900 mt-1">${ownerCount}</p></div>
+          <div class="bg-white border border-slate-200 rounded-xl p-4"><p class="text-sm text-slate-500">Recovery policy</p><p class="text-sm font-semibold text-slate-900 mt-2">Identity verification required</p></div>
+        </div>
+        <div class="space-y-4">${rows || '<div class="bg-white border border-slate-200 rounded-xl p-6 text-sm text-slate-500">No organizations found.</div>'}</div>
+      `;
+      document.getElementById('platform-refresh')?.addEventListener('click', () => UI.run(load));
+      root.querySelectorAll('.owner-reset-btn').forEach(button => button.addEventListener('click', () => resetOwnerPassword(button)));
+    }
+
+    async function resetOwnerPassword(button) {
+      const tenantId = button.dataset.tenantId || '';
+      const ownerId = button.dataset.ownerId || '';
+      const ownerName = button.dataset.ownerName || 'Owner';
+      const ownerEmail = button.dataset.ownerEmail || '';
+      if (!tenantId || !ownerId) return UI.toast('Missing tenant or owner identity. Refresh and try again.', 'error');
+      if (!confirm('Reset the password for ' + ownerName + ' (' + ownerEmail + ')? This immediately revokes existing sessions. Continue only after verifying the owner\'s identity.')) return;
+      UI.setBusy(button, true, 'Resetting…');
+      try {
+        const result = await Api.post('/api/v1/saas/tenants/' + encodeURIComponent(tenantId) + '/reset-owner-password', { ownerUserId: ownerId });
+        showTemporaryPassword(result.temporaryPassword, result.owner?.name || ownerName, result.owner?.email || ownerEmail);
+      } catch (err) {
+        UI.toast(err.message || 'Failed to reset owner password.', 'error');
+      } finally {
+        UI.setBusy(button, false);
+      }
+    }
+
+    function showTemporaryPassword(password, ownerName, ownerEmail) {
+      if (typeof password !== 'string' || !password) {
+        UI.toast('The server did not return a temporary password. Refresh and verify the account state.', 'error');
+        return;
+      }
+      const overlay = document.createElement('div');
+      overlay.className = 'fixed inset-0 z-[120] bg-slate-950/60 p-4 flex items-center justify-center';
+      const dialog = document.createElement('section');
+      dialog.className = 'bg-white w-full max-w-lg rounded-2xl shadow-2xl p-5 sm:p-6';
+      dialog.setAttribute('role', 'dialog');
+      dialog.setAttribute('aria-modal', 'true');
+      const heading = document.createElement('h2');
+      heading.className = 'text-lg font-bold text-slate-900';
+      heading.textContent = 'Temporary owner password';
+      const target = document.createElement('p');
+      target.className = 'text-sm text-slate-600 mt-2 break-all';
+      target.textContent = ownerName + (ownerEmail ? ' · ' + ownerEmail : '');
+      const warning = document.createElement('p');
+      warning.className = 'text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3 mt-4';
+      warning.textContent = 'This password is shown only once and is not emailed. Share it through a verified, private channel. Ask the owner to sign in and change it immediately.';
+      const field = document.createElement('input');
+      field.type = 'text';
+      field.readOnly = true;
+      field.value = password;
+      field.autocomplete = 'off';
+      field.spellcheck = false;
+      field.className = 'w-full mt-4 h-12 px-3 border border-slate-300 rounded-lg font-mono text-sm';
+      field.setAttribute('aria-label', 'Temporary owner password');
+      const actions = document.createElement('div');
+      actions.className = 'mt-5 flex flex-col-reverse sm:flex-row sm:justify-end gap-2';
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'h-10 px-4 border border-slate-300 rounded-lg text-sm font-medium';
+      close.textContent = 'Close';
+      close.addEventListener('click', () => overlay.remove());
+      const copy = document.createElement('button');
+      copy.type = 'button';
+      copy.className = 'h-10 px-4 bg-indigo-600 text-white rounded-lg text-sm font-semibold';
+      copy.textContent = 'Copy temporary password';
+      copy.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(password);
+          UI.toast('Temporary password copied. It will not be shown again after this window closes.');
+        } catch {
+          field.focus();
+          field.select();
+          UI.toast('Clipboard access was blocked. The password is selected so you can copy it manually.', 'error');
+        }
+      });
+      actions.append(close, copy);
+      dialog.append(heading, target, warning, field, actions);
+      overlay.append(dialog);
+      overlay.addEventListener('click', event => { if (event.target === overlay) overlay.remove(); });
+      document.body.append(overlay);
+      field.focus();
+      field.select();
+    }
+
+    UI.run(load);
+  </script>
+</body>
+</html>

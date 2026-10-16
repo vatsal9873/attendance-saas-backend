@@ -89,7 +89,9 @@ DEV_SERIAL_FIELD=$(node -e "console.log(require('/tmp/r.json').devices[0].serial
 echo "  -> device serial field present as 'serial': $DEV_SERIAL_FIELD"
 
 CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/devices -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"Back Door","location":"Warehouse","type":"Fingerprint"}')
-check "add device without a serial number (auto-generated, like the real Add Device form)" 201 "$CODE"
+check "reject device registration without a hardware serial" 400 "$CODE"
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/devices -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"Back Door","location":"Warehouse","type":"Fingerprint","serialNumber":"QA-WAREHOUSE-02"}')
+check "add device with a hardware serial" 201 "$CODE"
 
 echo ""
 echo "=== SIMULATE PUNCH (dashboard demo button, user-auth not device-auth) ==="
@@ -197,6 +199,10 @@ check "superadmin login works" 200 "$CODE"
 SUPER_TOKEN=$(node -e "console.log(require('/tmp/r.json').token)")
 CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" $BASE/api/v1/saas/tenants -H "Authorization: Bearer $SUPER_TOKEN")
 check "superadmin lists all tenants" 200 "$CODE"
+GLOBEX_OWNER_PRESENT=$(node -e "const t=require('/tmp/r.json').tenants||[];const x=t.find(x=>x.slug==='globex');console.log(x&&Array.isArray(x.owners)&&x.owners.some(o=>o.email==='sarah@globex.demo')?'yes':'no')")
+check "platform tenant response exposes active owner identity for password recovery" yes "$GLOBEX_OWNER_PRESENT"
+CODE=$(curl -s -o /tmp/platform-admin.html -w "%{http_code}" "$BASE/platform-admin.html")
+check "platform admin recovery page is served" 200 "$CODE"
 
 echo ""
 echo "=== ROLE-BASED ACCESS CONTROL (Viewer must be read-only) ==="
@@ -274,9 +280,7 @@ check "update company profile" 200 "$CODE"
 CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" "$BASE/api/v1/subscription" -H "$AUTH")
 check "read subscription" 200 "$CODE"
 CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/subscription/change-plan -H "$AUTH" -H "Content-Type: application/json" -d '{"planTier":"enterprise"}')
-check "change plan to enterprise" 200 "$CODE"
-CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/subscription/change-plan -H "$AUTH" -H "Content-Type: application/json" -d '{"planTier":"pro"}')
-check "change plan back to pro" 200 "$CODE"
+check "tenant owner cannot change plan directly" 403 "$CODE"
 
 echo ""
 echo "=== CRUD: TEAM LOGIN ==="

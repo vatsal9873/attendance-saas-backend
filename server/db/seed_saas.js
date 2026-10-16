@@ -74,6 +74,10 @@ async function seed() {
   const emp2Res = await query(`INSERT INTO employees (tenant_id,emp_code,name,email,phone,department,role,base_salary,shift_id,assigned_device_id,biometric_pin,status,leave_balances)
     VALUES ($1,'EMP-1002','Priya Sharma','priya@acmetechnologies.demo','+91 98765 43211','Human Resources','HR Lead',65000.00,$2,$3,'1002','Active',$4) RETURNING id`, [acme.id, shift2Id, device1Id, defaultLeaveBalances]);
 
+  // Keep payroll/leave regressions on a period when the fixtures were already employed.
+  // The production schema default is CURRENT_DATE, which makes historical month tests misleading.
+  await query("UPDATE employees SET date_joined='2025-01-01' WHERE tenant_id=$1", [acme.id]);
+
   const globexRes = await query(`INSERT INTO tenants (slug,name,plan_tier,status,max_employees,max_devices,billing_email)
     VALUES ('globex','Globex International','starter','active',10,1,'contact@globex.demo') RETURNING id,slug,name`, []);
   const globex = globexRes.rows[0];

@@ -53,9 +53,9 @@ function validatePolicyInput(body, existing = {}) {
       : (body.effectiveTo !== undefined ? String(body.effectiveTo) : (existing.effective_to ? cleanDate(existing.effective_to) : null)),
   };
   if (!merged.name || merged.name.length > 100) return { error: 'Leave type name is required and must be 100 characters or fewer.' };
-  if (!Number.isFinite(merged.annualAllowance) || merged.annualAllowance < 0 || merged.annualAllowance > 9999) return { error: 'Annual allowance must be between 0 and 9999 days.' };
-  if (merged.maxConsecutiveDays !== null && (!Number.isInteger(merged.maxConsecutiveDays) || merged.maxConsecutiveDays < 1 || merged.maxConsecutiveDays > 9999)) return { error: 'Maximum consecutive days must be a positive whole number or blank.' };
-  if (!Number.isFinite(merged.carryForwardMax) || merged.carryForwardMax < 0 || merged.carryForwardMax > 9999) return { error: 'Carry-forward maximum must be between 0 and 9999 days.' };
+  if (!Number.isInteger(merged.annualAllowance) || merged.annualAllowance < 0 || merged.annualAllowance > 365) return { error: 'Annual allowance must be a whole number between 0 and 365 days.' };
+  if (merged.maxConsecutiveDays !== null && (!Number.isInteger(merged.maxConsecutiveDays) || merged.maxConsecutiveDays < 1 || merged.maxConsecutiveDays > 365)) return { error: 'Maximum consecutive days must be a whole number between 1 and 365, or blank.' };
+  if (!Number.isInteger(merged.carryForwardMax) || merged.carryForwardMax < 0 || merged.carryForwardMax > 365) return { error: 'Carry-forward maximum must be a whole number between 0 and 365 days.' };
   if (!merged.carryForward) merged.carryForwardMax = 0;
   if (!VALID_APPLICABILITY.has(merged.applicability)) return { error: 'Applicability must be all or selected.' };
   if (!parseDateOnly(merged.effectiveFrom)) return { error: 'Effective-from date must be YYYY-MM-DD.' };
@@ -163,8 +163,8 @@ router.delete('/settings/policies/:id', requireRoles('owner'), async (req,res) =
 
 router.post('/settings/balances/adjust', requireRoles('owner'), async (req,res) => {
   const employeeId=String(req.body?.employeeId||''), policyId=String(req.body?.policyId||''), delta=Number(req.body?.delta), reason=String(req.body?.reason||'').trim();
-  if (!employeeId || !policyId || !Number.isFinite(delta) || delta===0 || !reason) return res.status(400).json({error:'employeeId, policyId, non-zero delta and reason are required.'});
-  if (Math.abs(delta)>9999) return res.status(400).json({error:'Balance adjustment is too large.'});
+  if (!employeeId || !policyId || !Number.isInteger(delta) || delta===0 || !reason) return res.status(400).json({error:'employeeId, policyId, a non-zero whole-day delta and reason are required.'});
+  if (Math.abs(delta)>366) return res.status(400).json({error:'Balance adjustments must be between -366 and 366 whole days.'});
   try {
     const [employeeRes,policyRes]=await Promise.all([query('SELECT id,name,status FROM employees WHERE id=$1 AND tenant_id=$2',[employeeId,req.tenantId]),query('SELECT * FROM leave_policies WHERE id=$1 AND tenant_id=$2',[policyId,req.tenantId])]);
     if (!employeeRes.rows.length) return res.status(404).json({error:'Employee not found.'});
@@ -216,7 +216,7 @@ router.get('/', async (req,res) => {
 
 router.post('/', requireRoles('owner','admin','manager'), async (req,res) => {
   const {employeeId,leavePolicyId,leaveType,type,startDate,endDate,daysCount,days,reason}=req.body||{}; const finalDays=Number(daysCount!==undefined?daysCount:days); const start=parseDateOnly(startDate),end=parseDateOnly(endDate);
-  if(!employeeId||!start||!end||end<start||!Number.isFinite(finalDays)||finalDays<=0)return res.status(400).json({error:'Provide a valid employee, leave type, start date, end date and positive number of days.'});
+  if(!employeeId||!start||!end||end<start||!Number.isInteger(finalDays)||finalDays<=0)return res.status(400).json({error:'Provide a valid employee, leave type, start date, end date and positive number of days.'});
   const calendarDays=inclusiveDays(start,end); if(!Number.isInteger(calendarDays)||finalDays!==calendarDays)return res.status(400).json({error:`Leave days must exactly match the selected date range (${calendarDays} day(s)).`});
   try{
     const policy=await getPolicyForLeave(req.tenantId,{policyId:leavePolicyId,leaveType:leaveType||type});
@@ -237,9 +237,16 @@ async function transitionLeave(req,status,leaveId){
   let client;
   try{
     client=await getClient(); await client.query('BEGIN');
-    const existingRes=await client.query(`SELECT l.*,p.deducts_balance AS policy_deducts_balance,p.paid AS policy_paid,p.id AS policy_id_actual,p.name AS policy_name FROM leave_requests l LEFT JOIN leave_policies p ON p.id=l.leave_policy_id WHERE l.id=$1 AND l.tenant_id=$2 FOR UPDATE OF l`,[leaveId,req.tenantId]);
+    // Lock only the leave-request row. Keeping the policy lookup separate also
+    // works with pg-mem, which does not parse PostgreSQL's "FOR UPDATE OF alias".
+    const existingRes=await client.query('SELECT * FROM leave_requests WHERE id=$1 AND tenant_id=$2 FOR UPDATE',[leaveId,req.tenantId]);
     if(!existingRes.rows.length){await client.query('ROLLBACK');return{code:404,body:{error:'Leave request not found.'}};}
-    const existing=existingRes.rows[0]; if(existing.status===status){await client.query('ROLLBACK');return{code:409,body:{error:`Leave request is already ${status}.`}};} if(existing.status!=='Pending'){await client.query('ROLLBACK');return{code:409,body:{error:'Only pending leave requests can be approved or rejected.'}};}
+    const existing=existingRes.rows[0];
+    if(existing.leave_policy_id){
+      const policyMeta=await client.query('SELECT id AS policy_id_actual,deducts_balance AS policy_deducts_balance,paid AS policy_paid,name AS policy_name FROM leave_policies WHERE id=$1 AND tenant_id=$2',[existing.leave_policy_id,req.tenantId]);
+      if(policyMeta.rows.length)Object.assign(existing,policyMeta.rows[0]);
+    }
+    if(existing.status===status){await client.query('ROLLBACK');return{code:409,body:{error:`Leave request is already ${status}.`}};} if(existing.status!=='Pending'){await client.query('ROLLBACK');return{code:409,body:{error:'Only pending leave requests can be approved or rejected.'}};}
     let balanceBefore=null,balanceAfter=null;
     if(status==='Approved'){
       let policy = null;

@@ -5,11 +5,13 @@ const SEARCH_CONTEXT = {
   attendance: { placeholder: 'Search employee...', aria: 'Search attendance records' },
   devices: { placeholder: 'Search devices...', aria: 'Search devices' },
   branches: { placeholder: 'Search branches...', aria: 'Search branches' },
-  leave: { placeholder: 'Search employee or leave...', aria: 'Search leave management' }
+  leave: { placeholder: 'Search employee or leave...', aria: 'Search leave management' },
+  payroll: { placeholder: 'Search payroll employees...', aria: 'Search payroll employees' }
 };
 
 const NAV_ITEMS = [
   { key: 'dashboard', label: 'Dashboard', icon: 'dashboard', href: 'dashboard.html' },
+  { key: 'platform-admin', label: 'Platform Admin', icon: 'admin_panel_settings', href: 'platform-admin.html', superAdminOnly: true },
   { key: 'employees', label: 'Employees', icon: 'badge', href: 'employees.html' },
   { key: 'attendance', label: 'Attendance Records', icon: 'schedule', href: 'attendance.html' },
   { key: 'devices', label: 'Devices', icon: 'fingerprint', href: 'devices.html' },
@@ -26,7 +28,13 @@ function renderShell(user = null) {
   const activeUser = user || { name: 'User', title: '', role: '' };
   const initials = activeUser.name ? activeUser.name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase() : 'U';
   const safe = (v) => window.UI ? UI.escapeHtml(v) : String(v ?? '');
-  const visibleNav = NAV_ITEMS.filter(item => !item.ownerOnly || activeUser.role === 'Owner');
+  const activeRole = String(activeUser.role || '').trim().toLowerCase();
+  const visibleNav = NAV_ITEMS.filter(item => {
+    if (item.superAdminOnly) return activeRole === 'superadmin';
+    if (activeRole === 'superadmin') return false;
+    if (item.ownerOnly) return activeRole === 'owner';
+    return true;
+  });
   const navHtml = visibleNav.map(item => `
     <a href="${item.href}" class="${item.key === page ? 'sf-active' : ''}">
       <span class="material-symbols-outlined">${item.icon}</span><span>${item.label === 'Attendance Records' ? 'Attendance' : item.label}</span>
@@ -60,6 +68,7 @@ function renderShell(user = null) {
         <input id="global-search" type="search" placeholder="${SEARCH_CONTEXT[page].placeholder}" autocomplete="off" />
       </label>` : '<div class="sf-topbar-spacer" aria-hidden="true"></div>'}
       <div class="sf-top-actions">
+        <button id="theme-toggle" class="sf-icon-btn sf-theme-toggle" type="button" aria-label="Switch to dark mode" title="Switch theme" aria-pressed="false"><span id="theme-toggle-icon" class="material-symbols-outlined">dark_mode</span></button>
         <div class="relative"><button id="notifications-btn" class="sf-icon-btn" type="button" aria-label="Notifications" aria-haspopup="menu" aria-expanded="false">
           <span class="material-symbols-outlined">notifications</span><span class="sf-dot"></span>
         </button><div id="notifications-panel" class="hidden absolute right-0 top-12 z-50 w-80 max-w-[calc(100vw-2rem)] bg-white border border-slate-200 rounded-xl shadow-xl p-4"><div class="flex items-center justify-between mb-3"><strong class="text-sm text-slate-900">Recent attendance activity</strong><span id="notifications-status" class="text-[11px] text-slate-400"></span></div><div id="notifications-list" class="space-y-1 text-sm text-slate-600">Loading…</div><a href="attendance.html" class="block mt-3 pt-3 border-t border-slate-100 text-xs font-semibold text-indigo-600">Open attendance records →</a></div></div>
@@ -81,6 +90,25 @@ function renderShell(user = null) {
     </main>`;
 
   document.getElementById('mobile-menu-btn')?.addEventListener('click', () => document.getElementById('mobile-nav')?.classList.toggle('hidden'));
+
+  const themeToggle = document.getElementById('theme-toggle');
+  function applyTheme(theme) {
+    const normalized = theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = normalized;
+    if (document.body) document.body.dataset.theme = normalized;
+    const icon = document.getElementById('theme-toggle-icon');
+    if (icon) icon.textContent = normalized === 'dark' ? 'light_mode' : 'dark_mode';
+    themeToggle?.setAttribute('aria-label', normalized === 'dark' ? 'Switch to light mode' : 'Switch to dark mode');
+    themeToggle?.setAttribute('aria-pressed', String(normalized === 'dark'));
+  }
+  let savedTheme = 'light';
+  try { savedTheme = localStorage.getItem('salary-sathi-theme') === 'dark' ? 'dark' : 'light'; } catch {}
+  applyTheme(savedTheme);
+  themeToggle?.addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    applyTheme(next);
+    try { localStorage.setItem('salary-sathi-theme', next); } catch {}
+  });
 
   const notificationsBtn = document.getElementById('notifications-btn');
   const notificationsPanel = document.getElementById('notifications-panel');

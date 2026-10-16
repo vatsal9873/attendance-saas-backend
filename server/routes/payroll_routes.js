@@ -141,7 +141,7 @@ function computeRow(emp,attendance,leaves,evaluationDates,denominatorDates,holid
   };
 }
 async function computeAllRows(tenantId,month){
-  const {start,end}=monthRange(month);const today=getISTDateStr();const effectiveEnd=end>today?nextDate(today):end;const effectiveDates=dateRange(start,effectiveEnd);const denominatorDates=dateRange(start,end);
+  const {start,end}=monthRange(month);const today=getISTDateStr();const effectiveEnd=end>today?today:end;const effectiveDates=dateRange(start,effectiveEnd);const denominatorDates=dateRange(start,end);
   const [employeesRes,attendanceRes,leaveRes,holidayRes,rulesRes,advanceRes,otApprovalRes,approvalRes]=await Promise.all([
     query(`SELECT e.*,s.schedule,p.basic_salary,p.hra,p.special_allowance,p.variable_pay,p.pf_applicable,p.esic_applicable,p.pt_applicable,p.tds_applicable FROM employees e LEFT JOIN shifts s ON e.shift_id=s.id LEFT JOIN employee_profiles p ON p.employee_id=e.id WHERE e.tenant_id=$1 AND e.status='Active'`,[tenantId]),
     query('SELECT * FROM daily_attendance WHERE tenant_id=$1 AND work_date >= $2 AND work_date < $3',[tenantId,start,end]),
@@ -191,7 +191,7 @@ router.put('/approve',requireRoles('owner','admin'),async(req,res)=>{
   let client;
   try{
     client=await getClient();await client.query('BEGIN');await client.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE',[req.tenantId]);
-    const placeholders=employeeIds.map((_,i)=>`$\{i+2}`).join(',');
+    const placeholders=employeeIds.map((_,i)=>String.fromCharCode(36)+(i+2)).join(',');
     const valid=await client.query(`SELECT id FROM employees WHERE tenant_id=$1 AND status='Active' AND id IN (${placeholders}) FOR UPDATE`,[req.tenantId,...employeeIds]);
     if(valid.rows.length!==employeeIds.length){await client.query('ROLLBACK');return res.status(400).json({error:'One or more employees are invalid for this organization.'})}
     for(const id of employeeIds)await client.query(`INSERT INTO payroll_approvals(tenant_id,employee_id,period_month,status,updated_at) VALUES($1,$2,$3,$4,NOW()) ON CONFLICT(tenant_id,employee_id,period_month) DO UPDATE SET status=$4,updated_at=NOW()`,[req.tenantId,id,month,status]);
@@ -201,6 +201,7 @@ router.put('/approve',requireRoles('owner','admin'),async(req,res)=>{
 
 router.post('/run',requireRoles('owner','admin'),async(req,res)=>{
   const month=req.body?.month||getISTMonthStr();if(!/^\d{4}-\d{2}$/.test(String(month)))return res.status(400).json({error:'Invalid payroll month.'});
+  try { if (monthRange(month).end > getISTDateStr()) return res.status(400).json({error:'Payroll can only be finalized after the selected month has ended.'}); } catch (err) { return res.status(400).json({error:'Invalid payroll month.'}); }
   let client;
   try{
     client=await getClient();await client.query('BEGIN');await client.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE',[req.tenantId]);
@@ -234,6 +235,18 @@ router.post('/run',requireRoles('owner','admin'),async(req,res)=>{
   }catch(err){if(client){try{await client.query('ROLLBACK')}catch{}}console.error('[Payroll Run Error]',err);res.status(400).json({error:err.message||'Failed to run payroll.'})}finally{if(client)client.release()}
 });
 
+router.get('/runs',async(req,res)=>{
+  try{
+    const result=await query(`SELECT id,period_month,total_payout,status,summary,finalized_at,created_at
+      FROM payroll_runs WHERE tenant_id=$1 ORDER BY period_month DESC LIMIT 24`,[req.tenantId]);
+    res.json({runs:result.rows.map(run=>{
+      let summary=run.summary||{};
+      if(typeof summary==='string'){try{summary=JSON.parse(summary)}catch{summary={}}}
+      return {...run,summary,employee_count:Array.isArray(summary.rows)?summary.rows.length:0};
+    })});
+  }catch(err){console.error('[Payroll History Error]',err);res.status(500).json({error:'Failed to load payroll history.'})}
+});
+
 router.get('/advances',requireRoles('owner','admin','manager','viewer'),async(req,res)=>{
   try{
     const conditions=['a.tenant_id=$1'];const params=[req.tenantId];
@@ -244,7 +257,8 @@ router.get('/advances',requireRoles('owner','admin','manager','viewer'),async(re
 });
 router.post('/advances',requireRoles('owner','admin'),async(req,res)=>{
   const employeeId=String(req.body?.employeeId||''),amount=Number(req.body?.amount),monthlyDeduction=Number(req.body?.monthlyDeduction),startMonth=String(req.body?.startMonth||getISTMonthStr());
-  if(!isUuid(employeeId)||!Number.isFinite(amount)||amount<=0||!Number.isFinite(monthlyDeduction)||monthlyDeduction<=0||monthlyDeduction>amount||!/^\d{4}-\d{2}$/.test(startMonth))return res.status(400).json({error:'employeeId, positive amount/monthlyDeduction and a valid startMonth are required.'});
+  let validStartMonth=false;try{monthRange(startMonth);validStartMonth=true}catch{}
+  if(!isUuid(employeeId)||!Number.isFinite(amount)||amount<=0||Math.round(amount*100)!==amount*100||!Number.isFinite(monthlyDeduction)||monthlyDeduction<=0||Math.round(monthlyDeduction*100)!==monthlyDeduction*100||monthlyDeduction>amount||!validStartMonth)return res.status(400).json({error:'Provide a valid employee, amounts with at most two decimal places, monthly deduction between 0 and the advance amount, and a real start month.'});
   try{
     const e=await query('SELECT id FROM employees WHERE id=$1 AND tenant_id=$2',[employeeId,req.tenantId]);if(!e.rows.length)return res.status(404).json({error:'Employee not found.'});
     const r=await query(`INSERT INTO salary_advances(tenant_id,employee_id,original_amount,remaining_balance,monthly_deduction,start_month,notes,created_by) VALUES($1,$2,$3,$3,$4,$5,$6,$7) RETURNING *`,[req.tenantId,employeeId,amount,monthlyDeduction,startMonth,String(req.body?.notes||'').slice(0,1000),req.user.id]);
@@ -252,7 +266,20 @@ router.post('/advances',requireRoles('owner','admin'),async(req,res)=>{
   }catch(err){res.status(500).json({error:'Failed to create salary advance.'})}
 });
 router.put('/advances/:id',requireRoles('owner','admin'),async(req,res)=>{
-  try{const r=await query('UPDATE salary_advances SET monthly_deduction=COALESCE($1,monthly_deduction),notes=COALESCE($2,notes),status=COALESCE($3,status),updated_at=NOW() WHERE id=$4 AND tenant_id=$5 RETURNING *',[req.body?.monthlyDeduction===undefined?null:Number(req.body.monthlyDeduction),req.body?.notes===undefined?null:String(req.body.notes).slice(0,1000),req.body?.status===undefined?null:String(req.body.status),req.params.id,req.tenantId]);if(!r.rows.length)return res.status(404).json({error:'Salary advance not found.'});res.json({advance:r.rows[0]})}catch(err){res.status(500).json({error:'Failed to update salary advance.'})}
+  const hasAmount=Object.prototype.hasOwnProperty.call(req.body||{},'monthlyDeduction');
+  const hasStatus=Object.prototype.hasOwnProperty.call(req.body||{},'status');
+  const deduction=hasAmount?Number(req.body.monthlyDeduction):null;
+  const status=hasStatus?String(req.body.status):null;
+  if(hasAmount&&(!Number.isFinite(deduction)||deduction<=0||Math.round(deduction*100)!==deduction*100))return res.status(400).json({error:'Monthly deduction must be a positive amount with at most two decimal places.'});
+  if(hasStatus&&!['Active','Closed'].includes(status))return res.status(400).json({error:'Status must be Active or Closed.'});
+  try{
+    const existing=await query('SELECT remaining_balance FROM salary_advances WHERE id=$1 AND tenant_id=$2',[req.params.id,req.tenantId]);
+    if(!existing.rows.length)return res.status(404).json({error:'Salary advance not found.'});
+    if(hasAmount&&deduction>Number(existing.rows[0].remaining_balance))return res.status(400).json({error:'Monthly deduction cannot exceed the remaining advance balance.'});
+    if(status==='Active'&&Number(existing.rows[0].remaining_balance)<=0)return res.status(400).json({error:'A fully repaid advance cannot be reactivated.'});
+    const r=await query('UPDATE salary_advances SET monthly_deduction=COALESCE($1,monthly_deduction),notes=COALESCE($2,notes),status=COALESCE($3,status),updated_at=NOW() WHERE id=$4 AND tenant_id=$5 RETURNING *',[deduction,req.body?.notes===undefined?null:String(req.body.notes).slice(0,1000),status,req.params.id,req.tenantId]);
+    res.json({advance:r.rows[0]});
+  }catch(err){console.error('[Payroll Advance Update Error]',err);res.status(500).json({error:'Failed to update salary advance.'})}
 });
 router.delete('/advances/:id',requireRoles('owner','admin'),async(req,res)=>{
   try{const r=await query('UPDATE salary_advances SET status=\'Closed\',updated_at=NOW() WHERE id=$1 AND tenant_id=$2 RETURNING id',[req.params.id,req.tenantId]);if(!r.rows.length)return res.status(404).json({error:'Salary advance not found.'});res.status(204).end()}catch(err){res.status(500).json({error:'Failed to close salary advance.'})}

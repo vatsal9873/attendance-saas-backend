@@ -68,6 +68,7 @@ async function load() {
         <form id="add-form" class="space-y-3">
           <input required name="name" placeholder="Device name (e.g. Front Door)" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
           <input required name="location" placeholder="Location / branch" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+          <input required name="serialNumber" maxlength="100" pattern="[A-Za-z0-9][A-Za-z0-9._/-]{0,99}" title="Use letters, numbers, dot, underscore, slash, or hyphen." placeholder="Hardware serial number (required)" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
           <select required name="type" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm">
             <option value="Fingerprint">Fingerprint</option>
             <option value="Face Recognition">Face Recognition</option>
@@ -111,8 +112,7 @@ async function submitAdd(e) {
   try {
     const result = await Api.post('/api/v1/devices', body);
     closeAddModal();
-    UI.toast('Device created successfully. The API key is shown in the dialog below.');
-    window.prompt('Save this API key now — it is shown only once:', result.apiKey);
+    showGeneratedApiKey(result.device?.name || body.name, result.apiKey, 'Device API key');
     await load();
   } catch (err) { UI.toast(err.message, 'error'); } finally { UI.setBusy(button, false); }
 }
@@ -121,8 +121,43 @@ async function rotateKey(id, name) {
   if (!confirm(`Rotate the API key for ${name}? The current key will stop working immediately.`)) return;
   try {
     const result = await Api.post(`/api/v1/devices/${id}/rotate-key`, {});
-    window.prompt(`New API key for ${name}. Save it now — it is shown only once:`, result.apiKey); UI.toast('Device API key rotated.');
+    showGeneratedApiKey(name, result.apiKey, 'Rotated device API key');
+    UI.toast('Device API key rotated. Save the new key in the hardware configuration now.');
   } catch (err) { UI.toast(err.message, 'error'); }
+}
+function showGeneratedApiKey(name, key, title) {
+  if (!key) return UI.toast('The server did not return an API key. Please refresh and check the device.', 'error');
+  document.getElementById('device-key-modal')?.remove();
+  const overlay = document.createElement('div');
+  overlay.id = 'device-key-modal';
+  overlay.className = 'fixed inset-0 z-[100] bg-slate-950/50 flex items-center justify-center p-4';
+  const panel = document.createElement('div');
+  panel.className = 'w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl';
+  const heading = document.createElement('h2');
+  heading.className = 'text-lg font-bold text-slate-900';
+  heading.textContent = title;
+  const description = document.createElement('p');
+  description.className = 'mt-2 text-sm text-slate-600';
+  description.textContent = `For ${name}. Save this API key now — it is shown only once. Copy it and update the device configuration before closing.`;
+  const field = document.createElement('input');
+  field.readOnly = true;
+  field.value = key;
+  field.setAttribute('aria-label','Generated device API key');
+  field.className = 'mt-4 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-3 font-mono text-sm';
+  const actions = document.createElement('div');
+  actions.className = 'mt-4 flex justify-end gap-2';
+  const copy = document.createElement('button');
+  copy.type = 'button'; copy.className = 'h-10 rounded-lg border border-slate-300 px-4 text-sm font-medium'; copy.textContent = 'Copy key';
+  copy.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(key); UI.toast('API key copied.'); }
+    catch { field.focus(); field.select(); UI.toast('Clipboard access is unavailable. Copy the selected key manually.', 'error'); }
+  });
+  const close = document.createElement('button');
+  close.type = 'button'; close.className = 'h-10 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white'; close.textContent = 'Done';
+  close.addEventListener('click', () => overlay.remove());
+  actions.append(copy, close); panel.append(heading, description, field, actions); overlay.append(panel);
+  overlay.addEventListener('click', event => { if (event.target === overlay) overlay.remove(); });
+  document.body.append(overlay); field.focus(); field.select();
 }
 
 function formatTime(value) {

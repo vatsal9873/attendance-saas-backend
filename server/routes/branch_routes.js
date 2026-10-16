@@ -66,4 +66,34 @@ router.put('/:id', requireRoles('owner', 'admin'), async (req, res) => {
   }
 });
 
+router.delete('/:id', requireRoles('owner', 'admin'), async (req, res) => {
+  try {
+    const existing = await query('SELECT id, name, code FROM branches WHERE id=$1 AND tenant_id=$2', [req.params.id, req.tenantId]);
+    if (!existing.rows.length) return res.status(404).json({ error: 'Branch not found.' });
+    const [assigned, attachedDevices, branchHolidays] = await Promise.all([
+      query('SELECT COUNT(*)::int AS total FROM employees WHERE tenant_id=$1 AND branch_id=$2', [req.tenantId, req.params.id]),
+      query('SELECT COUNT(*)::int AS total FROM devices WHERE tenant_id=$1 AND branch_id=$2', [req.tenantId, req.params.id]),
+      query('SELECT COUNT(*)::int AS total FROM company_holidays WHERE tenant_id=$1 AND branch_id=$2', [req.tenantId, req.params.id]),
+    ]);
+    const references = [
+      ['employee', Number(assigned.rows[0]?.total || 0)],
+      ['device', Number(attachedDevices.rows[0]?.total || 0)],
+      ['branch-specific holiday', Number(branchHolidays.rows[0]?.total || 0)],
+    ].filter(([, count]) => count > 0);
+    if (references.length) {
+      return res.status(409).json({
+        error: 'This branch is still referenced by ' + references.map(([label, count]) => count + ' ' + label + (count === 1 ? '' : 's')).join(', ') + '. Reassign linked records or deactivate the branch to preserve history.',
+      });
+    }
+    const removed = await query('DELETE FROM branches WHERE id=$1 AND tenant_id=$2 RETURNING id,name,code', [req.params.id, req.tenantId]);
+    if (!removed.rows.length) return res.status(404).json({ error: 'Branch not found.' });
+    await audit({ tenantId:req.tenantId, userId:req.user.id, action:'branch.deleted', entityType:'branch', entityId:removed.rows[0].id, metadata:{name:removed.rows[0].name,code:removed.rows[0].code} });
+    return res.status(204).end();
+  } catch (err) {
+    if (err.code === '23503') return res.status(409).json({ error: 'This branch is referenced by existing records. Deactivate it instead to preserve history.' });
+    console.error('[Delete Branch Error]', err);
+    return res.status(500).json({ error: 'Failed to delete branch.' });
+  }
+});
+
 module.exports = router;

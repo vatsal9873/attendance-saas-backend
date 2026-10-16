@@ -8,6 +8,8 @@
     "migrate": "node server/db/migrate.js",
     "seed": "node server/db/seed_saas.js",
     "test:saas": "node tests/test_saas_backend.js",
+    "test:payroll": "node tests/payroll_critical.test.js",
+    "test:platform-admin": "node tests/platform_admin.test.js",
     "test:integration": "sh test_integration.sh",
     "test:adms": "node tests/adms_service.test.js",
     "test:phase1": "node tests/alpha_phase1.test.js",

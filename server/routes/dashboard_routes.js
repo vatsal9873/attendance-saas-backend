@@ -60,15 +60,20 @@ function calculateAttendanceOverview(records, activeBreakCount = 0, now = new Da
     const onLeave = status === 'On Leave' || (Boolean(record.approved_leave) && !hasPunch);
     const isAbsent = status === 'Absent' || (!hasPunch && !onLeave && !['Off', 'Holiday', 'Unpaid Holiday'].includes(status));
 
-    if (hasPunch) overview.present += 1;
+    // Keep the Present tile mutually exclusive with Late and Half Day tiles.
+    // A recorded punch alone does not make a late/half-day row fully Present.
+    if (status === 'Present') overview.present += 1;
     if (isAbsent) overview.absent += 1;
     if (status === 'Half Day' || record.is_half_day) overview.halfDay += 1;
     if (Number(record.late_minutes || 0) > 0 || status === 'Late' || status === 'Late + Early Leave') overview.lateComers += 1;
-    if (Number(record.early_leave_minutes || 0) > 0 || status === 'Early Leave' || status === 'Late + Early Leave') overview.earlyLeaving += 1;
     if (onLeave) overview.onLeave += 1;
 
     const workDate = workDateString(record.work_date);
     const endInstant = scheduledEndInstant(workDate, record.schedule);
+    const outInstant = record.last_out ? new Date(record.last_out) : null;
+    const checkedOutEarly = Boolean(outInstant && endInstant && !Number.isNaN(outInstant.getTime()) && outInstant < endInstant);
+    if (Number(record.early_leave_minutes || 0) > 0 || checkedOutEarly || status === 'Early Leave' || status === 'Late + Early Leave') overview.earlyLeaving += 1;
+
     if (hasPunch && !record.last_out && endInstant) {
       const nowDate = now instanceof Date ? now : new Date(now);
       if (!Number.isNaN(nowDate.getTime()) && nowDate >= endInstant) overview.missPunch += 1;
