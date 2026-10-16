@@ -86,6 +86,21 @@ router.put('/:id', requireRoles('owner', 'admin'), async (req, res) => {
   }
 });
 
+router.post('/:id/reset-password', requireRoles('owner', 'admin'), async (req, res) => {
+  const newPassword=req.body?.newPassword;
+  if(typeof newPassword!=='string'||newPassword.length<8||newPassword.length>128)return res.status(400).json({error:'Temporary password must be 8 to 128 characters.'});
+  if(req.params.id===req.user.id)return res.status(400).json({error:'Use Settings → Password & sign-in to change your own password.'});
+  try{
+    const target=await query('SELECT id,role,email,name FROM users WHERE id=$1 AND tenant_id=$2',[req.params.id,req.tenantId]);
+    if(!target.rows.length)return res.status(404).json({error:'User not found.'});
+    if(target.rows[0].role==='owner'&&req.user.role!=='owner')return res.status(403).json({error:'Only an Owner can reset an Owner account password.'});
+    const passwordHash=await bcrypt.hash(newPassword,12);
+    await query('UPDATE users SET password_hash=$1,auth_version=auth_version+1,updated_at=NOW() WHERE id=$2 AND tenant_id=$3',[passwordHash,req.params.id,req.tenantId]);
+    await audit({tenantId:req.tenantId,userId:req.user.id,action:'user.password_reset_by_admin',entityType:'user',entityId:req.params.id,metadata:{targetEmail:target.rows[0].email,targetRole:target.rows[0].role},ipAddress:req.ip});
+    return res.json({message:'Password reset. The user must sign in with the new password; previous sessions have been revoked.'});
+  }catch(err){console.error('[User Password Reset Error]',err);return res.status(500).json({error:'Failed to reset user password.'})}
+});
+
 router.delete('/:id', requireRoles('owner', 'admin'), async (req, res) => {
   if (req.params.id === req.user.id) return res.status(400).json({ error: 'You cannot remove your own access' });
   try {
