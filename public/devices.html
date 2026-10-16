@@ -67,6 +67,7 @@ async function load() {
         <h2 class="text-lg font-semibold text-slate-900 mb-4">Add Device</h2>
         <form id="add-form" class="space-y-3">
           <input required name="name" placeholder="Device name (e.g. Front Door)" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+          <input required name="serialNumber" maxlength="100" placeholder="Device serial number (printed on device)" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
           <input required name="location" placeholder="Location / branch" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
           <select required name="type" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm">
             <option value="Fingerprint">Fingerprint</option>
@@ -121,7 +122,7 @@ async function rotateKey(id, name) {
   if (!confirm(`Rotate the API key for ${name}? The current key will stop working immediately.`)) return;
   try {
     const result = await Api.post(`/api/v1/devices/${id}/rotate-key`, {});
-    window.prompt(`New API key for ${name}. Save it now — it is shown only once:`, result.apiKey); UI.toast('Device API key rotated.');
+    window.prompt(`New API key for ${name}. This exact key is active now; do not edit it. Copy and save it securely. It is shown only once:`, result.apiKey); UI.toast('Device API key rotated. The previous key is invalid.');
   } catch (err) { UI.toast(err.message, 'error'); }
 }
 
