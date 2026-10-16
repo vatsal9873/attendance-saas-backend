@@ -287,3 +287,4 @@ router.patch('/:id/status',requireRoles('owner','admin','manager'),async(req,res
 router.post('/:id/approve',requireRoles('owner','admin','manager'),async(req,res)=>{const result=await transitionLeave(req,'Approved',req.params.id);res.status(result.code).json(result.body);});
 router.post('/:id/reject',requireRoles('owner','admin','manager'),async(req,res)=>{const result=await transitionLeave(req,'Rejected',req.params.id);res.status(result.code).json(result.body);});
 module.exports=router;
+module.exports.validatePolicyInput=validatePolicyInput;
