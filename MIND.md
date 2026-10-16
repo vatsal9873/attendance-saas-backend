@@ -3543,3 +3543,33 @@ Customer pays / signs up with SalarySathi
 ```
 
 Do not create customer companies by exposing database credentials or direct public database access. Provision them through the protected backend/SuperAdmin workflow. Passwords and secrets must never be stored in MIND.md.
+
+
+---
+
+## SalarySathi QA remediation log — 2026-10-16
+
+This section records the current testing-branch remediation work. It does not change the product rules above or authorize production deployment.
+
+### Verified fixes and safeguards
+
+- Attendance manual correction requires at least one valid 24-hour `HH:MM` punch time and a non-empty reason. Blank-in/blank-out requests are rejected; valid Unicode reason text is accepted while unsupported control characters and oversized reasons are rejected. Corrections record audit history.
+- The attendance UI presents the ambiguous legacy `Off` value as `Weekly Off`.
+- Device registration requires an explicit normalized hardware serial. Duplicate serials in a tenant are rejected; newly registered devices remain offline until an online action/heartbeat; API-key rotation creates a server-generated key and invalidates the old key. The new secret is shown once by the UI.
+- Branch deletion is blocked when employees, devices, or branch-specific holidays still reference that branch. The UI binds actions using data attributes rather than interpolating branch labels into inline JavaScript.
+- Leave policy annual allowance, maximum consecutive leave and carry-forward maximum must be whole numbers within the 365-day cap. Calendar leave duration must match the selected date range as a whole number. Leave-application modal/date fields adapt to short viewports.
+- Payroll calculation and workflow are covered by a dedicated critical test in CI. Employee approval uses generated PostgreSQL placeholders; seeded historical payroll fixtures now have joining dates before the test period.
+- Tenant owners cannot change their subscription plan from company settings/API; plan changes remain a SalarySathi administration responsibility.
+- A protected Platform Admin page lists tenant owners and provides a SuperAdmin-only owner password-recovery action. The generated temporary password is shown once, existing sessions are revoked, and identity verification is required before use.
+- The shared header has a theme toggle and contextual search input; Employee bulk status uses a constrained selection control rather than free-form status text.
+
+### Verification record
+
+On 2026-10-16, the testing branch head `3c367b205967d79f9053a68c2d60c4e8c21c8a3d` passed these GitHub Actions workflows:
+
+- CI Regression, run 507.
+- Payroll Critical Verification, run 224.
+
+The CI run includes the ADMS parser, Phase 1–19 attendance/security/regression checks, Phase 26–28 dashboard/attendance checks, the payroll critical formula/UI-syntax test, the isolated SaaS API regression suite, and the HTTP integration smoke test. The isolated suite uses `pg-mem` and explicitly refuses to run against a configured Neon/PostgreSQL database. It covers manual punch edge cases and Unicode reasons, leave validation, payroll approval/finalization, device serial uniqueness and key rotation, device online status, branch-reference deletion protection, password recovery, subscription enforcement, and tenant isolation.
+
+Passing CI does not replace a browser-based responsive/UI pass against the intended Render testing service. No Neon data was modified and no Render deployment was triggered during this remediation. Before live testing, identify the correct Render testing workspace and verify it is not production.
