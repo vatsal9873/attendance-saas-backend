@@ -27,6 +27,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Dependency security audit diagnostic
+        run: |
+          npm audit --json > npm-audit-report.json || true
+          node -e "const r=require('./npm-audit-report.json'); console.log('AUDIT_METADATA',JSON.stringify(r.metadata?.vulnerabilities||{})); for (const [name,v] of Object.entries(r.vulnerabilities||{})) { console.log('AUDIT_ITEM',JSON.stringify({name,severity:v.severity,range:v.range,isDirect:v.isDirect,via:v.via.map(x=>typeof x==='string'?x:{name:x.name,title:x.title,url:x.url,range:x.range}),fixAvailable:v.fixAvailable})); }"
+
       - name: eSSL ADMS parser regression
         run: npm run test:adms
 
