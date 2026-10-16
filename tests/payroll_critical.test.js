@@ -139,7 +139,7 @@ function row(extraEmp={},attendance=[],leaves=[],evalDates=evaluationDates,denom
 {
   const rules=JSON.parse(JSON.stringify(baseRules));
   rules.compliance={pfEnabled:true,pfEmployeeRate:12,pfEmployerRate:12,pfBasePercent:100,esiEnabled:false,esiEmployeeRate:0,esiEmployerRate:0,esiBasePercent:100,ptEnabled:false,ptFixedAmount:0,tdsEnabled:false,tdsMode:'percent',tdsRate:0,tdsFixedAmount:0};
-  const r=row({base_salary:30000,basic_salary:20000,pf_applicable:true},[],[],[],denominatorDates);
+  const r=row({base_salary:30000,basic_salary:20000,pf_applicable:true},[],[],[],denominatorDates,[],rules);
   assert.equal(r.statutoryDeductions,2400);
   assert.equal(r.finalSalary,27600);
 }
