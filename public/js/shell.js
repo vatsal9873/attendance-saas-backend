@@ -11,6 +11,7 @@ const SEARCH_CONTEXT = {
 
 const NAV_ITEMS = [
   { key: 'dashboard', label: 'Dashboard', icon: 'dashboard', href: 'dashboard.html' },
+  { key: 'platform-admin', label: 'Platform Admin', icon: 'admin_panel_settings', href: 'platform-admin.html', superAdminOnly: true },
   { key: 'employees', label: 'Employees', icon: 'badge', href: 'employees.html' },
   { key: 'attendance', label: 'Attendance Records', icon: 'schedule', href: 'attendance.html' },
   { key: 'devices', label: 'Devices', icon: 'fingerprint', href: 'devices.html' },
@@ -27,7 +28,13 @@ function renderShell(user = null) {
   const activeUser = user || { name: 'User', title: '', role: '' };
   const initials = activeUser.name ? activeUser.name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase() : 'U';
   const safe = (v) => window.UI ? UI.escapeHtml(v) : String(v ?? '');
-  const visibleNav = NAV_ITEMS.filter(item => !item.ownerOnly || activeUser.role === 'Owner');
+  const activeRole = String(activeUser.role || '').trim().toLowerCase();
+  const visibleNav = NAV_ITEMS.filter(item => {
+    if (item.superAdminOnly) return activeRole === 'superadmin';
+    if (activeRole === 'superadmin') return false;
+    if (item.ownerOnly) return activeRole === 'owner';
+    return true;
+  });
   const navHtml = visibleNav.map(item => `
     <a href="${item.href}" class="${item.key === page ? 'sf-active' : ''}">
       <span class="material-symbols-outlined">${item.icon}</span><span>${item.label === 'Attendance Records' ? 'Attendance' : item.label}</span>
