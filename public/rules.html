@@ -32,18 +32,139 @@ function openLeavePolicy(id){const p=(state.leavePolicies||[]).find(x=>x.id===id
 async function saveLeavePolicy(e){e.preventDefault();const id=e.target.dataset.id;const unlimited=$('lp-unlimited').checked;const body={name:$('lp-name').value.trim(),paid:$('lp-paid').checked,requiresApproval:$('lp-approval').checked,deductsBalance:!unlimited,annualAllowance:unlimited?0:Number($('lp-days').value||0),maxConsecutiveDays:null,carryForward:false,carryForwardMax:0,applicability:'all',effectiveFrom:new Date().toISOString().slice(0,10),effectiveTo:null,employeeIds:[],syncCurrentYear:Boolean(id)};try{if(id)await Api.put('/api/v1/leave/settings/policies/'+id,body);else await Api.post('/api/v1/leave/settings/policies',body);UI.toast('Leave type saved.');closeWorkforceModal();await load()}catch(err){UI.toast(err.message,'error')}}
 async function disableLeavePolicy(id){const p=(state.leavePolicies||[]).find(x=>x.id===id);if(!p||!confirm('Disable '+p.name+'? Existing leave history will remain.'))return;try{await Api.del('/api/v1/leave/settings/policies/'+id);UI.toast('Leave type disabled.');await load()}catch(e){UI.toast(e.message,'error')}}
 
-function render(){const el=$('page-content'),me=Api.user();if(!me||me.role!=='Owner'){el.innerHTML='<div class="bg-white border border-red-200 rounded-2xl p-7"><h1 class="text-xl font-bold">Owner access required</h1><p class="text-sm text-slate-500 mt-2">Company rules can only be changed by the Owner.</p></div>';return}
-el.innerHTML=`<div class="sf-titlebar"><div><h1 class="sf-page-title">Rules</h1><p>Set attendance, leave, payroll and workforce rules for your company.</p></div><div class="flex items-center gap-2"><span class="sf-status-pill"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>${state.rules.length} rules</span></div></div>
-<div class="bg-white border border-slate-200 rounded-2xl p-4 md:p-5 mb-5"><div class="flex gap-3 items-start"><div class="rule-icon shrink-0"><span class="material-symbols-outlined">tune</span></div><div><h2 class="font-bold text-slate-900">Company rulebook</h2><p class="text-sm text-slate-500 mt-1">Configure each rule once. Salary Sathi uses these settings across attendance, leave and payroll workflows.</p></div></div></div>
-<div class="grid grid-cols-1 xl:grid-cols-2 gap-4">${state.rules.map(r=>`<article class="rule-card bg-white border border-slate-200 rounded-2xl p-5"><div class="flex items-start gap-4"><div class="rule-icon shrink-0"><span class="material-symbols-outlined">${esc(r.icon)}</span></div><div class="min-w-0 flex-1"><div class="flex items-start justify-between gap-3"><div><h3 class="font-bold text-slate-900">${esc(r.name)}</h3><p class="text-sm text-slate-500 mt-1 leading-5">${esc(r.description)}</p></div><span class="text-xs px-2.5 py-1 rounded-full ${r.enabled?'bg-emerald-50 text-emerald-700':'bg-slate-100 text-slate-500'}">${r.enabled?'Active':'Off'}</span></div><div class="mt-4 flex items-center justify-between gap-3"><div class="text-xs text-slate-400">${summary(r)}</div><a href="/rule-config.html?rule=${encodeURIComponent(r.key)}" class="sf-primary-btn h-9 px-3 text-xs inline-flex items-center gap-1.5" aria-label="Configure ${esc(r.name)}"><span class="material-symbols-outlined text-[16px]">settings</span>Configure</a></div></div></div></article>`).join('')}</div>
-<div class="grid grid-cols-1 xl:grid-cols-2 gap-4 mt-5">
-<article class="rule-card bg-white border border-slate-200 rounded-2xl p-5"><div class="flex items-start gap-4"><div class="rule-icon shrink-0"><span class="material-symbols-outlined">schedule</span></div><div class="min-w-0 flex-1"><div class="flex items-start justify-between gap-3"><div><h3 class="font-bold text-slate-900">Shift Policy</h3><p class="text-sm text-slate-500 mt-1 leading-5">Manage employee work schedules, weekly-off occurrences and late grace periods.</p></div><span class="text-xs px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700">Active</span></div><div class="mt-4 flex items-center justify-between gap-3"><div class="text-xs text-slate-400">${state.shiftPolicies.length} configured</div><a href="/shift-policies.html" class="sf-primary-btn h-9 px-3 text-xs inline-flex items-center gap-1.5" style="position:relative;z-index:5;pointer-events:auto" aria-label="Configure Shift Policy"><span class="material-symbols-outlined text-[16px]">settings</span>Configure</a></div></div></div></article>
-<article class="rule-card bg-white border border-slate-200 rounded-2xl p-5"><div class="flex items-start gap-4"><div class="rule-icon shrink-0"><span class="material-symbols-outlined">event</span></div><div class="min-w-0 flex-1"><div class="flex items-start justify-between gap-3"><div><h3 class="font-bold text-slate-900">Holiday Policy</h3><p class="text-sm text-slate-500 mt-1 leading-5">Manage company holidays, paid/unpaid days and holiday overtime.</p></div><span class="text-xs px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700">Active</span></div><div class="mt-4 flex items-center justify-between gap-3"><div class="text-xs text-slate-400">${state.holidays.length} configured</div><a href="/holiday-calendar.html" class="sf-primary-btn h-9 px-3 text-xs inline-flex items-center gap-1.5" style="position:relative;z-index:5;pointer-events:auto" aria-label="Configure Holiday Policy"><span class="material-symbols-outlined text-[16px]">settings</span>Configure</a></div></div></div></article>
-<article class="rule-card bg-white border border-slate-200 rounded-2xl p-5"><div class="flex items-start gap-4"><div class="rule-icon shrink-0"><span class="material-symbols-outlined">event_busy</span></div><div class="min-w-0 flex-1"><div class="flex items-start justify-between gap-3"><div><h3 class="font-bold text-slate-900">Leave Types</h3><p class="text-sm text-slate-500 mt-1 leading-5">Manage paid/unpaid leave, yearly allowance and approval requirements.</p></div><span class="text-xs px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700">Active</span></div><div class="mt-4 flex items-center justify-between gap-3"><div class="text-xs text-slate-400">${state.leavePolicies.length} configured</div><a href="/leave-types.html" class="sf-primary-btn h-9 px-3 text-xs inline-flex items-center gap-1.5" style="position:relative;z-index:5;pointer-events:auto" aria-label="Configure Leave Types"><span class="material-symbols-outlined text-[16px]">settings</span>Configure</a></div></div></div></article>
-</div>
-<div id="workforce-modal-root"></div>
-<div id="rule-modal" class="hidden fixed inset-0 bg-slate-950/45 z-50 p-4 md:p-8" style="display:none;pointer-events:none;"><div class="bg-white rounded-2xl w-full max-w-2xl mx-auto mt-2 md:mt-6 shadow-2xl rule-config"><div class="sticky top-0 bg-white border-b border-slate-100 px-6 py-5 flex items-center justify-between z-10"><div><h2 id="rule-title" class="text-xl font-bold text-slate-900"></h2><p id="rule-description" class="text-sm text-slate-500 mt-1"></p></div><button onclick="closeRule()" class="sf-icon-btn" aria-label="Close"><span class="material-symbols-outlined">close</span></button></div><form id="rule-form" class="p-6 space-y-5"></form></div></div>`;
+function formatRuleValue(field, value) {
+  if (field.type === 'toggle') return value ? 'Enabled' : 'Disabled';
+  if (value === undefined || value === null || value === '') return 'Not configured';
+  if (field.type === 'date') return formatRuleDate(value);
+  if (field.type === 'select') {
+    const known = {
+      scheduled_days: 'Scheduled working days',
+      fixed_days: 'Fixed number of days',
+      calendar_days: 'Calendar days',
+      manual_correction_required: 'Manual correction required',
+      record_only: 'Record only',
+      auto_close_at_shift_end: 'Auto-close at shift end',
+      exception: 'Flag as an exception',
+      deduct: 'Deduct from working time',
+      percent: 'Percentage',
+      fixed: 'Fixed amount'
+    };
+    return known[value] || String(value).replace(/[_-]+/g, ' ').replace(/\b\w/g, letter => letter.toUpperCase());
+  }
+  const number = Number(value);
+  if (!Number.isFinite(number)) return String(value);
+  const formatted = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(number);
+  const label = String(field.label || '').toLowerCase();
+  if (/%|percent/.test(label)) return formatted + '%';
+  if (label.includes('multiplier')) return formatted + '×';
+  if (label.includes('minutes')) return formatted + ' min';
+  if (label.includes('hours/day')) return formatted + ' hours';
+  if (label.includes('fixed amount')) return '₹' + formatted;
+  return formatted;
 }
+function formatRuleDate(value) {
+  if (!value) return 'Not configured';
+  const raw = String(value).slice(0, 10);
+  const match = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return match ? match[3] + '/' + match[2] + '/' + match[1] : raw;
+}
+function renderSettingGrid(fields, settings) {
+  return '<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">' +
+    (fields || []).map(field => '<div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3 min-w-0">' +
+      '<div class="text-xs font-medium text-slate-500">' + esc(field.label) + '</div>' +
+      '<div class="text-sm font-semibold text-slate-900 mt-1 break-words">' + esc(formatRuleValue(field, settings ? settings[field.key] : undefined)) + '</div>' +
+    '</div>').join('') + '</div>';
+}
+function normalizeShiftDays(value) {
+  if (typeof value === 'string') {
+    try { value = JSON.parse(value); } catch { value = {}; }
+  }
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+}
+function renderShiftOverview() {
+  const items = (state.shiftPolicies || []).map(shift => {
+    const days = normalizeShiftDays(shift.days);
+    const dayTiles = DAY_ORDER.map(day => {
+      const config = days[day] || {};
+      const name = day.charAt(0).toUpperCase() + day.slice(1);
+      if (!config.working) {
+        return '<div class="rounded-lg border border-slate-200 bg-slate-50 p-2"><div class="text-xs text-slate-500">' + name + '</div><div class="text-sm font-semibold text-slate-500 mt-1">Weekly off</div></div>';
+      }
+      const offWeeks = Array.isArray(config.offWeeks) && config.offWeeks.length
+        ? '<div class="text-[11px] text-amber-700 mt-1">Off on week ' + config.offWeeks.map(esc).join(', ') + '</div>' : '';
+      return '<div class="rounded-lg border border-slate-200 p-2"><div class="text-xs text-slate-500">' + name + '</div><div class="text-sm font-semibold text-slate-900 mt-1">' + esc(config.start || '—') + '–' + esc(config.end || '—') + '</div>' + offWeeks + '</div>';
+    }).join('');
+    return '<div class="rounded-xl border border-slate-200 p-4">' +
+      '<div class="flex flex-col sm:flex-row sm:items-start justify-between gap-2 mb-3"><div><h4 class="font-semibold text-slate-900">' + esc(shift.name || 'Shift policy') + '</h4><p class="text-xs text-slate-500 mt-1">Grace period: ' + esc(shift.grace_period_minutes ?? 10) + ' minutes</p></div><span class="text-xs text-slate-500">Configured schedule</span></div>' +
+      '<div class="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2">' + dayTiles + '</div></div>';
+  }).join('');
+  return '<details data-rule-details class="rule-card bg-white border border-slate-200 rounded-2xl overflow-hidden">' +
+    '<summary class="cursor-pointer list-none p-4 md:p-5 flex items-center gap-3"><div class="rule-icon shrink-0"><span class="material-symbols-outlined">schedule</span></div><div class="min-w-0 flex-1"><div class="font-bold text-slate-900">Shift Policy</div><div class="text-sm text-slate-500 mt-1">Shift timings, working days, weekly-off occurrences and grace periods.</div></div><span class="text-xs font-medium text-slate-500 whitespace-nowrap">' + (state.shiftPolicies || []).length + ' configured</span><span class="material-symbols-outlined text-slate-500">expand_more</span></summary>' +
+    '<div class="px-4 md:px-5 pb-5 space-y-3">' + (items || '<p class="text-sm text-slate-500">No shift policies have been configured yet.</p>') +
+    '<div class="pt-2"><a href="/shift-policies.html" class="sf-primary-btn h-9 px-3 text-xs inline-flex items-center gap-1.5">Manage Shift Policies <span class="material-symbols-outlined text-base">arrow_forward</span></a></div></div></details>';
+}
+function renderHolidayOverview() {
+  const items = (state.holidays || []).map(holiday => '<div class="rounded-xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3">' +
+    '<div class="min-w-0"><div class="font-semibold text-slate-900">' + esc(holiday.name || 'Company holiday') + '</div><div class="text-sm text-slate-500 mt-1">' + esc(formatRuleDate(holiday.holiday_date)) + (holiday.branch_name ? ' · ' + esc(holiday.branch_name) : ' · All branches') + '</div></div>' +
+    '<div class="flex flex-wrap gap-2"><span class="text-xs px-2.5 py-1 rounded-full ' + (holiday.paid ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600') + '">' + (holiday.paid ? 'Paid holiday' : 'Unpaid holiday') + '</span><span class="text-xs px-2.5 py-1 rounded-full ' + (holiday.overtime_enabled ? 'bg-indigo-50 text-indigo-700' : 'bg-slate-100 text-slate-600') + '">' + (holiday.overtime_enabled ? 'Holiday work = overtime' : 'No holiday overtime') + '</span></div></div>').join('');
+  return '<details data-rule-details class="rule-card bg-white border border-slate-200 rounded-2xl overflow-hidden">' +
+    '<summary class="cursor-pointer list-none p-4 md:p-5 flex items-center gap-3"><div class="rule-icon shrink-0"><span class="material-symbols-outlined">event</span></div><div class="min-w-0 flex-1"><div class="font-bold text-slate-900">Holiday Policy</div><div class="text-sm text-slate-500 mt-1">Dates, paid/unpaid rules, branch coverage and overtime treatment.</div></div><span class="text-xs font-medium text-slate-500 whitespace-nowrap">' + (state.holidays || []).length + ' holidays</span><span class="material-symbols-outlined text-slate-500">expand_more</span></summary>' +
+    '<div class="px-4 md:px-5 pb-5 space-y-3">' + (items || '<p class="text-sm text-slate-500">No company holidays have been configured yet.</p>') +
+    '<div class="pt-2"><a href="/holiday-calendar.html" class="sf-primary-btn h-9 px-3 text-xs inline-flex items-center gap-1.5">Manage Holidays <span class="material-symbols-outlined text-base">arrow_forward</span></a></div></div></details>';
+}
+function renderLeaveOverview() {
+  const items = (state.leavePolicies || []).map(policy => {
+    const values = [
+      ['Leave type', policy.name || 'Unnamed leave type'],
+      ['Paid status', policy.paid ? 'Paid' : 'Unpaid'],
+      ['Annual allowance', policy.deductsBalance ? String(policy.annualAllowance ?? 0) + ' days/year' : 'Unlimited'],
+      ['Deduct from balance', policy.deductsBalance ? 'Yes' : 'No'],
+      ['Approval', policy.requiresApproval ? 'Manager/Owner approval required' : 'Auto-approved'],
+      ['Maximum consecutive days', policy.maxConsecutiveDays == null ? 'Not limited' : String(policy.maxConsecutiveDays) + ' days'],
+      ['Carry forward', policy.carryForward ? 'Enabled · ' + String(policy.carryForwardMax ?? 0) + ' days maximum' : 'Disabled'],
+      ['Applicability', String(policy.applicability || 'All employees').replace(/[_-]+/g, ' ')],
+      ['Effective from', formatRuleDate(policy.effectiveFrom || policy.effective_from)],
+      ['Effective until', policy.effectiveTo || policy.effective_to ? formatRuleDate(policy.effectiveTo || policy.effective_to) : 'No end date'],
+      ['Status', (policy.isActive ?? policy.is_active) === false ? 'Disabled' : 'Active']
+    ];
+    return '<div class="rounded-xl border border-slate-200 p-4"><div class="flex flex-wrap items-center justify-between gap-2 mb-3"><h4 class="font-semibold text-slate-900">' + esc(policy.name || 'Leave type') + '</h4><span class="text-xs px-2.5 py-1 rounded-full ' + ((policy.isActive ?? policy.is_active) === false ? 'bg-slate-100 text-slate-600' : 'bg-emerald-50 text-emerald-700') + '">' + ((policy.isActive ?? policy.is_active) === false ? 'Disabled' : 'Active') + '</span></div><div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">' +
+      values.map(([label, value]) => '<div class="rounded-lg bg-slate-50 p-3 min-w-0"><div class="text-xs text-slate-500">' + esc(label) + '</div><div class="text-sm font-semibold text-slate-900 mt-1 break-words">' + esc(value) + '</div></div>').join('') +
+      '</div></div>';
+  }).join('');
+  return '<details data-rule-details class="rule-card bg-white border border-slate-200 rounded-2xl overflow-hidden">' +
+    '<summary class="cursor-pointer list-none p-4 md:p-5 flex items-center gap-3"><div class="rule-icon shrink-0"><span class="material-symbols-outlined">event_busy</span></div><div class="min-w-0 flex-1"><div class="font-bold text-slate-900">Leave Types & Policy</div><div class="text-sm text-slate-500 mt-1">Paid/unpaid leave, annual balances, consecutive-day limits, carry-forward and approval rules.</div></div><span class="text-xs font-medium text-slate-500 whitespace-nowrap">' + (state.leavePolicies || []).length + ' leave types</span><span class="material-symbols-outlined text-slate-500">expand_more</span></summary>' +
+    '<div class="px-4 md:px-5 pb-5 space-y-3">' + (items || '<p class="text-sm text-slate-500">No leave types have been configured yet.</p>') +
+    '<div class="pt-2"><a href="/leave-types.html" class="sf-primary-btn h-9 px-3 text-xs inline-flex items-center gap-1.5">Manage Leave Types <span class="material-symbols-outlined text-base">arrow_forward</span></a></div></div></details>';
+}
+function render() {
+  const el = $('page-content');
+  const me = Api.user();
+  const role = String(me && me.role || '').trim().toLowerCase();
+  if (!me || role !== 'owner') {
+    el.innerHTML = '<div class="bg-white border border-red-200 rounded-2xl p-7"><h1 class="text-xl font-bold">Owner access required</h1><p class="text-sm text-slate-500 mt-2">Company rules can only be changed by the Owner.</p></div>';
+    return;
+  }
+  const ruleCards = (state.rules || []).map(rule => {
+    const enabled = Boolean(rule.enabled);
+    const fields = (rule.fields || []);
+    const preview = fields.slice(0, 3).map(field => '<span class="inline-flex items-center rounded-md bg-slate-100 px-2 py-1 text-xs text-slate-600">' + esc(field.label) + ': ' + esc(formatRuleValue(field, rule.settings && rule.settings[field.key])) + '</span>').join(' ');
+    return '<details data-rule-details class="rule-card bg-white border border-slate-200 rounded-2xl overflow-hidden">' +
+      '<summary class="cursor-pointer list-none p-4 md:p-5 flex items-center gap-3"><div class="rule-icon shrink-0"><span class="material-symbols-outlined">' + esc(rule.icon) + '</span></div><div class="min-w-0 flex-1"><div class="flex flex-wrap items-center gap-2"><h3 class="font-bold text-slate-900">' + esc(rule.name) + '</h3><span class="text-xs px-2.5 py-1 rounded-full ' + (enabled ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600') + '">' + (enabled ? 'Active' : 'Disabled') + '</span></div><p class="text-sm text-slate-500 mt-1 leading-5">' + esc(rule.description) + '</p><div class="flex flex-wrap gap-1.5 mt-3">' + preview + '</div></div><span class="material-symbols-outlined text-slate-500">expand_more</span></summary>' +
+      '<div class="px-4 md:px-5 pb-5"><div class="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">All saved settings</div>' +
+      renderSettingGrid(fields, rule.settings || {}) +
+      '<div class="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-slate-100"><div class="text-xs text-slate-500">Effective from: ' + esc(formatRuleDate(rule.settings && rule.settings.effectiveFrom)) + '</div><a href="/rule-config.html?rule=' + encodeURIComponent(rule.key) + '" class="sf-primary-btn h-9 px-3 text-xs inline-flex items-center justify-center gap-1.5">Edit settings <span class="material-symbols-outlined text-base">edit</span></a></div></div></details>';
+  }).join('');
+
+  el.innerHTML = '<div class="sf-titlebar"><div><h1 class="sf-page-title">Rules</h1><p>Review all company rules and their saved settings in one place.</p></div><div class="flex items-center gap-2"><span class="sf-status-pill"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>8 policy areas</span></div></div>' +
+    '<div class="bg-white border border-slate-200 rounded-2xl p-4 md:p-5 mb-5"><div class="flex flex-col md:flex-row md:items-center justify-between gap-4"><div class="flex gap-3 items-start"><div class="rule-icon shrink-0"><span class="material-symbols-outlined">tune</span></div><div><h2 class="font-bold text-slate-900">Company rulebook overview</h2><p class="text-sm text-slate-500 mt-1">Expand any section to see every saved value, then use Edit settings or Manage to change it.</p></div></div><div class="flex flex-wrap gap-2"><button type="button" id="expand-all-rules" class="sf-secondary-btn h-9 px-3 text-xs">Expand all</button><button type="button" id="collapse-all-rules" class="sf-secondary-btn h-9 px-3 text-xs">Collapse all</button></div></div></div>' +
+    '<div id="rule-overview-list" class="space-y-3">' +
+      ruleCards + renderShiftOverview() + renderHolidayOverview() + renderLeaveOverview() +
+    '</div>';
+
+  $('expand-all-rules').addEventListener('click', () => document.querySelectorAll('#rule-overview-list details[data-rule-details]').forEach(item => { item.open = true; }));
+  $('collapse-all-rules').addEventListener('click', () => document.querySelectorAll('#rule-overview-list details[data-rule-details]').forEach(item => { item.open = false; }));
+}
+
 function summary(r){const vals=r.settings||{};const entries=r.fields.slice(0,2).map(f=>f[0]).filter(k=>vals[k]!==undefined);return entries.map(k=>{let v=vals[k];if(Array.isArray(v))v=v.join(', ');return esc(String(v))}).join(' · ')||'Configured automatically'}
 function fieldHtml(f,val){const [key,label,type,opts]=f;if(type==='toggle')return `<label class="flex items-center justify-between gap-4 p-4 rounded-xl border border-slate-200 bg-slate-50 cursor-pointer"><span><span class="block text-sm font-semibold text-slate-800">${esc(label)}</span><span class="block text-xs text-slate-500 mt-1">Enable this control for the company.</span></span><input name="${esc(key)}" type="checkbox" ${val?'checked':''} class="w-5 h-5 accent-blue-600"></label>`;if(type==='multiselect')return `<div><label class="block text-sm font-semibold text-slate-800 mb-2">${esc(label)}</label><div class="grid grid-cols-2 sm:grid-cols-4 gap-2">${opts.map(o=>`<label class="flex items-center gap-2 border border-slate-200 rounded-lg px-3 py-2 text-sm"><input name="${esc(key)}" type="checkbox" value="${esc(o)}" ${Array.isArray(val)&&val.includes(o)?'checked':''} class="accent-blue-600">${esc(o)}</label>`).join('')}</div></div>`;if(type==='select')return `<label class="block"><span class="block text-sm font-semibold text-slate-800 mb-2">${esc(label)}</span><select name="${esc(key)}" class="w-full h-11 px-3 border border-slate-300 rounded-xl text-sm bg-white">${opts.map(o=>`<option value="${esc(o)}" ${String(val)===String(o)?'selected':''}>${esc(o)}</option>`).join('')}</select></label>`;if(type==='date')return `<label class="block"><span class="block text-sm font-semibold text-slate-800 mb-2">${esc(label)}</span><input name="${esc(key)}" type="date" value="${esc(val||'')}" class="w-full h-11 px-3 border border-slate-300 rounded-xl text-sm"></label>`;return `<label class="block"><span class="block text-sm font-semibold text-slate-800 mb-2">${esc(label)}</span><input name="${esc(key)}" type="number" min="0" step="0.5" value="${esc(val??0)}" class="w-full h-11 px-3 border border-slate-300 rounded-xl text-sm"></label>`}
 function openRule(key){const r=state.rules.find(x=>x.key===key);if(!r)return;const f=$('rule-form');$('rule-title').textContent=r.name;$('rule-description').textContent=r.description;f.innerHTML=`<label class="flex items-center justify-between p-4 border border-slate-200 rounded-xl bg-slate-50"><span><span class="block font-semibold text-sm">Rule enabled</span><span class="text-xs text-slate-500">Turn this rule off without deleting its settings.</span></span><input name="__enabled" type="checkbox" ${r.enabled?'checked':''} class="w-5 h-5 accent-blue-600"></label>`+r.fields.map(x=>fieldHtml(x,r.settings[x[0]])).join('')+`<div class="flex justify-end gap-2 pt-2 border-t border-slate-100"><button type="button" onclick="closeRule()" class="sf-secondary-btn">Cancel</button><button class="sf-primary-btn" type="submit">Save Rule</button></div>`;f.dataset.key=key;f.onsubmit=saveRule;$('rule-modal').classList.remove('hidden');$('rule-modal').style.display='block';$('rule-modal').style.pointerEvents='auto'}
