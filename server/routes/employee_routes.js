@@ -21,6 +21,7 @@ const DOCUMENT_RULES = {
   educationProof: ['Education proof', ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']],
   experienceProof: ['Experience proof', ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']],
   other: ['Other document', ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']],
+  profilePhoto: ['Profile photo', ['image/jpeg', 'image/png', 'image/webp']],
 };
 const MAX_EMPLOYEE_DOCUMENT_BYTES = 1.5 * 1024 * 1024;
 
@@ -196,6 +197,8 @@ router.post('/', requireRoles('owner', 'admin', 'manager'), checkEmployeeQuota, 
   const baseSalary = body.baseSalary;
   const dateJoined = validateDate(body.dateJoined, 'Joining date');
   const { shiftId, assignedDeviceId, branchId } = body;
+  const salaryUnit = String(body.salaryUnit || 'month').trim().toLowerCase();
+  if (!['month', 'day', 'hour'].includes(salaryUnit)) return res.status(400).json({ error: 'Salary unit must be month, day, or hour.' });
 
   if (!name || !department || !role || baseSalary === undefined || baseSalary === null || baseSalary === '' || !Number.isFinite(Number(baseSalary)) || Number(baseSalary) < 0) {
     return res.status(400).json({ error: 'name, department, role, and a non-negative baseSalary are required' });
@@ -242,11 +245,11 @@ router.post('/', requireRoles('owner', 'admin', 'manager'), checkEmployeeQuota, 
     for (let attempt = 0; attempt < 5; attempt += 1) {
       try {
         const insertRes = await query(
-          `INSERT INTO employees (tenant_id, emp_code, name, email, phone, department, role, base_salary, shift_id, assigned_device_id, biometric_pin, branch_id, date_joined, status)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, COALESCE($13::date, CURRENT_DATE), 'Active')
+          `INSERT INTO employees (tenant_id, emp_code, name, email, phone, department, role, base_salary, salary_unit, shift_id, assigned_device_id, biometric_pin, branch_id, date_joined, status)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, COALESCE($14::date, CURRENT_DATE), 'Active')
            RETURNING *`,
           [req.tenantId, finalEmpCode, name, email || null, phone || null, department, role,
-           Number(baseSalary), shiftId || null, assignedDeviceId || null, finalPin, branchId || null, dateJoined]
+           Number(baseSalary), salaryUnit, shiftId || null, assignedDeviceId || null, finalPin, branchId || null, dateJoined]
         );
         const createdId = insertRes.rows[0].id;
         await query('INSERT INTO employee_profiles(employee_id) VALUES($1) ON CONFLICT(employee_id) DO NOTHING', [createdId]);
@@ -408,15 +411,13 @@ async function saveBasicProfile(req, res, allowSensitive) {
       rfidCard: cleanString(body.rfidCard, 100),
       fingerprintEnrollmentStatus: cleanString(body.fingerprintEnrollmentStatus, 30) || 'not_enrolled',
       faceEnrollmentStatus: cleanString(body.faceEnrollmentStatus, 30) || 'not_enrolled',
-      weeklyOffDay: cleanString(body.weeklyOffDay, 20) || 'Sunday',
       attendancePolicy: cleanString(body.attendancePolicy, 100),
       latePolicy: cleanString(body.latePolicy, 100),
-      photoUrl: cleanString(body.photoUrl, 2000),
     };
     const columns = {
       personalEmail: 'personal_email', gender: 'gender', employmentType: 'employment_type', dateJoined: 'date_joined', reportingManagerId: 'reporting_manager_id',
       rfidCard: 'rfid_card', fingerprintEnrollmentStatus: 'fingerprint_enrollment_status', faceEnrollmentStatus: 'face_enrollment_status',
-      weeklyOffDay: 'weekly_off_day', attendancePolicy: 'attendance_policy', latePolicy: 'late_policy', photoUrl: 'photo_url',
+      attendancePolicy: 'attendance_policy', latePolicy: 'late_policy',
     };
     const sets = [];
     const params = [];
@@ -475,7 +476,7 @@ router.put('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) =
   const body = req.body || {};
   const fieldMap = {
     name: 'name', email: 'email', phone: 'phone', department: 'department', role: 'role',
-    baseSalary: 'base_salary', dateJoined: 'date_joined', shiftId: 'shift_id', assignedDeviceId: 'assigned_device_id',
+    baseSalary: 'base_salary', salaryUnit: 'salary_unit', dateJoined: 'date_joined', shiftId: 'shift_id', assignedDeviceId: 'assigned_device_id',
     biometricPin: 'biometric_pin', branchId: 'branch_id', status: 'status',
   };
   const managerEditableFields = new Set(['name', 'email', 'phone', 'department', 'role', 'shiftId', 'branchId', 'assignedDeviceId']);
@@ -509,6 +510,10 @@ router.put('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) =
           return res.status(400).json({ error: 'Base salary must be a non-negative number.' });
         }
         normalized[bodyKey] = Number(body[bodyKey]);
+      } else if (bodyKey === 'salaryUnit') {
+        const unit = String(body[bodyKey] || '').trim().toLowerCase();
+        if (!['month', 'day', 'hour'].includes(unit)) return res.status(400).json({ error: 'Salary unit must be month, day, or hour.' });
+        normalized[bodyKey] = unit;
       } else if (bodyKey === 'dateJoined') {
         normalized[bodyKey] = validateDate(body[bodyKey], 'Joining date');
       } else if (bodyKey === 'biometricPin') {
@@ -720,6 +725,24 @@ router.get('/:id/status-history', requireRoles('owner', 'admin', 'manager', 'vie
   }
 });
 
+router.get('/:id/photo', requireRoles('owner', 'admin', 'manager', 'viewer'), async (req, res) => {
+  try {
+    const employee = await query('SELECT id FROM employees WHERE id=$1 AND tenant_id=$2', [req.params.id, req.tenantId]);
+    if (!employee.rows.length) return res.status(404).json({ error: 'Employee not found.' });
+    const result = await query(
+      "SELECT id,original_name,mime_type,size_bytes,encrypted_content FROM employee_documents WHERE employee_id=$1 AND tenant_id=$2 AND document_type='profilePhoto' ORDER BY created_at DESC LIMIT 1",
+      [req.params.id, req.tenantId]
+    );
+    if (!result.rows.length) return res.json({ photo: null });
+    const row = result.rows[0];
+    const buffer = decryptBuffer(row.encrypted_content);
+    return res.json({ photo: { id: row.id, fileName: row.original_name, mimeType: row.mime_type, sizeBytes: Number(row.size_bytes), contentBase64: buffer.toString('base64') } });
+  } catch (err) {
+    console.error('[Employee Photo Read Error]', err);
+    return res.status(500).json({ error: 'Failed to load employee photo.' });
+  }
+});
+
 router.get('/:id/documents', requireRoles('owner', 'admin', 'manager', 'viewer'), async (req, res) => {
   try {
     const employee = await query('SELECT id,name FROM employees WHERE id=$1 AND tenant_id=$2', [req.params.id, req.tenantId]);
@@ -760,13 +783,15 @@ router.post('/:id/documents', requireRoles('owner', 'admin'), async (req, res) =
        VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,document_type,original_name,mime_type,size_bytes,uploaded_by,created_at`,
       [req.tenantId, req.params.id, documentType, originalName, mimeType, buffer.length, encryptedContent, req.user.id]
     );
-    const profileRes = await query('SELECT documents_received FROM employee_profiles WHERE employee_id=$1', [req.params.id]);
-    const currentDocs = profileRes.rows[0]?.documents_received && typeof profileRes.rows[0].documents_received === 'object'
-      ? profileRes.rows[0].documents_received
-      : {};
-    currentDocs[documentType] = true;
-    await query('UPDATE employee_profiles SET documents_received=$1,updated_at=NOW() WHERE employee_id=$2', [JSON.stringify(currentDocs), req.params.id]);
-    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'employee.document_uploaded', entityType: 'employee_document', entityId: inserted.rows[0].id, metadata: { employeeId: req.params.id, documentType, sizeBytes: buffer.length }, ipAddress: req.ip });
+    if (documentType === 'profilePhoto') {
+      await query("DELETE FROM employee_documents WHERE tenant_id=$1 AND employee_id=$2 AND document_type='profilePhoto' AND id<>$3", [req.tenantId, req.params.id, inserted.rows[0].id]);
+    } else {
+      const profileRes = await query('SELECT documents_received FROM employee_profiles WHERE employee_id=$1', [req.params.id]);
+      const currentDocs = profileRes.rows[0]?.documents_received && typeof profileRes.rows[0].documents_received === 'object' ? profileRes.rows[0].documents_received : {};
+      currentDocs[documentType] = true;
+      await query('UPDATE employee_profiles SET documents_received=$1,updated_at=NOW() WHERE employee_id=$2', [JSON.stringify(currentDocs), req.params.id]);
+    }
+    await audit({ tenantId: req.tenantId, userId: req.user.id, action: documentType === 'profilePhoto' ? 'employee.photo_uploaded' : 'employee.document_uploaded', entityType: 'employee_document', entityId: inserted.rows[0].id, metadata: { employeeId: req.params.id, documentType, sizeBytes: buffer.length }, ipAddress: req.ip });
     res.status(201).json({ document: inserted.rows[0] });
   } catch (err) {
     console.error('[Employee Document Upload Error]', err);
@@ -797,7 +822,8 @@ router.delete('/:id/documents/:documentId', requireRoles('owner', 'admin'), asyn
     const document = await query('SELECT id,document_type FROM employee_documents WHERE id=$1 AND employee_id=$2 AND tenant_id=$3', [req.params.documentId, req.params.id, req.tenantId]);
     if (!document.rows.length) return res.status(404).json({ error: 'Document not found.' });
     await query('DELETE FROM employee_documents WHERE id=$1 AND tenant_id=$2', [req.params.documentId, req.tenantId]);
-    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'employee.document_deleted', entityType: 'employee_document', entityId:req.params.documentId, metadata:{ employeeId:req.params.id, documentType:document.rows[0].document_type }, ipAddress:req.ip });
+    if (document.rows[0].document_type === 'profilePhoto') await query('UPDATE employees SET photo_url=NULL,updated_at=NOW() WHERE id=$1 AND tenant_id=$2', [req.params.id, req.tenantId]);
+    await audit({ tenantId: req.tenantId, userId: req.user.id, action: document.rows[0].document_type === 'profilePhoto' ? 'employee.photo_deleted' : 'employee.document_deleted', entityType: 'employee_document', entityId:req.params.documentId, metadata:{ employeeId:req.params.id, documentType:document.rows[0].document_type }, ipAddress:req.ip });
     res.status(204).end();
   } catch (err) {
     console.error('[Employee Document Delete Error]', err);

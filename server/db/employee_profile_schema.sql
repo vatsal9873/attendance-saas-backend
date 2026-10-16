@@ -1,6 +1,8 @@
 -- Employee onboarding/profile extension. Sensitive identity and banking values are encrypted
 -- by server/services/employee_privacy_service.js before storage.
 
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS salary_unit VARCHAR(10) NOT NULL DEFAULT 'month';
+
 ALTER TABLE employees ADD COLUMN IF NOT EXISTS photo_url TEXT;
 ALTER TABLE employees ADD COLUMN IF NOT EXISTS personal_email VARCHAR(255);
 ALTER TABLE employees ADD COLUMN IF NOT EXISTS gender VARCHAR(30);

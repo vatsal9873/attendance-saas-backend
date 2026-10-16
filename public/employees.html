@@ -16,6 +16,7 @@
 <script src="js/api.js"></script>
 <script src="js/ui.js"></script>
 <script src="js/shell.js"></script>
+<script src="js/employee-form-redesign.js"></script>
 <script>
 let devicesCache = [];
 let shiftsCache = [];
@@ -23,6 +24,8 @@ let branchesCache = [];
 let employeesCache = [];
 let currentRole = 'viewer';
 let currentEmployeeId = null;
+let currentEmployeePhotoId = null;
+let legacyEmployeePhotoUrl = null;
 let currentStep = 1;
 
 const escHtml = (value) => esc(value == null ? '' : String(value));
@@ -274,6 +277,7 @@ async function load(search = '', statusFilter = window.employeeStatusFilter || '
   document.getElementById('bulk-delete-btn').addEventListener('click', bulkArchiveEmployees);
   const globalSearch = document.getElementById('global-search');
   if (globalSearch) globalSearch.value = search || '';
+  applyEmployeeFormRedesign();
   document.getElementById('employee-form').addEventListener('submit', submitEmployee);
   renderStepTabs();
 }
@@ -289,34 +293,33 @@ function injectFormStyles() {
 }
 
 function renderStepTabs(){
-  const labels = ['Basic','Attendance','Payroll & Compliance','Address & Nominee','Documents'];
-  document.getElementById('step-tabs').innerHTML = labels.map((label, i) => `<button type="button" onclick="goToStep(${i+1})" class="step-tab px-3 pb-3 text-sm border-b-2 ${i+1===currentStep?'border-indigo-600 text-indigo-700 font-medium':'border-transparent text-slate-500'}">${i+1}. ${label}</button>`).join('');
-  document.querySelectorAll('.step-panel').forEach(el => el.classList.toggle('hidden', Number(el.dataset.step) !== currentStep));
-  document.getElementById('prev-btn').classList.toggle('hidden', currentStep === 1);
-  document.getElementById('next-btn').classList.toggle('hidden', currentStep === 5);
-  document.getElementById('save-btn').classList.toggle('hidden', currentStep !== 5);
+  const tabs=document.getElementById('step-tabs');
+  if(tabs?.parentElement)tabs.parentElement.classList.add('hidden');
+  document.querySelectorAll('.step-panel').forEach(section=>section.classList.remove('hidden'));
+  const saveButton=document.getElementById('save-btn');
+  if(saveButton){saveButton.classList.remove('hidden');saveButton.disabled=false;}
+  document.getElementById('next-btn')?.classList.add('hidden');
+  document.getElementById('prev-btn')?.classList.add('hidden');
 }
-
-function validateCurrentStep(){
-  const section = document.querySelector(`.step-panel[data-step="${currentStep}"]`);
-  const required = section.querySelectorAll('[required]');
-  for (const input of required) {
-    if (!input.reportValidity()) return false;
-  }
-  return true;
-}
-function goToStep(step){ if(step > currentStep && !validateCurrentStep()) return; currentStep = Math.min(5, Math.max(1, step)); renderStepTabs(); }
-function changeStep(direction){ if(direction > 0 && !validateCurrentStep()) return; currentStep = Math.min(5, Math.max(1, currentStep + direction)); renderStepTabs(); }
+function validateCurrentStep(){return Boolean(document.getElementById('employee-form')?.reportValidity());}
+function goToStep(){renderStepTabs();}
+function changeStep(){renderStepTabs();}
 
 function openAddModal(){
   currentEmployeeId = null;
+  currentEmployeePhotoId = null;
+  legacyEmployeePhotoUrl = null;
   currentStep = 1;
   document.getElementById('modal-title').textContent = 'Add Employee';
   document.getElementById('employee-form').reset();
   document.querySelector('[name="status"]').value = 'Active';
   document.querySelector('[name="employmentType"]').value = 'full_time';
+  document.querySelector('[name="salaryUnit"]').value = 'month';
   document.querySelector('[name="country"]').value = 'India';
   document.querySelector('[name="state"]').value = 'Gujarat';
+  const photoPreview=document.getElementById('employee-photo-preview'),photoEmpty=document.getElementById('employee-photo-empty'),photoStatus=document.getElementById('employee-photo-status'),photoRemove=document.getElementById('remove-employee-photo');
+  if(photoPreview){photoPreview.src='';photoPreview.classList.add('hidden');}if(photoEmpty)photoEmpty.classList.remove('hidden');if(photoStatus)photoStatus.textContent='JPG, PNG or WEBP; maximum 1.5 MB.';if(photoRemove)photoRemove.classList.add('hidden');
+  document.querySelectorAll('[data-file-status]').forEach(el=>el.textContent='Select one or more files; each up to 1.5 MB.');
   clearFormError();
   renderStepTabs();
   document.getElementById('employee-modal').classList.remove('hidden');
@@ -326,18 +329,18 @@ function closeEmployeeModal(){ document.getElementById('employee-modal').classLi
 function clearFormError(){ const el = document.getElementById('form-error'); el.classList.add('hidden'); el.textContent=''; }
 function showFormError(message){ const el = document.getElementById('form-error'); el.textContent = message; el.classList.remove('hidden'); }
 
-function setField(name, value){ const el = document.querySelector(`[name="${name}"]`); if(!el) return; if(el.type === 'checkbox') el.checked = Boolean(value); else el.value = value ?? ''; }
+function setField(name, value){ const el = document.querySelector(`[name="${name}"]`); if(!el) return; if(el.type === 'checkbox') el.checked = Boolean(value); else if(el.type !== 'file') el.value = value ?? ''; }
 function getProfilePayload(){
   const fd = new FormData(document.getElementById('employee-form'));
   const get = (k) => fd.get(k);
   const check = (k) => fd.get(k) === 'on';
   return {
     personalEmail:get('personalEmail'), gender:get('gender'), employmentType:get('employmentType'), dateJoined:get('dateJoined'), dateOfBirth:get('dateOfBirth'),
-    reportingManagerId:get('reportingManagerId') || null, photoUrl:get('photoUrl'), rfidCard:get('rfidCard'), fingerprintEnrollmentStatus:get('fingerprintEnrollmentStatus'),
-    faceEnrollmentStatus:get('faceEnrollmentStatus'), weeklyOffDay:get('weeklyOffDay'), attendancePolicy:get('attendancePolicy'), latePolicy:get('latePolicy'),
+    reportingManagerId:get('reportingManagerId') || null, rfidCard:get('rfidCard'), fingerprintEnrollmentStatus:get('fingerprintEnrollmentStatus'),
+    faceEnrollmentStatus:get('faceEnrollmentStatus'), attendancePolicy:get('attendancePolicy'), latePolicy:get('latePolicy'),
     branchId:get('branchId') || null, shiftId:get('shiftId') || null, assignedDeviceId:get('assignedDeviceId') || null, biometricPin:get('biometricPin') || null,
     currentAddress:get('currentAddress'), permanentAddress:get('permanentAddress'), city:get('city'), state:get('state'), pincode:get('pincode'), country:get('country'),
-    monthlyCtc:get('monthlyCtc'), basicSalary:get('basicSalary') || get('baseSalary'), hra:get('hra'), specialAllowance:get('specialAllowance'), variablePay:get('variablePay'), overtimeRate:get('overtimeRate'),
+    monthlyCtc:get('monthlyCtc') === '' ? null : get('monthlyCtc'), basicSalary:get('basicSalary') === '' ? null : get('basicSalary'), hra:get('hra') === '' ? null : get('hra'), specialAllowance:get('specialAllowance') === '' ? null : get('specialAllowance'), variablePay:get('variablePay') === '' ? null : get('variablePay'), overtimeRate:get('overtimeRate') === '' ? null : get('overtimeRate'),
     pfApplicable:check('pfApplicable'), esicApplicable:check('esicApplicable'), ptApplicable:check('ptApplicable'), tdsApplicable:check('tdsApplicable'),
     emergencyContactName:get('emergencyContactName'), emergencyContactRelationship:get('emergencyContactRelationship'), emergencyContactPhone:get('emergencyContactPhone'),
     emergencyContactAlternatePhone:get('emergencyContactAlternatePhone'), emergencyContactAddress:get('emergencyContactAddress'),
@@ -351,9 +354,10 @@ async function loadEmployeeDocuments(employeeId){
   const box=document.getElementById('secure-documents-list'); if(!box || !employeeId) return;
   try {
     const data=await Api.get('/api/v1/employees/'+employeeId+'/documents');
-    if(!data.documents || !data.documents.length){ box.innerHTML='<div class="text-xs text-slate-400">No secure files uploaded yet.</div>'; return; }
-    const canManage=['owner','admin'].includes(currentRole);
-    box.innerHTML='<div class="text-sm font-semibold text-slate-800 mt-2 mb-2">Stored files</div>'+data.documents.map(doc=>{
+    const visibleDocuments=(data.documents||[]).filter(doc=>String(doc.documentType||'').toLowerCase()!=='profilephoto');
+    if(!visibleDocuments.length){ box.innerHTML='<div class="text-xs text-slate-400">No secure documents uploaded yet.</div>'; return; }
+    const canManage=['owner','admin'].includes(String(currentRole).toLowerCase());
+    box.innerHTML='<div class="text-sm font-semibold text-slate-800 mt-2 mb-2">Stored files</div>'+visibleDocuments.map(doc=>{
       const size=Math.round(Number(doc.sizeBytes||0)/1024);
       const name=escHtml(doc.originalName||'document');
       const type=escHtml(doc.documentType||'other');
@@ -385,14 +389,89 @@ async function loadEmployeeStatusHistory(employeeId){
   } catch(err) { box.innerHTML='<div class="text-xs text-red-600 mt-3">'+escHtml(err.message||'Failed to load status history.')+'</div>'; }
 }
 
-async function uploadSelectedEmployeeDocument(employeeId){
-  const input=document.querySelector('[name="documentFile"]'); const typeInput=document.querySelector('[name="documentType"]'); const file=input && input.files ? input.files[0] : null;
-  if(!file || !employeeId) return;
-  if(!['owner','admin'].includes(currentRole)) return;
-  if(file.size>1.5*1024*1024) throw new Error('Employee documents are limited to 1.5 MB each.');
-  const contentBase64=await new Promise((resolve,reject)=>{ const reader=new FileReader(); reader.onload=()=>resolve(String(reader.result||'')); reader.onerror=()=>reject(new Error('Failed to read the selected document.')); reader.readAsDataURL(file); });
-  await Api.post('/api/v1/employees/'+employeeId+'/documents',{documentType:(typeInput&&typeInput.value)||'other',fileName:file.name,mimeType:file.type,contentBase64});
+async function readEmployeeFileAsDataUrl(file){
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(String(reader.result||''));
+    reader.onerror=()=>reject(new Error('Failed to read the selected file.'));
+    reader.readAsDataURL(file);
+  });
+}
+function handleEmployeePhotoSelection(input){
+  const file=input?.files?.[0],preview=document.getElementById('employee-photo-preview'),empty=document.getElementById('employee-photo-empty'),status=document.getElementById('employee-photo-status');
+  if(!file)return;
+  if(!['image/jpeg','image/png','image/webp'].includes(file.type)){
+    input.value='';if(status)status.textContent='Use a JPG, PNG or WEBP image.';
+    UI.toast('Profile photo must be JPG, PNG or WEBP.','error');return;
+  }
+  if(file.size>1.5*1024*1024){input.value='';if(status)status.textContent='This photo exceeds the 1.5 MB limit.';UI.toast('Profile photos are limited to 1.5 MB.','error');return;}
+  readEmployeeFileAsDataUrl(file).then(dataUrl=>{
+    if(preview){preview.src=dataUrl;preview.classList.remove('hidden');}
+    if(empty)empty.classList.add('hidden');
+    if(status)status.textContent=file.name+' · '+Math.max(1,Math.round(file.size/1024))+' KB · saves with the employee';
+  }).catch(err=>showFormError(err.message));
+}
+async function loadEmployeePhoto(employeeId){
+  const preview=document.getElementById('employee-photo-preview'),empty=document.getElementById('employee-photo-empty'),status=document.getElementById('employee-photo-status'),remove=document.getElementById('remove-employee-photo');
+  currentEmployeePhotoId=null;
+  if(!preview||!employeeId)return;
+  try{
+    const response=await Api.get('/api/v1/employees/'+employeeId+'/photo');
+    const photo=response.photo||null;
+    if(photo){
+      currentEmployeePhotoId=photo.id;preview.src='data:'+photo.mimeType+';base64,'+photo.contentBase64;preview.classList.remove('hidden');
+      if(empty)empty.classList.add('hidden');if(status)status.textContent=photo.fileName||'Saved profile photo';
+      if(remove&&['owner','admin'].includes(String(currentRole).toLowerCase()))remove.classList.remove('hidden');
+    }else if(/^https?:\/\//i.test(String(legacyEmployeePhotoUrl||''))){
+      preview.src=legacyEmployeePhotoUrl;preview.classList.remove('hidden');if(empty)empty.classList.add('hidden');
+      if(status)status.textContent='Existing profile photo (legacy URL)';if(remove)remove.classList.add('hidden');
+    }else{
+      preview.src='';preview.classList.add('hidden');if(empty)empty.classList.remove('hidden');
+      if(status)status.textContent='No profile photo uploaded yet.';if(remove)remove.classList.add('hidden');
+    }
+  }catch(err){if(status)status.textContent=err.message||'Profile photo could not be loaded.';}
+}
+async function uploadSelectedEmployeePhoto(employeeId){
+  const input=document.querySelector('[name="profilePhotoFile"]'),file=input?.files?.[0];
+  if(!file||!employeeId)return;
+  if(!['owner','admin'].includes(String(currentRole).toLowerCase()))throw new Error('Only Owner/Admin can upload an employee photo.');
+  if(!['image/jpeg','image/png','image/webp'].includes(file.type))throw new Error('Profile photo must be JPG, PNG or WEBP.');
+  if(file.size>1.5*1024*1024)throw new Error('Profile photos are limited to 1.5 MB.');
+  const contentBase64=await readEmployeeFileAsDataUrl(file);
+  await Api.post('/api/v1/employees/'+employeeId+'/documents',{documentType:'profilePhoto',fileName:file.name,mimeType:file.type,contentBase64});
   input.value='';
+}
+async function removeEmployeePhoto(){
+  const input=document.querySelector('[name="profilePhotoFile"]');
+  if(input)input.value='';
+  if(!currentEmployeeId){
+    const preview=document.getElementById('employee-photo-preview'),empty=document.getElementById('employee-photo-empty'),status=document.getElementById('employee-photo-status');
+    if(preview){preview.src='';preview.classList.add('hidden');}if(empty)empty.classList.remove('hidden');if(status)status.textContent='Photo will not be uploaded.';
+    return;
+  }
+  if(!currentEmployeePhotoId){const status=document.getElementById('employee-photo-status');if(status)status.textContent='Choose a new image to replace the existing one.';return;}
+  if(!confirm('Remove the current profile photo?'))return;
+  await Api.del('/api/v1/employees/'+currentEmployeeId+'/documents/'+currentEmployeePhotoId);
+  await loadEmployeePhoto(currentEmployeeId);UI.toast('Profile photo removed.');
+}
+async function uploadSelectedEmployeeDocument(employeeId){
+  if(!employeeId)return;
+  const inputs=[...document.querySelectorAll('input[data-document-type][type="file"]')];
+  const chosen=inputs.some(input=>input.files&&input.files.length);
+  if(chosen&&!['owner','admin'].includes(String(currentRole).toLowerCase()))throw new Error('Only Owner/Admin can upload employee documents.');
+  for(const input of inputs){
+    const documentType=input.dataset.documentType;
+    for(const file of [...(input.files||[])]){
+      if(file.size>1.5*1024*1024)throw new Error(file.name+' exceeds the 1.5 MB document limit.');
+      const contentBase64=await readEmployeeFileAsDataUrl(file);
+      await Api.post('/api/v1/employees/'+employeeId+'/documents',{documentType,fileName:file.name,mimeType:file.type,contentBase64});
+    }
+    if(input.files?.length){
+      input.value='';
+      const status=document.querySelector('[data-file-status="'+documentType+'"]');
+      if(status)status.textContent='Upload complete. Stored files are listed below.';
+    }
+  }
   await loadEmployeeDocuments(employeeId);
 }
 
@@ -401,14 +480,11 @@ async function deleteEmployeeDocument(documentId){ if(!confirm('Delete this secu
 async function submitEmployee(e){
   e.preventDefault();
   clearFormError();
-  for (let step = 1; step <= 5; step++) {
-    currentStep = step;
-    renderStepTabs();
-    if (!validateCurrentStep()) return;
-  }
-  const fd = new FormData(e.target);
+  const form=document.getElementById('employee-form');
+  if(!form.reportValidity())return;
+  const fd = new FormData(form);
   const core = {
-    name:fd.get('name'), empCode:fd.get('empCode'), email:fd.get('email'), phone:fd.get('phone'), department:fd.get('department'), role:fd.get('role'), baseSalary:fd.get('baseSalary') || fd.get('basicSalary') || 0,
+    name:fd.get('name'), empCode:fd.get('empCode'), email:fd.get('email'), phone:fd.get('phone'), department:fd.get('department'), role:fd.get('role'), baseSalary:fd.get('baseSalary'), salaryUnit:fd.get('salaryUnit') || 'month', dateJoined:fd.get('dateJoined') || null,
     shiftId:fd.get('shiftId') || null, assignedDeviceId:fd.get('assignedDeviceId') || null, biometricPin:fd.get('biometricPin') || null, branchId:fd.get('branchId') || null, status:fd.get('status') || 'Active'
   };
   const profile = getProfilePayload();
@@ -428,7 +504,9 @@ async function submitEmployee(e){
     const endpoint = ['owner','admin'].includes(currentRole) ? `/api/v1/employees/${employeeId}/profile` : `/api/v1/employees/${employeeId}/profile/basic`;
     const profilePayload = ['owner','admin'].includes(currentRole) ? profile : Object.fromEntries(Object.entries(profile).filter(([k]) => !['aadhaar','pan','uan','esicIp','bankName','bankAccountHolderName','bankAccountNumber','ifsc','bankBranch','paymentMode'].includes(k)));
     await Api.put(endpoint, profilePayload);
+    await uploadSelectedEmployeePhoto(employeeId);
     await uploadSelectedEmployeeDocument(employeeId);
+    await loadEmployeePhoto(employeeId);
     await loadEmployeeDocuments(employeeId);
     await loadEmployeeStatusHistory(employeeId);
     closeEmployeeModal();
@@ -454,6 +532,7 @@ async function openProfile(id){
     const includeSensitive = ['owner','admin'].includes(currentRole);
     const data = await Api.get(`/api/v1/employees/${id}/profile${includeSensitive ? '?includeSensitive=true' : ''}`);
     fillProfileForm(data);
+    await loadEmployeePhoto(id);
     await loadEmployeeDocuments(id);
     await loadEmployeeStatusHistory(id);
     await loadEmployeeSummary(id);
@@ -467,10 +546,11 @@ function fillProfileForm(data){
   const p = data.profile || {};
   const v = data.private || {};
   setField('name', e.name); setField('empCode', e.empCode); setField('email', e.email); setField('phone', e.phone); setField('department', e.department); setField('role', e.role); setField('baseSalary', e.baseSalary); setField('status', e.status);
-  setField('personalEmail', e.personalEmail); setField('gender', e.gender); setField('employmentType', e.employmentType || 'full_time'); setField('dateJoined', e.dateJoined ? String(e.dateJoined).slice(0,10) : ''); setField('dateOfBirth', p.dateOfBirth); setField('branchId', e.branchId); setField('reportingManagerId', e.reportingManagerId); setField('photoUrl', e.photoUrl);
-  setField('biometricPin', e.biometricPin); setField('rfidCard', e.rfidCard); setField('assignedDeviceId', e.assignedDeviceId); setField('shiftId', e.shiftId); setField('weeklyOffDay', e.weeklyOffDay || 'Sunday'); setField('fingerprintEnrollmentStatus', e.fingerprintEnrollmentStatus || 'not_enrolled'); setField('faceEnrollmentStatus', e.faceEnrollmentStatus || 'not_enrolled'); setField('attendancePolicy', e.attendancePolicy); setField('latePolicy', e.latePolicy);
+  legacyEmployeePhotoUrl=e.photoUrl||null;
+  setField('personalEmail', e.personalEmail); setField('gender', e.gender); setField('employmentType', e.employmentType || 'full_time'); setField('dateJoined', e.dateJoined ? String(e.dateJoined).slice(0,10) : ''); setField('dateOfBirth', p.dateOfBirth); setField('branchId', e.branchId); setField('reportingManagerId', e.reportingManagerId); setField('salaryUnit', e.salaryUnit || 'month');
+  setField('biometricPin', e.biometricPin); setField('rfidCard', e.rfidCard); setField('assignedDeviceId', e.assignedDeviceId); setField('shiftId', e.shiftId); setField('fingerprintEnrollmentStatus', e.fingerprintEnrollmentStatus || 'not_enrolled'); setField('faceEnrollmentStatus', e.faceEnrollmentStatus || 'not_enrolled'); setField('attendancePolicy', e.attendancePolicy); setField('latePolicy', e.latePolicy);
   setField('currentAddress', p.currentAddress); setField('permanentAddress', p.permanentAddress); setField('city', p.city); setField('state', p.state); setField('pincode', p.pincode); setField('country', p.country || 'India');
-  setField('monthlyCtc', p.monthlyCtc); setField('basicSalary', p.basicSalary || e.baseSalary); setField('hra', p.hra); setField('specialAllowance', p.specialAllowance); setField('variablePay', p.variablePay); setField('overtimeRate', p.overtimeRate); setField('pfApplicable', p.pfApplicable); setField('esicApplicable', p.esicApplicable); setField('ptApplicable', p.ptApplicable); setField('tdsApplicable', p.tdsApplicable);
+  setField('monthlyCtc', p.monthlyCtc); setField('basicSalary', p.basicSalary); setField('hra', p.hra); setField('specialAllowance', p.specialAllowance); setField('variablePay', p.variablePay); setField('overtimeRate', p.overtimeRate); setField('pfApplicable', p.pfApplicable); setField('esicApplicable', p.esicApplicable); setField('ptApplicable', p.ptApplicable); setField('tdsApplicable', p.tdsApplicable);
   setField('emergencyContactName', p.emergencyContactName); setField('emergencyContactRelationship', p.emergencyContactRelationship); setField('emergencyContactPhone', p.emergencyContactPhone); setField('emergencyContactAlternatePhone', p.emergencyContactAlternatePhone); setField('emergencyContactAddress', p.emergencyContactAddress);
   setField('nomineeName', p.nomineeName); setField('nomineeRelationship', p.nomineeRelationship); setField('nomineeDateOfBirth', p.nomineeDateOfBirth); setField('nomineePhone', p.nomineePhone); setField('nomineeAddress', p.nomineeAddress); setField('nomineePercentage', p.nomineePercentage);
   const docs = p.documentsReceived || {}; Object.keys(docs).forEach(key => setField(`doc_${key}`, docs[key]));
@@ -479,7 +559,7 @@ function fillProfileForm(data){
     const notice = document.createElement('div');
     notice.className = 'mb-4 rounded-lg bg-amber-50 border border-amber-200 p-3 text-sm text-amber-800';
     notice.textContent = 'Sensitive identity and bank fields are hidden for your role. Only an Owner/Admin can edit those fields.';
-    document.querySelector('[data-step="3"]').prepend(notice);
+    document.querySelector('details:nth-of-type(3)')?.prepend(notice);
   }
 }
 

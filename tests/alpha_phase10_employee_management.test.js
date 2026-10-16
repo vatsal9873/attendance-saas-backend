@@ -11,6 +11,7 @@ const routes = fs.readFileSync(path.join(__dirname, '..', 'server', 'routes', 'e
 const schema = fs.readFileSync(path.join(__dirname, '..', 'server', 'db', 'employee_profile_schema.sql'), 'utf8');
 const privacy = require('../server/services/employee_privacy_service');
 const employeesPage = fs.readFileSync(path.join(__dirname, '..', 'public', 'employees.html'), 'utf8');
+const redesignedForm = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'employee-form-redesign.js'), 'utf8');
 
 (async () => {
   await db.migrate();
@@ -22,7 +23,11 @@ const employeesPage = fs.readFileSync(path.join(__dirname, '..', 'public', 'empl
   assert(routes.includes('Managers may not change salary'));
   assert(routes.includes('encryptBuffer(buffer)'));
   assert(routes.includes('decryptBuffer(document.rows[0].encrypted_content)'));
-  assert(employeesPage.includes('name="documentFile"'));
+  assert(redesignedForm.includes('data-document-type'));
+  assert(redesignedForm.includes('multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.docx"'));
+  assert(redesignedForm.includes('profilePhotoFile'));
+  assert(routes.includes("router.get('/:id/photo'"));
+  assert(routes.includes("profilePhoto: ['Profile photo'"));
   assert(employeesPage.includes('/documents'));
   assert(routes.includes("router.get('/:id/permanent-delete-preview'"), 'Permanent deletion preview is available');
   assert(routes.includes("router.delete('/:id/permanent'"), 'Permanent deletion route is separate from archive');
