@@ -27,6 +27,15 @@ function proposedOutDate(workDate, firstIn, proposedOut) {
 }
 
 const router = express.Router();
+
+function isValidManualCorrectionReason(value) {
+  if (typeof value !== 'string') return false;
+  const reason = value.trim();
+  return reason.length > 0 &&
+    reason.length <= 1000 &&
+    /^[\p{L}\p{M}\p{N}\p{P}\s]+$/u.test(reason) &&
+    /[\p{L}\p{N}]/u.test(reason);
+}
 router.use(verifyToken, tenantContext);
 
 router.get('/', async (req, res) => {
@@ -62,11 +71,11 @@ router.get('/:id/history', async (req,res)=>{try{const r=await query(`SELECT a.i
 router.post('/:id/manual-correction', requireRoles('owner','admin','manager'), async (req,res)=>{
   const { firstIn, lastOut, reason }=req.body||{};
   const cleanReason = typeof reason === 'string' ? reason.trim() : '';
-  const validReasonText = /^[\p{L}\p{M}\p{N}\p{P}\s]+$/u.test(cleanReason) && /[\p{L}\p{N}]/u.test(cleanReason);
+  const validReasonText = isValidManualCorrectionReason(cleanReason);
   const hasFirstIn = typeof firstIn === 'string' && firstIn.trim() !== '';
   const hasLastOut = typeof lastOut === 'string' && lastOut.trim() !== '';
   if (!validReasonText) return res.status(400).json({ error: 'Enter a meaningful correction reason using letters, numbers, spaces, or punctuation.' });
-  if (cleanReason.length > 1000) return res.status(400).json({ error: 'Correction reason must be 1000 characters or fewer.' });
+
   if (!hasFirstIn && !hasLastOut) return res.status(400).json({ error: 'Enter at least one valid Punch In or Punch Out time. Both fields cannot be blank.' });
   if (hasFirstIn && !/^([01]\d|2[0-3]):[0-5]\d$/.test(firstIn.trim())) return res.status(400).json({ error: 'Punch In must use 24-hour HH:MM format.' });
   if (hasLastOut && !/^([01]\d|2[0-3]):[0-5]\d$/.test(lastOut.trim())) return res.status(400).json({ error: 'Punch Out must use 24-hour HH:MM format.' });
@@ -354,3 +363,4 @@ router.post('/overtime/:id/approve', requireRoles('owner','admin','manager'), as
 });
 
 module.exports = router;
+module.exports.isValidManualCorrectionReason = isValidManualCorrectionReason;
