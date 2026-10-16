@@ -62,7 +62,7 @@ router.get('/:id/history', async (req,res)=>{try{const r=await query(`SELECT a.i
 router.post('/:id/manual-correction', requireRoles('owner','admin','manager'), async (req,res)=>{
   const { firstIn, lastOut, reason }=req.body||{};
   const cleanReason = typeof reason === 'string' ? reason.trim() : '';
-  const validReasonText = /^[\p{L}\p{M}\p{N}\p{P}\\s]+$/u.test(cleanReason) && /[\p{L}\p{N}]/u.test(cleanReason);
+  const validReasonText = /^[\p{L}\p{M}\p{N}\p{P}\s]+$/u.test(cleanReason) && /[\p{L}\p{N}]/u.test(cleanReason);
   const hasFirstIn = typeof firstIn === 'string' && firstIn.trim() !== '';
   const hasLastOut = typeof lastOut === 'string' && lastOut.trim() !== '';
   if (!validReasonText) return res.status(400).json({ error: 'Enter a meaningful correction reason using letters, numbers, spaces, or punctuation.' });
