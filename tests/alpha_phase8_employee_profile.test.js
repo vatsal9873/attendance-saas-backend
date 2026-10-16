@@ -11,6 +11,7 @@ const privacy = require('../server/services/employee_privacy_service');
 const routes = fs.readFileSync(path.join(__dirname, '..', 'server', 'routes', 'employee_routes.js'), 'utf8');
 const profileSchema = fs.readFileSync(path.join(__dirname, '..', 'server', 'db', 'employee_profile_schema.sql'), 'utf8');
 const employeesPage = fs.readFileSync(path.join(__dirname, '..', 'public', 'employees.html'), 'utf8');
+const redesignedForm = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'employee-form-redesign.js'), 'utf8');
 const apiJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'api.js'), 'utf8');
 
 (async () => {
@@ -25,9 +26,14 @@ const apiJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'api.js
   assert(routes.includes('encryptObject(privatePayload)'));
   assert(routes.includes('maskPrivateData(decrypted)'));
   assert(routes.includes('reporting_manager_id'));
-  assert(employeesPage.includes('Basic employee information'));
+  assert(employeesPage.includes('employee-form-redesign.js'));
+  assert(redesignedForm.includes('Main Information'));
+  assert(redesignedForm.includes('name="salaryUnit"'));
+  assert(redesignedForm.includes('profilePhotoFile'));
+  assert(redesignedForm.includes('/photo') || employeesPage.includes('/photo'));
   assert(employeesPage.includes('Government, payroll & bank details'));
-  assert(employeesPage.includes('Document checklist'));
+  assert(redesignedForm.includes('Documents'));
+  assert(redesignedForm.includes('documentFile-${key}') || redesignedForm.includes('data-document-type'));
   assert(employeesPage.includes('Aadhaar number'));
   assert(employeesPage.includes('Bank account number'));
   assert(apiJs.includes('function addEmployeeDateJoined'));
