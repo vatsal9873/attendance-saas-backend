@@ -165,24 +165,47 @@ router.delete('/settings/policies/:id', requireRoles('owner'), async (req,res) =
 });
 
 router.post('/settings/balances/adjust', requireRoles('owner'), async (req,res) => {
-  const employeeId=String(req.body?.employeeId||''), policyId=String(req.body?.policyId||''), delta=Number(req.body?.delta), reason=String(req.body?.reason||'').trim();
-  if (!employeeId || !policyId || !Number.isFinite(delta) || delta===0 || !reason) return res.status(400).json({error:'employeeId, policyId, non-zero delta and reason are required.'});
-  if (Math.abs(delta)>9999) return res.status(400).json({error:'Balance adjustment is too large.'});
+  const employeeId=String(req.body?.employeeId||'');
+  const policyId=String(req.body?.policyId||'');
+  const delta=Number(req.body?.delta);
+  const reason=typeof req.body?.reason==='string'?req.body.reason.trim():'';
+  const currentYear=yearOf();
+  const year=req.body?.year===undefined?currentYear:Number(req.body.year);
+  if(!employeeId||!policyId||!Number.isInteger(delta)||delta===0||Math.abs(delta)>365||!reason||reason.length>500) {
+    return res.status(400).json({error:'Choose an employee and leave type, enter a whole-number adjustment between -365 and 365 days (excluding zero), and give a reason up to 500 characters.'});
+  }
+  if(!Number.isInteger(year)||year<currentYear-1||year>currentYear+5) return res.status(400).json({error:'Choose a valid leave year.'});
+  let client;
   try {
-    const [employeeRes,policyRes]=await Promise.all([query('SELECT id,name,status FROM employees WHERE id=$1 AND tenant_id=$2',[employeeId,req.tenantId]),query('SELECT * FROM leave_policies WHERE id=$1 AND tenant_id=$2',[policyId,req.tenantId])]);
-    if (!employeeRes.rows.length) return res.status(404).json({error:'Employee not found.'});
-    if (!policyRes.rows.length) return res.status(404).json({error:'Leave policy not found.'});
+    const [employeeRes,policyRes]=await Promise.all([
+      query('SELECT id,name,status FROM employees WHERE id=$1 AND tenant_id=$2',[employeeId,req.tenantId]),
+      query('SELECT * FROM leave_policies WHERE id=$1 AND tenant_id=$2',[policyId,req.tenantId])
+    ]);
+    if(!employeeRes.rows.length)return res.status(404).json({error:'Employee not found.'});
+    if(!policyRes.rows.length)return res.status(404).json({error:'Leave policy not found.'});
     const policy=mapPolicy(policyRes.rows[0]);
-    if (!policy.deductsBalance) return res.status(400).json({error:'This leave type does not use a balance.'});
-    if (!(await employeeEligible(req.tenantId,employeeId,policy,getISTDateStr()))) return res.status(400).json({error:'Employee is not eligible for this leave policy.'});
-    const balance=await ensureBalance(req.tenantId,employeeId,policy,yearOf());
+    if(!policy.deductsBalance)return res.status(400).json({error:'This leave type does not use a balance.'});
+    if(!(await employeeEligible(req.tenantId,employeeId,policy,year+'-01-01')))return res.status(400).json({error:'Employee is not eligible for this leave policy.'});
+    const ensured=await ensureBalance(req.tenantId,employeeId,policy,year);
+    client=await getClient();
+    await client.query('BEGIN');
+    const locked=await client.query('SELECT * FROM leave_balances WHERE id=$1 AND tenant_id=$2 FOR UPDATE',[ensured.id,req.tenantId]);
+    if(!locked.rows.length){await client.query('ROLLBACK');return res.status(404).json({error:'Leave balance not found.'});}
+    const balance=locked.rows[0];
     const after=number(balance.adjustment_days)+delta;
     const available=number(balance.allocated_days)+after-number(balance.used_days);
-    if (available<0) return res.status(400).json({error:'This adjustment would make the available balance negative.'});
-    const updated=await query('UPDATE leave_balances SET adjustment_days=$1,updated_at=NOW() WHERE id=$2 RETURNING *',[after,balance.id]);
-    await audit({tenantId:req.tenantId,userId:req.user.id,action:'leave.balance.adjusted',entityType:'leave_balance',entityId:balance.id,metadata:{employeeId,policyId,delta,reason},ipAddress:req.ip});
-    res.json({balance:snapshot(updated.rows[0]),message:'Leave balance adjusted.'});
-  } catch(err){console.error('[Adjust Leave Balance Error]',err);res.status(500).json({error:'Failed to adjust leave balance.'});}
+    if(available<0){await client.query('ROLLBACK');return res.status(400).json({error:'This adjustment would make the available balance negative.'});}
+    const updated=await client.query('UPDATE leave_balances SET adjustment_days=$1,updated_at=NOW() WHERE id=$2 AND tenant_id=$3 RETURNING *',[after,balance.id,req.tenantId]);
+    await client.query('COMMIT');
+    try {
+      await audit({tenantId:req.tenantId,userId:req.user.id,action:'leave.balance.adjusted',entityType:'leave_balance',entityId:balance.id,metadata:{employeeId,policyId,delta,reason,year},ipAddress:req.ip});
+    } catch(auditErr) { console.error('[Leave Balance Adjustment Audit Error]',auditErr); }
+    return res.json({balance:snapshot(updated.rows[0]),message:'Leave balance adjusted.'});
+  } catch(err) {
+    if(client){try{await client.query('ROLLBACK')}catch{}}
+    console.error('[Adjust Leave Balance Error]',err);
+    return res.status(500).json({error:'Failed to adjust leave balance.'});
+  } finally { if(client)client.release(); }
 });
 
 router.post('/settings/balances/reset', requireRoles('owner'), async (req,res) => {
