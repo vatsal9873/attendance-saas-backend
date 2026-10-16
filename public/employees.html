@@ -45,7 +45,8 @@ async function load(search = '', statusFilter = window.employeeStatusFilter || '
   devicesCache = devData.devices || [];
   shiftsCache = shiftData.shifts || [];
   branchesCache = branchData.branches || [];
-  currentRole = me.user?.role || 'viewer';
+  currentRole = String(me.user?.role || 'viewer').toLowerCase();
+  const canManageEmployees = ['owner', 'admin'].includes(currentRole);
 
   const rows = employeesCache.map(e => `
     <tr class="border-b border-slate-100 hover:bg-slate-50">
@@ -66,9 +67,10 @@ async function load(search = '', statusFilter = window.employeeStatusFilter || '
       </td>
       <td class="py-3 px-4 text-sm text-slate-500">${escHtml(e.lastCheckIn || '—')}</td>
       <td class="py-3 px-4 text-right whitespace-nowrap">
-        <button onclick="openProfile('${e.id}')" class="text-xs text-indigo-600 font-medium mr-3">View / Edit</button>
-        <button onclick="toggleStatus('${e.id}', '${e.status}')" class="text-xs text-slate-600 font-medium mr-3">${e.status === 'Active' ? 'Deactivate' : 'Activate'}</button>
-        <button onclick="removeEmployee('${e.id}', '${e.name.replace(/'/g, "\\'")}')" class="text-xs text-red-600 font-medium">Archive</button>
+        <button type="button" onclick="openProfile('${e.id}')" class="text-xs text-indigo-600 font-medium mr-3">View / Edit</button>
+        <button type="button" onclick="toggleStatus('${e.id}', '${e.status}')" class="text-xs text-slate-600 font-medium mr-3">${e.status === 'Active' ? 'Deactivate' : 'Activate'}</button>
+        ${canManageEmployees ? `<button type="button" data-archive-employee="${escHtml(e.id)}" data-employee-name="${escHtml(e.name)}" class="text-xs text-amber-700 font-medium mr-3">Archive</button>
+        <button type="button" data-permanent-delete-employee="${escHtml(e.id)}" data-employee-name="${escHtml(e.name)}" data-employee-code="${escHtml(e.empCode)}" class="text-xs text-red-700 font-semibold">Delete</button>` : ''}
       </td>
     </tr>`).join('');
 
@@ -77,6 +79,7 @@ async function load(search = '', statusFilter = window.employeeStatusFilter || '
       <div>
         <h1 class="text-2xl font-bold text-slate-900">Employees <span class="text-base font-normal text-slate-400">(${empData.total} total)</span></h1>
         <p class="text-sm text-slate-500">Manage employee identity, attendance, payroll, compliance, and onboarding details.</p>
+        <p class="text-xs text-slate-400 mt-1">Archive preserves employee history. Permanent deletion removes linked records and cannot be undone.</p>
       </div>
       <button onclick="openAddModal()" class="h-10 px-4 inline-flex items-center bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg">+ Add Employee</button>
     </div>
@@ -252,6 +255,17 @@ async function load(search = '', statusFilter = window.employeeStatusFilter || '
     </div>
   `;
 
+  document.querySelectorAll('[data-archive-employee]').forEach(button => {
+    button.addEventListener('click', () => removeEmployee(button.dataset.archiveEmployee, button.dataset.employeeName || 'this employee'));
+  });
+  document.querySelectorAll('[data-permanent-delete-employee]').forEach(button => {
+    button.addEventListener('click', () => permanentlyDeleteEmployee(
+      button.dataset.permanentDeleteEmployee,
+      button.dataset.employeeName || 'this employee',
+      button.dataset.employeeCode || '',
+      button
+    ));
+  });
   injectFormStyles();
   document.getElementById('search-input').addEventListener('input', (e) => { clearTimeout(window._searchDebounce); window._searchDebounce = setTimeout(() => load(e.target.value, document.getElementById('status-filter').value), 250); });
   document.getElementById('status-filter').addEventListener('change', e => load(document.getElementById('search-input').value, e.target.value));
@@ -512,7 +526,66 @@ async function bulkArchiveEmployees(){const ids=[...document.querySelectorAll('.
 
 async function assignShift(id, shiftId) { const select=document.querySelector(`select[onchange="assignShift('${id}', this.value)"]`); if(select) select.disabled=true; try { await Api.put(`/api/v1/employees/${id}/shift`, { shiftId: shiftId || null }); UI.toast('Shift updated.'); await load(document.getElementById('search-input')?.value||'',document.getElementById('status-filter')?.value||'All'); } catch (err) { UI.toast(err.message, 'error'); await load(document.getElementById('search-input')?.value||'',document.getElementById('status-filter')?.value||'All'); } finally { if(select) select.disabled=false; } }
 async function toggleStatus(id, currentStatus) { const next = currentStatus === 'Active' ? 'Inactive' : 'Active'; if(!confirm(`${next==='Inactive'?'Deactivate':'Activate'} this employee?`))return; try { await Api.put(`/api/v1/employees/${id}`, { status: next }); UI.toast(next === 'Active' ? 'Employee activated.' : 'Employee deactivated.'); await load(document.getElementById('search-input')?.value||'',document.getElementById('status-filter')?.value||'All'); } catch (err) { UI.toast(err.message, 'error'); } }
-async function removeEmployee(id, name) { if (!confirm(`Archive ${name}? Their account will be deactivated and attendance history will be preserved.`)) return; try { await UI.action(() => Api.del(`/api/v1/employees/${id}`), 'Employee archived.'); await load(document.getElementById('search-input')?.value||'',document.getElementById('status-filter')?.value||'All'); } catch {} }
+async function removeEmployee(id, name) {
+  if (!['owner', 'admin'].includes(currentRole)) return UI.toast('Only an owner or admin can archive employees.', 'error');
+  if (!confirm(`Archive ${name}? The employee will be deactivated and attendance/payroll history will be preserved.`)) return;
+  try {
+    await UI.action(() => Api.del(`/api/v1/employees/${encodeURIComponent(id)}`), 'Employee archived.');
+    await load(document.getElementById('search-input')?.value || '', document.getElementById('status-filter')?.value || 'All');
+  } catch {}
+}
+
+async function permanentlyDeleteEmployee(id, name, employeeCode, button) {
+  if (!['owner', 'admin'].includes(currentRole)) return UI.toast('Only an owner or admin can permanently delete employees.', 'error');
+  if (!employeeCode) return UI.toast('This employee has no employee code. Refresh the page and try again.', 'error');
+
+  const originalLabel = button?.textContent || 'Delete';
+  if (button) { button.disabled = true; button.textContent = 'Checking…'; }
+  try {
+    const preview = await Api.get(`/api/v1/employees/${encodeURIComponent(id)}/permanent-delete-preview`);
+    const linked = preview.linkedRecords || {};
+    const labels = {
+      punchLogs: 'biometric/manual punch logs',
+      attendanceRecords: 'daily attendance records',
+      leaveRequests: 'leave requests',
+      payrollApprovals: 'payroll approvals',
+      salaryAdvances: 'salary advances',
+      overtimeApprovals: 'overtime approvals',
+      breakRecords: 'break records',
+      leavePolicyAssignments: 'leave-policy assignments',
+      leaveBalances: 'leave balances',
+      employeeDocuments: 'employee documents',
+      employeeStatusHistory: 'employee status-history entries',
+      employeeProfile: 'employee profile',
+      employeePrivateData: 'private profile data'
+    };
+    const lines = Object.entries(linked)
+      .filter(([, count]) => Number(count) > 0)
+      .map(([key, count]) => `• ${Number(count)} ${labels[key] || key}`);
+    const impact = lines.length ? lines.join('\n') : 'No linked records were found.';
+    const approved = confirm(
+      `PERMANENTLY DELETE ${preview.employee?.name || name} (${preview.employee?.empCode || employeeCode})?\n\n` +
+      `This removes the employee and their linked data, including attendance, leave, payroll approvals, advances, documents, and profile records. The audit record is retained. This action cannot be undone.\n\n` +
+      `Records currently linked:\n${impact}\n\nContinue to the employee-code confirmation?`
+    );
+    if (!approved) return;
+
+    const typedCode = prompt(`To permanently delete ${preview.employee?.name || name}, type the employee code exactly:\n${preview.employee?.empCode || employeeCode}`);
+    if (typedCode === null) return;
+    if (typedCode.trim() !== String(preview.employee?.empCode || employeeCode).trim()) {
+      return UI.toast('Employee code did not match. Nothing was deleted.', 'error');
+    }
+
+    if (button) button.textContent = 'Deleting…';
+    const result = await Api.del(`/api/v1/employees/${encodeURIComponent(id)}/permanent`);
+    UI.toast(result.message || `Employee ${name} permanently deleted.`);
+    await load(document.getElementById('search-input')?.value || '', document.getElementById('status-filter')?.value || 'All');
+  } catch (err) {
+    UI.toast(err.message || 'Failed to permanently delete employee.', 'error');
+  } finally {
+    if (button && document.body.contains(button)) { button.disabled = false; button.textContent = originalLabel; }
+  }
+}
 
 document.addEventListener('salary-sathi:search', event => {
   const q = String(event.detail?.query || '').trim();
