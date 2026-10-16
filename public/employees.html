@@ -528,7 +528,7 @@ async function assignShift(id, shiftId) { const select=document.querySelector(`s
 async function toggleStatus(id, currentStatus) { const next = currentStatus === 'Active' ? 'Inactive' : 'Active'; if(!confirm(`${next==='Inactive'?'Deactivate':'Activate'} this employee?`))return; try { await Api.put(`/api/v1/employees/${id}`, { status: next }); UI.toast(next === 'Active' ? 'Employee activated.' : 'Employee deactivated.'); await load(document.getElementById('search-input')?.value||'',document.getElementById('status-filter')?.value||'All'); } catch (err) { UI.toast(err.message, 'error'); } }
 async function removeEmployee(id, name) {
   if (!['owner', 'admin'].includes(currentRole)) return UI.toast('Only an owner or admin can archive employees.', 'error');
-  if (!confirm(`Archive ${name}? The employee will be deactivated and attendance/payroll history will be preserved.`)) return;
+  if (!confirm(`Archive ${name}? Their account will be deactivated and attendance history will be preserved.`)) return;
   try {
     await UI.action(() => Api.del(`/api/v1/employees/${encodeURIComponent(id)}`), 'Employee archived.');
     await load(document.getElementById('search-input')?.value || '', document.getElementById('status-filter')?.value || 'All');
