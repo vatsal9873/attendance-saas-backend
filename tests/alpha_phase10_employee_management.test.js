@@ -30,7 +30,7 @@ const employeesPage = fs.readFileSync(path.join(__dirname, '..', 'public', 'empl
   assert(employeesPage.includes('data-permanent-delete-employee'), 'Employee rows expose a dedicated permanent Delete button');
   assert(employeesPage.includes('permanent-delete-preview'), 'Delete UI previews linked-data impact before confirmation');
   assert(employeesPage.includes('typedCode.trim()'), 'Delete UI requires an exact employee-code confirmation');
-  const inlineScripts = [...employeesPage.matchAll(/<script(?:\\s[^>]*)?>([\\s\\S]*?)<\\/script>/gi)].map(match => match[1]);
+  const inlineScripts = [...employeesPage.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)].map(match => match[1]);
   assert(inlineScripts.length > 0, 'Employee page has inline scripts to check');
   for (const [index, script] of inlineScripts.entries()) {
     assert.doesNotThrow(() => new Function(script), `Employee page inline script ${index + 1} parses`);
