@@ -21,6 +21,7 @@ const DOCUMENT_RULES = {
   educationProof: ['Education proof', ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']],
   experienceProof: ['Experience proof', ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']],
   other: ['Other document', ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']],
+  profilePhoto: ['Profile photo', ['image/jpeg', 'image/png', 'image/webp']],
 };
 const MAX_EMPLOYEE_DOCUMENT_BYTES = 1.5 * 1024 * 1024;
 
@@ -196,6 +197,8 @@ router.post('/', requireRoles('owner', 'admin', 'manager'), checkEmployeeQuota, 
   const baseSalary = body.baseSalary;
   const dateJoined = validateDate(body.dateJoined, 'Joining date');
   const { shiftId, assignedDeviceId, branchId } = body;
+  const salaryUnit = String(body.salaryUnit || 'month').trim().toLowerCase();
+  if (!['month', 'day', 'hour'].includes(salaryUnit)) return res.status(400).json({ error: 'Salary unit must be month, day, or hour.' });
 
   if (!name || !department || !role || baseSalary === undefined || baseSalary === null || baseSalary === '' || !Number.isFinite(Number(baseSalary)) || Number(baseSalary) < 0) {
     return res.status(400).json({ error: 'name, department, role, and a non-negative baseSalary are required' });
@@ -242,11 +245,11 @@ router.post('/', requireRoles('owner', 'admin', 'manager'), checkEmployeeQuota, 
     for (let attempt = 0; attempt < 5; attempt += 1) {
       try {
         const insertRes = await query(
-          `INSERT INTO employees (tenant_id, emp_code, name, email, phone, department, role, base_salary, shift_id, assigned_device_id, biometric_pin, branch_id, date_joined, status)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, COALESCE($13::date, CURRENT_DATE), 'Active')
+          `INSERT INTO employees (tenant_id, emp_code, name, email, phone, department, role, base_salary, salary_unit, shift_id, assigned_device_id, biometric_pin, branch_id, date_joined, status)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, COALESCE($14::date, CURRENT_DATE), 'Active')
            RETURNING *`,
           [req.tenantId, finalEmpCode, name, email || null, phone || null, department, role,
-           Number(baseSalary), shiftId || null, assignedDeviceId || null, finalPin, branchId || null, dateJoined]
+           Number(baseSalary), salaryUnit, shiftId || null, assignedDeviceId || null, finalPin, branchId || null, dateJoined]
         );
         const createdId = insertRes.rows[0].id;
         await query('INSERT INTO employee_profiles(employee_id) VALUES($1) ON CONFLICT(employee_id) DO NOTHING', [createdId]);
@@ -475,7 +478,7 @@ router.put('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) =
   const body = req.body || {};
   const fieldMap = {
     name: 'name', email: 'email', phone: 'phone', department: 'department', role: 'role',
-    baseSalary: 'base_salary', dateJoined: 'date_joined', shiftId: 'shift_id', assignedDeviceId: 'assigned_device_id',
+    baseSalary: 'base_salary', salaryUnit: 'salary_unit', dateJoined: 'date_joined', shiftId: 'shift_id', assignedDeviceId: 'assigned_device_id',
     biometricPin: 'biometric_pin', branchId: 'branch_id', status: 'status',
   };
   const managerEditableFields = new Set(['name', 'email', 'phone', 'department', 'role', 'shiftId', 'branchId', 'assignedDeviceId']);
@@ -509,6 +512,10 @@ router.put('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) =
           return res.status(400).json({ error: 'Base salary must be a non-negative number.' });
         }
         normalized[bodyKey] = Number(body[bodyKey]);
+      } else if (bodyKey === 'salaryUnit') {
+        const unit = String(body[bodyKey] || '').trim().toLowerCase();
+        if (!['month', 'day', 'hour'].includes(unit)) return res.status(400).json({ error: 'Salary unit must be month, day, or hour.' });
+        normalized[bodyKey] = unit;
       } else if (bodyKey === 'dateJoined') {
         normalized[bodyKey] = validateDate(body[bodyKey], 'Joining date');
       } else if (bodyKey === 'biometricPin') {
