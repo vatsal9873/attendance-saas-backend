@@ -411,15 +411,13 @@ async function saveBasicProfile(req, res, allowSensitive) {
       rfidCard: cleanString(body.rfidCard, 100),
       fingerprintEnrollmentStatus: cleanString(body.fingerprintEnrollmentStatus, 30) || 'not_enrolled',
       faceEnrollmentStatus: cleanString(body.faceEnrollmentStatus, 30) || 'not_enrolled',
-      weeklyOffDay: cleanString(body.weeklyOffDay, 20) || 'Sunday',
       attendancePolicy: cleanString(body.attendancePolicy, 100),
       latePolicy: cleanString(body.latePolicy, 100),
-      photoUrl: cleanString(body.photoUrl, 2000),
     };
     const columns = {
       personalEmail: 'personal_email', gender: 'gender', employmentType: 'employment_type', dateJoined: 'date_joined', reportingManagerId: 'reporting_manager_id',
       rfidCard: 'rfid_card', fingerprintEnrollmentStatus: 'fingerprint_enrollment_status', faceEnrollmentStatus: 'face_enrollment_status',
-      weeklyOffDay: 'weekly_off_day', attendancePolicy: 'attendance_policy', latePolicy: 'late_policy', photoUrl: 'photo_url',
+      attendancePolicy: 'attendance_policy', latePolicy: 'late_policy',
     };
     const sets = [];
     const params = [];
