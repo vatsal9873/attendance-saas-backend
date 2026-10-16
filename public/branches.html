@@ -26,11 +26,8 @@ function editBranch(b){openModal();editingId=b.id;document.getElementById('modal
 async function saveBranch(e){e.preventDefault();const form=e.target;const body=Object.fromEntries(new FormData(form).entries());body.code=body.code.trim().toUpperCase();const err=document.getElementById('branch-error');err.classList.add('hidden');const btn=e.submitter;UI.setBusy(btn,true,'Saving…');try{if(editingId)await Api.put('/api/v1/branches/'+editingId,body);else await Api.post('/api/v1/branches',body);closeModal();UI.toast(editingId?'Branch updated successfully.':'Branch created successfully.');await load()}catch(x){err.textContent=x.message;err.classList.remove('hidden');UI.toast(x.message,'error')}finally{UI.setBusy(btn,false)}}
 async function deleteBranch(id,name){
  if(!confirm(`Delete branch "${name}"? This is allowed only when no employees are assigned. Historical records are preserved; otherwise deactivate it.`))return;
- const btn=document.querySelector(`[onclick="deleteBranch('${id}'`);
- if(btn)UI.setBusy(btn,true,'Deleting…');
- try{await Api.del('/api/v1/branches/'+id);UI.toast('Branch deleted.');await load();}
+ try{await Api.del('/api/v1/branches/'+encodeURIComponent(id));UI.toast('Branch deleted.');await load();}
  catch(err){UI.toast(err.message,'error');}
- finally{if(btn)UI.setBusy(btn,false);}
 }
 async function deactivateBranch(id){if(!confirm('Deactivate this branch? Existing records are preserved and new assignments will be blocked.'))return;const btn=document.querySelector(`[onclick="deactivateBranch('${id}')"]`);if(btn)UI.setBusy(btn,true,'Deactivating…');try{await Api.put('/api/v1/branches/'+id,{isActive:false});UI.toast('Branch deactivated.');await load()}catch(e){UI.toast(e.message,'error')}finally{if(btn)UI.setBusy(btn,false)}}
 async function activateBranch(id){const btn=document.querySelector(`[onclick="activateBranch('${id}')"]`);if(btn)UI.setBusy(btn,true,'Activating…');try{await Api.put('/api/v1/branches/'+id,{isActive:true});UI.toast('Branch activated.');await load()}catch(e){UI.toast(e.message,'error')}finally{if(btn)UI.setBusy(btn,false)}}
