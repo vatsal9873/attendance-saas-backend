@@ -13,7 +13,7 @@ const late = evaluateDayAttendance(
   [{ punch_time: '2026-09-21T06:00:00.000Z', punch_type: 'auto' }],
   '2026-09-21'
 );
-assert.strictEqual(late.status, 'Late', 'A punch after the shift grace period must be Late.');
+assert.strictEqual(late.status, 'Incomplete / Missing Punch', 'An unmatched IN punch must remain incomplete until an OUT punch arrives.');
 assert.strictEqual(late.lateMinutes, 150, 'Late minutes should be measured from scheduled start, not grace-adjusted start.');
 
 const onTime = evaluateDayAttendance(
@@ -21,7 +21,7 @@ const onTime = evaluateDayAttendance(
   [{ punch_time: '2026-09-21T03:35:00.000Z', punch_type: 'auto' }],
   '2026-09-21'
 );
-assert.strictEqual(onTime.status, 'Present', 'A punch within the grace period must remain Present.');
+assert.strictEqual(onTime.status, 'Incomplete / Missing Punch', 'An unmatched IN punch remains incomplete even when it arrives on time.');
 
 const halfDay = evaluateDayAttendance(
   {
@@ -31,6 +31,6 @@ const halfDay = evaluateDayAttendance(
   [{ punch_time: '2026-09-21T03:30:00.000Z', punch_type: 'auto' }],
   '2026-09-21'
 );
-assert.strictEqual(halfDay.status, 'Half Day', 'A shift explicitly configured as half-day must be Half Day.');
+assert.strictEqual(halfDay.status, 'Incomplete / Missing Punch', 'An explicitly half-day schedule still needs a matched OUT punch to finalize the day.');
 
 console.log('Phase 19 attendance status calculation regression: PASS');
