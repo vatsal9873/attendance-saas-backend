@@ -3573,3 +3573,22 @@ On 2026-10-16, the testing branch passed both GitHub Actions workflows on succes
 The CI run includes the ADMS parser, Phase 1–19 attendance/security/regression checks, Phase 26–28 dashboard/attendance checks, payroll calculation and inline-script syntax checks, Platform Admin recovery UI/authorization checks, the isolated SaaS API regression suite, and the HTTP integration smoke test. The isolated suite uses `pg-mem` and explicitly refuses to run against a configured Neon/PostgreSQL database. It covers manual punch edge cases and Unicode reasons, leave validation, payroll approval/finalization, device serial uniqueness and key rotation, device online status, branch-reference deletion protection, password recovery, subscription enforcement, and tenant isolation.
 
 The user confirmed `vatsallukka55@gmail.com` is the Render testing account. The confirmed Render workspace is `My Workspace` (`tea-dagrgi942hec73ep3f10`); its testing web service is `staffivo` at `https://attendance-saas-backend-c7sb.onrender.com`, connected to this testing repository. Use this workspace/account for future SalarySathi QA work. Never use the separate `salarysathi` Render account/workspace for testing, and never deploy or run destructive tests against production. Passing CI does not replace a browser-based responsive/UI pass against the testing service. No Neon data was modified and no Render deployment was triggered during the initial remediation.
+
+
+---
+
+## Employee permanent deletion — 2026-10-16
+
+The Employees page now supports two separate actions:
+
+- **Archive** deactivates an employee and preserves their attendance and other history.
+- **Delete** permanently removes the employee and employee-linked punch logs, daily attendance, leave requests, payroll approvals, salary advances, overtime approvals, break records, leave-policy assignments/balances, documents, status history, profile data, and private profile data.
+
+Permanent deletion is Owner/Admin-only and tenant-scoped. The UI first shows a read-only preview of linked-record counts, then requires confirmation and the exact employee code. The backend revalidates the employee inside a transaction, records an `employee.permanently_deleted` audit event with the employee code/status and linked-record counts, and deletes the employee. The audit event remains after the employee row is removed. Cross-tenant IDs return not found; if a database relationship prevents deletion, the operation rolls back and returns a clear error.
+
+Automated verification on the feature branch:
+- CI Regression run 520 — passed.
+- Payroll Critical Verification run 237 — passed.
+- CI coverage includes employee-page inline JavaScript parsing, preview counts, cross-tenant denial, linked-record cascades, and persistence of the permanent-deletion audit event.
+
+This destructive action has only been tested with an isolated `pg-mem` fixture. It has not been exercised against existing customer records. Any deployment should go to the confirmed testing Render workspace first, never the separate production SalarySathi workspace.
