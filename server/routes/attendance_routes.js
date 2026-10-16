@@ -62,20 +62,21 @@ router.get('/:id/history', async (req,res)=>{try{const r=await query(`SELECT a.i
 router.post('/:id/manual-correction', requireRoles('owner','admin','manager'), async (req,res)=>{
   const { firstIn, lastOut, reason }=req.body||{};
   const cleanReason = typeof reason === 'string' ? reason.trim() : '';
-  const validReasonText = /^[\\p{L}\\p{M}\\p{N}\\p{P}\\s]+$/u.test(cleanReason) && /[\\p{L}\\p{N}]/u.test(cleanReason);
+  const validReasonText = /^[\p{L}\p{M}\p{N}\p{P}\\s]+$/u.test(cleanReason) && /[\p{L}\p{N}]/u.test(cleanReason);
   const hasFirstIn = typeof firstIn === 'string' && firstIn.trim() !== '';
   const hasLastOut = typeof lastOut === 'string' && lastOut.trim() !== '';
   if (!validReasonText) return res.status(400).json({ error: 'Enter a meaningful correction reason using letters, numbers, spaces, or punctuation.' });
   if (cleanReason.length > 1000) return res.status(400).json({ error: 'Correction reason must be 1000 characters or fewer.' });
   if (!hasFirstIn && !hasLastOut) return res.status(400).json({ error: 'Enter at least one valid Punch In or Punch Out time. Both fields cannot be blank.' });
-  if (hasFirstIn && !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(firstIn.trim())) return res.status(400).json({ error: 'Punch In must use 24-hour HH:MM format.' });
-  if (hasLastOut && !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(lastOut.trim())) return res.status(400).json({ error: 'Punch Out must use 24-hour HH:MM format.' });
+  if (hasFirstIn && !/^([01]\d|2[0-3]):[0-5]\d$/.test(firstIn.trim())) return res.status(400).json({ error: 'Punch In must use 24-hour HH:MM format.' });
+  if (hasLastOut && !/^([01]\d|2[0-3]):[0-5]\d$/.test(lastOut.trim())) return res.status(400).json({ error: 'Punch Out must use 24-hour HH:MM format.' });
   try{
     const existing=await query('SELECT a.*,s.schedule,s.grace_period_minutes,e.branch_id FROM daily_attendance a JOIN employees e ON e.id=a.employee_id LEFT JOIN shifts s ON s.id=a.shift_id WHERE a.id=$1 AND a.tenant_id=$2',[req.params.id,req.tenantId]);
     if(!existing.rows.length)return res.status(404).json({error:'Attendance record not found.'});
     const record=existing.rows[0];const workDate=record.work_date instanceof Date?record.work_date.toISOString().slice(0,10):String(record.work_date).slice(0,10);
     const toDateTime=(value,base)=>{if(!value)return null;const dt=new Date(base+'T'+value+':00+05:30');if(Number.isNaN(dt.getTime()))throw new Error('Invalid correction time.');return dt.toISOString()};
-    const newIn = hasFirstIn ? toDateTime(firstIn.trim(), workDate) : record.first_in;\n    const newOut = hasLastOut ? toDateTime(lastOut.trim(), workDate) : record.last_out;
+    const newIn = hasFirstIn ? toDateTime(firstIn.trim(), workDate) : record.first_in;
+    const newOut = hasLastOut ? toDateTime(lastOut.trim(), workDate) : record.last_out;
     if(newIn&&newOut&&new Date(newOut)<=new Date(newIn))return res.status(400).json({error:'Punch Out must be after Punch In.'});
     const schedule=typeof record.schedule==='string'?JSON.parse(record.schedule):(record.schedule||{});const holidayRes=await query('SELECT id,name,paid,overtime_enabled FROM company_holidays WHERE tenant_id=$1 AND holiday_date=$2::date AND (branch_id IS NULL OR branch_id=$3) ORDER BY branch_id NULLS LAST LIMIT 1',[req.tenantId,workDate,record.branch_id||null]);const rules=await getRulesForDate(req.tenantId,['attendance','break'],workDate);const settings=rules.attendance?.settings||{};const breakSettings=rules.break?.settings||{};
     const breakRes=await query('SELECT started_at,ended_at FROM attendance_breaks WHERE tenant_id=$1 AND employee_id=$2 AND work_date=$3::date ORDER BY started_at ASC',[req.tenantId,record.employee_id,workDate]);const breakSummary=require('../services/attendance_service').summarizeBreaks(breakRes.rows,breakSettings);const evaluated=require('../services/attendance_service').evaluateDayAttendance({schedule,grace_period_minutes:record.grace_period_minutes||10,early_leave_grace_minutes:Number(settings.earlyLeaveGraceMinutes||10)},[{punch_time:newIn,punch_type:'in'},{punch_time:newOut,punch_type:'out'}].filter(x=>x.punch_time),workDate,{holiday:holidayRes.rows[0]||null,breakSummary,breakRows:breakRes.rows},settings,breakSettings);
@@ -310,7 +311,7 @@ router.post('/break/end', requireRoles('owner', 'admin', 'manager'), async (req,
 router.get('/breaks', async (req,res)=>{
   const dateStr=String(req.query.date||getISTDateStr());
   const employeeId=req.query.employeeId?String(req.query.employeeId):null;
-  if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(dateStr))return res.status(400).json({error:'Invalid date.'});
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(dateStr))return res.status(400).json({error:'Invalid date.'});
   try{
     const params=[req.tenantId,dateStr];let where='b.tenant_id=$1 AND b.work_date=$2::date';
     if(employeeId){params.push(employeeId);where+=' AND b.employee_id=$3';}
@@ -323,7 +324,7 @@ router.get('/breaks', async (req,res)=>{
 
 router.put('/breaks/:id', requireRoles('owner','admin','manager'), async(req,res)=>{
   const endedAt=String(req.body?.endedAt||'').trim(),reason=String(req.body?.reason||'').trim();
-  if(!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(endedAt))return res.status(400).json({error:'endedAt must be HH:MM.'});
+  if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(endedAt))return res.status(400).json({error:'endedAt must be HH:MM.'});
   if(!reason)return res.status(400).json({error:'A correction reason is required.'});
   try{
     const r=await query('SELECT * FROM attendance_breaks WHERE id=$1 AND tenant_id=$2',[req.params.id,req.tenantId]);
