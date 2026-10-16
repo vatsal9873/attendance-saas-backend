@@ -42,6 +42,23 @@ router.post('/', requireRoles('owner', 'admin'), async (req, res) => {
   }
 });
 
+router.delete('/:id', requireRoles('owner', 'admin'), async (req, res) => {
+  try {
+    const branch = await query('SELECT id,name FROM branches WHERE id=$1 AND tenant_id=$2', [req.params.id, req.tenantId]);
+    if (!branch.rows.length) return res.status(404).json({ error: 'Branch not found.' });
+    const assigned = await query('SELECT COUNT(*)::int AS count FROM employees WHERE tenant_id=$1 AND branch_id=$2', [req.tenantId, req.params.id]);
+    if (Number(assigned.rows[0]?.count || 0) > 0) return res.status(409).json({ error: 'Employees are still assigned to this branch. Reassign them first or deactivate the branch to preserve history.' });
+    const removed = await query('DELETE FROM branches WHERE id=$1 AND tenant_id=$2 RETURNING id,name', [req.params.id, req.tenantId]);
+    if (!removed.rows.length) return res.status(404).json({ error: 'Branch not found.' });
+    await audit({ tenantId:req.tenantId, userId:req.user.id, action:'branch.deleted', entityType:'branch', entityId:removed.rows[0].id, metadata:{name:removed.rows[0].name} });
+    return res.status(204).end();
+  } catch (err) {
+    if (err.code === '23503') return res.status(409).json({ error: 'Historical records reference this branch. Deactivate it instead to preserve history.' });
+    console.error('[Delete Branch Error]', err);
+    return res.status(500).json({ error: 'Failed to delete branch.' });
+  }
+});
+
 router.put('/:id', requireRoles('owner', 'admin'), async (req, res) => {
   const has = (key) => Object.prototype.hasOwnProperty.call(req.body || {}, key);
   const name = has('name') ? clean(req.body.name) : null;
