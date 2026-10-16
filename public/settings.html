@@ -125,6 +125,17 @@ async function load() {
       ${Object.entries(ROLE_INFO).map(([role, info]) => `<span><span class="font-medium text-slate-500">${role}:</span> ${info.desc}</span>`).join(' · ')}
     </div>
 
+    <div class="bg-white border border-slate-200 rounded-xl p-5 mb-8">
+      <h2 class="font-semibold text-slate-900 mb-1">Change your password</h2>
+      <p class="text-xs text-slate-500 mb-4">Use this when signed in and you know your current password. Forgotten-password recovery requires a separate verified recovery process.</p>
+      <form id="password-form" class="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <input required name="currentPassword" type="password" autocomplete="current-password" placeholder="Current password" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+        <input required name="newPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="New password (8–128 characters)" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+        <button type="submit" class="h-10 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg">Update password</button>
+      </form>
+      <p id="password-error" class="hidden text-sm text-red-600 mt-3"></p>
+    </div>
+
     <div id="add-modal" class="hidden fixed inset-0 bg-slate-900/40 flex items-center justify-center z-50">
       <div class="bg-white rounded-xl p-6 w-full max-w-md">
         <h2 class="text-lg font-semibold text-slate-900 mb-4">Add Team Member</h2>
@@ -149,6 +160,33 @@ async function load() {
       </div>
     </div>
   `;
+
+  const passwordForm = document.getElementById('password-form');
+  if (passwordForm) passwordForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const body = Object.fromEntries(new FormData(form).entries());
+    const button = e.submitter;
+    const error = document.getElementById('password-error');
+    error.classList.add('hidden');
+    if (body.newPassword.length < 8 || body.newPassword.length > 128) {
+      error.textContent = 'New password must be between 8 and 128 characters.';
+      error.classList.remove('hidden');
+      return;
+    }
+    UI.setBusy(button, true, 'Updating…');
+    try {
+      await Api.post('/api/v1/auth/change-password', body);
+      form.reset();
+      UI.toast('Password changed. Sign in again with your new password.');
+      Api.clearSession();
+      window.location.href = 'login.html';
+    } catch (err) {
+      error.textContent = err.message || 'Could not change password.';
+      error.classList.remove('hidden');
+      UI.toast(error.textContent, 'error');
+    } finally { UI.setBusy(button, false); }
+  });
 
   document.getElementById('company-form').addEventListener('submit', async (e) => {
     e.preventDefault();

@@ -1,0 +1,40 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const read = (file) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+
+const attendance = read('server/routes/attendance_routes.js');
+const attendanceUi = read('public/attendance.html');
+const devices = read('server/routes/device_routes.js');
+const devicesUi = read('public/devices.html');
+const branches = read('server/routes/branch_routes.js');
+const branchesUi = read('public/branches.html');
+const leave = read('server/routes/leave_routes.js');
+const leaveSettingsUi = read('public/leave-settings.html');
+const shell = read('public/js/shell.js');
+const css = read('public/css/salary-sathi-modern.css');
+const employeesUi = read('public/employees.html');
+
+assert.match(attendance, /!hasFirstIn&&!hasLastOut/, 'empty manual corrections must be rejected');
+assert.match(attendance, /cleanReason\.length>500/, 'correction reason length must be bounded');
+assert.match(attendance, /normalize\('NFC'\)/, 'Unicode reasons should be normalized');
+assert.match(attendance, /Punch Out must be after Punch In/, 'invalid punch order must be rejected');
+assert.match(attendanceUi, /!firstIn\.trim\(\)&&!lastOut\.trim\(\)/, 'UI must reject empty corrections');
+assert.match(attendanceUi, /\^\(\[01\]\\d\|2\[0-3\]\):\[0-5\]\\d\$/, 'UI HH:MM validation must use digit classes correctly');
+
+assert.ok(devices.includes("String(serialNumber||serial||'')"), 'device serial must be explicitly supplied');
+assert.ok(devices.includes("last_heartbeat=CASE WHEN $1='online' THEN NOW()"), 'manual online status should refresh heartbeat');
+assert.ok(devicesUi.includes('name="serialNumber"'), 'device form must ask for serial number');
+assert.ok(devicesUi.includes('readonly rows="3"'), 'rotated key must be displayed read-only');
+assert.ok(branches.includes("router.delete('/:id'"), 'branch deletion route must exist');
+assert.ok(branches.includes('Employees are still assigned to this branch'), 'branch deletion must protect assigned employees');
+assert.ok(branchesUi.includes("deleteBranch('${b.id}')"), 'branch UI must expose deletion where allowed');
+assert.ok(leave.includes('Number.isInteger(merged.annualAllowance)') && leave.includes('merged.annualAllowance > 365'), 'annual leave allowance must be whole-number capped at 365');
+assert.ok(leave.includes('Number.isInteger(finalDays)'), 'leave request days must be integers');
+assert.ok(leaveSettingsUi.includes('step="1"'), 'leave policy UI must reject fractional allowance');
+assert.ok(shell.includes('id="theme-toggle"'), 'header theme toggle must exist');
+assert.ok(shell.includes('salarysathi-theme'), 'theme choice should persist');
+assert.ok(css.includes('html.sf-dark'), 'dark theme styling must exist');
+assert.ok(employeesUi.includes('id="bulk-status-select"'), 'bulk employee status must use a dropdown');
+assert.ok(read('server/routes/payroll_routes.js').includes('const placeholders=employeeIds.map((_,i)=>'), 'payroll approval placeholders must be generated dynamically');
+console.log('QA critical source-contract checks passed.');

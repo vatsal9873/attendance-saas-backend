@@ -67,6 +67,7 @@ async function load() {
         <h2 class="text-lg font-semibold text-slate-900 mb-4">Add Device</h2>
         <form id="add-form" class="space-y-3">
           <input required name="name" placeholder="Device name (e.g. Front Door)" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
+          <input required name="serialNumber" maxlength="100" placeholder="Device serial number (printed on device)" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
           <input required name="location" placeholder="Location / branch" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm" />
           <select required name="type" class="w-full h-10 px-3 border border-slate-300 rounded-lg text-sm">
             <option value="Fingerprint">Fingerprint</option>
@@ -117,11 +118,20 @@ async function submitAdd(e) {
   } catch (err) { UI.toast(err.message, 'error'); } finally { UI.setBusy(button, false); }
 }
 
+function showApiKeyOnce(name, key) {
+  const old = document.getElementById('device-key-dialog'); if (old) old.remove();
+  const overlay = document.createElement('div'); overlay.id = 'device-key-dialog'; overlay.className = 'fixed inset-0 z-[80] bg-slate-950/60 p-4 flex items-center justify-center';
+  overlay.innerHTML = '<div class="bg-white rounded-2xl shadow-2xl w-full max-w-lg p-5"><h2 class="text-lg font-bold text-slate-900">New API key created</h2><p class="text-sm text-slate-500 mt-1">For ' + esc(name) + '. This is the active key; it cannot be edited here and will not be shown again.</p><textarea id="device-key-value" readonly rows="3" class="w-full mt-4 p-3 text-sm break-all" aria-label="New device API key"></textarea><div class="flex flex-wrap justify-end gap-2 mt-4"><button type="button" id="device-key-close" class="h-10 px-4 border rounded-lg text-sm">Close</button><button type="button" id="device-key-copy" class="h-10 px-4 bg-indigo-600 text-white rounded-lg text-sm font-medium">Copy API key</button></div></div>';
+  document.body.appendChild(overlay); const input = document.getElementById('device-key-value'); input.value = key;
+  document.getElementById('device-key-close').onclick = () => overlay.remove();
+  document.getElementById('device-key-copy').onclick = async () => { try { await navigator.clipboard.writeText(key); UI.toast('API key copied. Store it securely.'); } catch { input.focus(); input.select(); UI.toast('Select the key and copy it manually.', 'error'); } };
+  input.focus(); input.select();
+}
 async function rotateKey(id, name) {
   if (!confirm(`Rotate the API key for ${name}? The current key will stop working immediately.`)) return;
   try {
     const result = await Api.post(`/api/v1/devices/${id}/rotate-key`, {});
-    window.prompt(`New API key for ${name}. Save it now — it is shown only once:`, result.apiKey); UI.toast('Device API key rotated.');
+    showApiKeyOnce(name, result.apiKey); UI.toast('Device API key rotated. The previous key is invalid.');
   } catch (err) { UI.toast(err.message, 'error'); }
 }
 

@@ -27,6 +27,18 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: QA critical source-contract regression
+        run: npm run test:qa-critical
+
+      - name: JavaScript syntax checks
+        run: |
+          node --check server/routes/attendance_routes.js
+          node --check server/routes/device_routes.js
+          node --check server/routes/leave_routes.js
+          node --check server/routes/branch_routes.js
+          node --check public/js/shell.js
+          node --check tests/qa_critical_fixes.test.js
+
       - name: eSSL ADMS parser regression
         run: npm run test:adms
 
