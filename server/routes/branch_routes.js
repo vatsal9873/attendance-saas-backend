@@ -98,4 +98,5 @@ router.delete('/:id', requireRoles('owner', 'admin'), async (req, res) => {
     return res.status(500).json({ error: 'Failed to delete branch.' });
   }
 });
-\nmodule.exports = router;
+
+module.exports = router;
