@@ -783,13 +783,15 @@ router.post('/:id/documents', requireRoles('owner', 'admin'), async (req, res) =
        VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,document_type,original_name,mime_type,size_bytes,uploaded_by,created_at`,
       [req.tenantId, req.params.id, documentType, originalName, mimeType, buffer.length, encryptedContent, req.user.id]
     );
-    const profileRes = await query('SELECT documents_received FROM employee_profiles WHERE employee_id=$1', [req.params.id]);
-    const currentDocs = profileRes.rows[0]?.documents_received && typeof profileRes.rows[0].documents_received === 'object'
-      ? profileRes.rows[0].documents_received
-      : {};
-    currentDocs[documentType] = true;
-    await query('UPDATE employee_profiles SET documents_received=$1,updated_at=NOW() WHERE employee_id=$2', [JSON.stringify(currentDocs), req.params.id]);
-    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'employee.document_uploaded', entityType: 'employee_document', entityId: inserted.rows[0].id, metadata: { employeeId: req.params.id, documentType, sizeBytes: buffer.length }, ipAddress: req.ip });
+    if (documentType === 'profilePhoto') {
+      await query("DELETE FROM employee_documents WHERE tenant_id=$1 AND employee_id=$2 AND document_type='profilePhoto' AND id<>$3", [req.tenantId, req.params.id, inserted.rows[0].id]);
+    } else {
+      const profileRes = await query('SELECT documents_received FROM employee_profiles WHERE employee_id=$1', [req.params.id]);
+      const currentDocs = profileRes.rows[0]?.documents_received && typeof profileRes.rows[0].documents_received === 'object' ? profileRes.rows[0].documents_received : {};
+      currentDocs[documentType] = true;
+      await query('UPDATE employee_profiles SET documents_received=$1,updated_at=NOW() WHERE employee_id=$2', [JSON.stringify(currentDocs), req.params.id]);
+    }
+    await audit({ tenantId: req.tenantId, userId: req.user.id, action: documentType === 'profilePhoto' ? 'employee.photo_uploaded' : 'employee.document_uploaded', entityType: 'employee_document', entityId: inserted.rows[0].id, metadata: { employeeId: req.params.id, documentType, sizeBytes: buffer.length }, ipAddress: req.ip });
     res.status(201).json({ document: inserted.rows[0] });
   } catch (err) {
     console.error('[Employee Document Upload Error]', err);
@@ -820,7 +822,8 @@ router.delete('/:id/documents/:documentId', requireRoles('owner', 'admin'), asyn
     const document = await query('SELECT id,document_type FROM employee_documents WHERE id=$1 AND employee_id=$2 AND tenant_id=$3', [req.params.documentId, req.params.id, req.tenantId]);
     if (!document.rows.length) return res.status(404).json({ error: 'Document not found.' });
     await query('DELETE FROM employee_documents WHERE id=$1 AND tenant_id=$2', [req.params.documentId, req.tenantId]);
-    await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'employee.document_deleted', entityType: 'employee_document', entityId:req.params.documentId, metadata:{ employeeId:req.params.id, documentType:document.rows[0].document_type }, ipAddress:req.ip });
+    if (document.rows[0].document_type === 'profilePhoto') await query('UPDATE employees SET photo_url=NULL,updated_at=NOW() WHERE id=$1 AND tenant_id=$2', [req.params.id, req.tenantId]);
+    await audit({ tenantId: req.tenantId, userId: req.user.id, action: document.rows[0].document_type === 'profilePhoto' ? 'employee.photo_deleted' : 'employee.document_deleted', entityType: 'employee_document', entityId:req.params.documentId, metadata:{ employeeId:req.params.id, documentType:document.rows[0].document_type }, ipAddress:req.ip });
     res.status(204).end();
   } catch (err) {
     console.error('[Employee Document Delete Error]', err);
