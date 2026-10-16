@@ -53,9 +53,9 @@ function validatePolicyInput(body, existing = {}) {
       : (body.effectiveTo !== undefined ? String(body.effectiveTo) : (existing.effective_to ? cleanDate(existing.effective_to) : null)),
   };
   if (!merged.name || merged.name.length > 100) return { error: 'Leave type name is required and must be 100 characters or fewer.' };
-  if (!Number.isInteger(merged.annualAllowance) || merged.annualAllowance < 0 || merged.annualAllowance > 366) return { error: 'Annual allowance must be a whole number between 0 and 366 days.' };
-  if (merged.maxConsecutiveDays !== null && (!Number.isInteger(merged.maxConsecutiveDays) || merged.maxConsecutiveDays < 1 || merged.maxConsecutiveDays > 366)) return { error: 'Maximum consecutive days must be a whole number between 1 and 366, or blank.' };
-  if (!Number.isInteger(merged.carryForwardMax) || merged.carryForwardMax < 0 || merged.carryForwardMax > 366) return { error: 'Carry-forward maximum must be a whole number between 0 and 366 days.' };
+  if (!Number.isInteger(merged.annualAllowance) || merged.annualAllowance < 0 || merged.annualAllowance > 365) return { error: 'Annual allowance must be a whole number between 0 and 365 days.' };
+  if (merged.maxConsecutiveDays !== null && (!Number.isInteger(merged.maxConsecutiveDays) || merged.maxConsecutiveDays < 1 || merged.maxConsecutiveDays > 365)) return { error: 'Maximum consecutive days must be a whole number between 1 and 365, or blank.' };
+  if (!Number.isInteger(merged.carryForwardMax) || merged.carryForwardMax < 0 || merged.carryForwardMax > 365) return { error: 'Carry-forward maximum must be a whole number between 0 and 366 days.' };
   if (!merged.carryForward) merged.carryForwardMax = 0;
   if (!VALID_APPLICABILITY.has(merged.applicability)) return { error: 'Applicability must be all or selected.' };
   if (!parseDateOnly(merged.effectiveFrom)) return { error: 'Effective-from date must be YYYY-MM-DD.' };
