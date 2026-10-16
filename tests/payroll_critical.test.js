@@ -39,11 +39,22 @@ function row(extraEmp={},attendance=[],leaves=[],evalDates=evaluationDates,denom
   return computeRow(emp(extraEmp),attendance,leaves,evalDates,denomDates,holidays,rules,advances,otApprovals);
 }
 
-// 1) Core monthly salary + allowances.
+// 1) Base Salary is the full monthly amount; partial structure fields are not added to it.
 {
   const r=row({base_salary:30000,hra:5000,special_allowance:2000,variable_pay:1000},[],[],[],denominatorDates);
-  assert.equal(r.grossSalary,38000);
-  assert.equal(r.finalSalary,38000);
+  assert.equal(r.grossSalary,30000);
+  assert.equal(r.finalSalary,30000);
+  assert.equal(r.salaryStructureMode,'base_salary_fallback');
+}
+
+// 1b) A complete Basic/HRA/Special structure drives earnings without adding Base Salary twice.
+{
+  const r=row({base_salary:30000,salary_unit:'month',monthly_ctc:29000,basic_salary:20000,hra:5000,special_allowance:3000,variable_pay:1000},[],[],[],denominatorDates);
+  assert.equal(r.regularRate,29000);
+  assert.equal(r.grossSalary,29000);
+  assert.equal(r.salaryStructureMode,'salary_components');
+  assert.equal(r.ctcDifference,0);
+  assert.equal(r.salaryStructureWarning,false);
 }
 
 // 2) Full-month denominator stays stable for a partial/current-month preview.
