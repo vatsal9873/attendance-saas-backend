@@ -60,7 +60,9 @@ function calculateAttendanceOverview(records, activeBreakCount = 0, now = new Da
     const onLeave = status === 'On Leave' || (Boolean(record.approved_leave) && !hasPunch);
     const isAbsent = status === 'Absent' || (!hasPunch && !onLeave && !['Off', 'Holiday', 'Unpaid Holiday'].includes(status));
 
-    if (hasPunch) overview.present += 1;
+    // Keep the Present tile mutually exclusive with Late and Half Day tiles.
+    // A recorded punch alone does not make a late/half-day row fully Present.
+    if (status === 'Present') overview.present += 1;
     if (isAbsent) overview.absent += 1;
     if (status === 'Half Day' || record.is_half_day) overview.halfDay += 1;
     if (Number(record.late_minutes || 0) > 0 || status === 'Late' || status === 'Late + Early Leave') overview.lateComers += 1;
