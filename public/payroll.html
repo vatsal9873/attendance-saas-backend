@@ -161,7 +161,7 @@ async function closeAdvance(id){
  try{await Api.del('/api/v1/payroll/advances/'+encodeURIComponent(id));UI.toast('Salary advance closed.');await load()}catch(err){UI.toast(err.message,'error')}
 }
 document.addEventListener('salary-sathi:search',event=>{payrollSearch=String(event.detail?.query||'').trim();render()});
-load();
+UI.run(() => load());
 </script>
 </body>
 </html>
