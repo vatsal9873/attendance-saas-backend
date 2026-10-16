@@ -24,6 +24,36 @@ const DOCUMENT_RULES = {
 };
 const MAX_EMPLOYEE_DOCUMENT_BYTES = 1.5 * 1024 * 1024;
 
+const EMPLOYEE_DELETE_LINKS = [
+  { key: 'punchLogs', table: 'punch_logs', tenantScoped: true },
+  { key: 'attendanceRecords', table: 'daily_attendance', tenantScoped: true },
+  { key: 'leaveRequests', table: 'leave_requests', tenantScoped: true },
+  { key: 'payrollApprovals', table: 'payroll_approvals', tenantScoped: true },
+  { key: 'salaryAdvances', table: 'salary_advances', tenantScoped: true },
+  { key: 'overtimeApprovals', table: 'overtime_approvals', tenantScoped: true },
+  { key: 'breakRecords', table: 'attendance_breaks', tenantScoped: true },
+  { key: 'leavePolicyAssignments', table: 'leave_policy_assignments', tenantScoped: true },
+  { key: 'leaveBalances', table: 'leave_balances', tenantScoped: true },
+  { key: 'employeeDocuments', table: 'employee_documents', tenantScoped: true },
+  { key: 'employeeStatusHistory', table: 'employee_status_history', tenantScoped: true },
+  { key: 'employeeProfile', table: 'employee_profiles', tenantScoped: false },
+  { key: 'employeePrivateData', table: 'employee_private_data', tenantScoped: false },
+];
+
+async function getEmployeeLinkedRecordCounts(dbClient, employeeId, tenantId) {
+  const counts = {};
+  for (const item of EMPLOYEE_DELETE_LINKS) {
+    const sql = item.tenantScoped
+      ? 'SELECT COUNT(*)::int AS total FROM ' + item.table + ' WHERE employee_id=$1 AND tenant_id=$2'
+      : 'SELECT COUNT(*)::int AS total FROM ' + item.table + ' WHERE employee_id=$1';
+    const params = item.tenantScoped ? [employeeId, tenantId] : [employeeId];
+    const result = await dbClient.query(sql, params);
+    counts[item.key] = Number(result.rows[0]?.total || 0);
+  }
+  return counts;
+}
+
+
 function normalizeDocumentBase64(value) {
   const text = String(value || '').trim();
   const match = /^data:[^;]+;base64,(.+)$/i.exec(text);
@@ -554,6 +584,27 @@ router.put('/:id', requireRoles('owner', 'admin', 'manager'), async (req, res) =
   }
 });
 
+router.get('/:id/permanent-delete-preview', requireRoles('owner', 'admin'), async (req, res) => {
+  try {
+    const employeeRes = await query(
+      'SELECT id, name, emp_code, status FROM employees WHERE id=$1 AND tenant_id=$2',
+      [req.params.id, req.tenantId]
+    );
+    if (!employeeRes.rows.length) return res.status(404).json({ error: 'Employee not found in this organization.' });
+    const employee = employeeRes.rows[0];
+    const linkedRecords = await getEmployeeLinkedRecordCounts({ query }, employee.id, req.tenantId);
+    return res.json({
+      employee: { id: employee.id, name: employee.name, empCode: employee.emp_code, status: employee.status },
+      linkedRecords,
+      warning: 'Permanent deletion removes the employee and all linked attendance, leave, payroll, advances, documents, and profile records. The audit log is retained.',
+    });
+  } catch (err) {
+    if (err.code === '22P02') return res.status(400).json({ error: 'Invalid employee ID.' });
+    console.error('[Permanent Employee Delete Preview Error]', err);
+    return res.status(500).json({ error: 'Failed to prepare employee deletion preview.' });
+  }
+});
+
 router.delete('/:id/permanent', requireRoles('owner', 'admin'), async (req, res) => {
   let client;
   let transactionOpen = false;
@@ -575,30 +626,7 @@ router.delete('/:id/permanent', requireRoles('owner', 'admin'), async (req, res)
     const employee = current.rows[0];
     // Keep deletion auditable and measure the employee-linked rows that will be removed.
     // Table names come from this fixed list, never from request data.
-    const linkedTables = [
-      { key: 'punchLogs', table: 'punch_logs', tenantScoped: true },
-      { key: 'attendanceRecords', table: 'daily_attendance', tenantScoped: true },
-      { key: 'leaveRequests', table: 'leave_requests', tenantScoped: true },
-      { key: 'payrollApprovals', table: 'payroll_approvals', tenantScoped: true },
-      { key: 'salaryAdvances', table: 'salary_advances', tenantScoped: true },
-      { key: 'overtimeApprovals', table: 'overtime_approvals', tenantScoped: true },
-      { key: 'breakRecords', table: 'attendance_breaks', tenantScoped: true },
-      { key: 'leavePolicyAssignments', table: 'leave_policy_assignments', tenantScoped: true },
-      { key: 'leaveBalances', table: 'leave_balances', tenantScoped: true },
-      { key: 'employeeDocuments', table: 'employee_documents', tenantScoped: true },
-      { key: 'employeeStatusHistory', table: 'employee_status_history', tenantScoped: true },
-      { key: 'employeeProfile', table: 'employee_profiles', tenantScoped: false },
-      { key: 'employeePrivateData', table: 'employee_private_data', tenantScoped: false },
-    ];
-    const deletedRecords = {};
-    for (const item of linkedTables) {
-      const sql = item.tenantScoped
-        ? 'SELECT COUNT(*)::int AS total FROM ' + item.table + ' WHERE employee_id=$1 AND tenant_id=$2'
-        : 'SELECT COUNT(*)::int AS total FROM ' + item.table + ' WHERE employee_id=$1';
-      const params = item.tenantScoped ? [employee.id, req.tenantId] : [employee.id];
-      const count = await client.query(sql, params);
-      deletedRecords[item.key] = Number(count.rows[0]?.total || 0);
-    }
+    const deletedRecords = await getEmployeeLinkedRecordCounts(client, employee.id, req.tenantId);
 
     await client.query(
       'INSERT INTO audit_logs (tenant_id, user_id, action, entity_type, entity_id, metadata, ip_address) VALUES ($1,$2,$3,$4,$5,$6,$7)',
