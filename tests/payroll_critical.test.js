@@ -60,7 +60,7 @@ function row(extraEmp={},attendance=[],leaves=[],evalDates=evaluationDates,denom
   const att2=presentAttendance(denominatorDates.filter(d=>d!==oneAbsentDate));
   const r2=row({base_salary:26000},att2,[],denominatorDates,denominatorDates);
   assert.ok(r2.daysAbsent>=1);
-  assert.equal(r2.attendanceDeductions,1000);
+  assert.equal(r2.attendanceDeductions,866.67);
 }
 
 // 4) Half-day = 0.5 daily deduction.
@@ -70,7 +70,7 @@ function row(extraEmp={},attendance=[],leaves=[],evalDates=evaluationDates,denom
   att.push({work_date:d,status:'Half Day',last_out:new Date(d+'T12:00:00Z')});
   const r=row({base_salary:26000},att,[],denominatorDates,denominatorDates);
   assert.equal(r.daysHalf,1);
-  assert.equal(r.attendanceDeductions,500);
+  assert.equal(r.attendanceDeductions,433.33);
 }
 
 // 5) Normal overtime uses base hourly salary, 1.5x, 15-minute floor rounding.
@@ -132,7 +132,7 @@ function row(extraEmp={},attendance=[],leaves=[],evalDates=evaluationDates,denom
   const evalAfter=denominatorDates.filter(d=>d>=join);
   const r=row({base_salary:30000,date_joined:join},presentAttendance(evalAfter),[],evalAfter,denominatorDates);
   assert.equal(r.daysAbsent,0);
-  assert.equal(r.deductionUnits,12); // 12 Mon-Sat scheduled days occur before 15 Sep in this schedule.
+  assert.equal(r.deductionUnits,14); // Monthly salary prorates the 14 calendar days before joining.
 }
 
 // 11) Employee statutory applicability gates deductions.
@@ -141,7 +141,7 @@ function row(extraEmp={},attendance=[],leaves=[],evalDates=evaluationDates,denom
   rules.compliance={pfEnabled:true,pfEmployeeRate:12,pfEmployerRate:12,pfBasePercent:100,esiEnabled:false,esiEmployeeRate:0,esiEmployerRate:0,esiBasePercent:100,ptEnabled:false,ptFixedAmount:0,tdsEnabled:false,tdsMode:'percent',tdsRate:0,tdsFixedAmount:0};
   const r=row({base_salary:30000,basic_salary:20000,pf_applicable:true},[],[],[],denominatorDates,[],rules);
   assert.equal(r.statutoryDeductions,2400);
-  assert.equal(r.finalSalary,27600);
+  assert.equal(r.finalSalary,17600);
 }
 
 // 10) Multiple salary advances are modeled independently and total only their own capped deductions.
@@ -154,11 +154,49 @@ function row(extraEmp={},attendance=[],leaves=[],evalDates=evaluationDates,denom
   assert.equal(r.advanceDeduction,2100);
 }
 
+
+ // Salary-unit and salary-structure regressions.
+ {
+   const oct=monthDates('2026-10'), absentDate='2026-10-05';
+   const attendance=presentAttendance(oct.filter(d=>d!==absentDate));
+   const r=row({base_salary:30000,salary_unit:'month'},attendance,[],oct,oct);
+   assert.equal(r.scheduledDays,26);
+   assert.equal(r.attendanceDeductions,967.74);
+   assert.equal(r.payableBaseEarnings,29032.26);
+   assert.equal(r.salaryUnit,'month');
+ }
+ {
+   const dates=monthDates('2026-10');
+   const r=row({base_salary:1000,salary_unit:'day'},presentAttendance(dates),[],dates,dates);
+   assert.equal(r.payableDays,26);
+   assert.equal(r.grossSalary,26000);
+   assert.equal(r.attendanceDeductions,0);
+ }
+ {
+   const dates=monthDates('2026-10'), d='2026-10-05';
+   const attendance=[{work_date:d,status:'Present',first_in:new Date(d+'T09:00:00Z'),last_out:new Date(d+'T13:00:00Z'),effective_minutes:240}];
+   const r=row({base_salary:100,salary_unit:'hour',monthly_ctc:60000,basic_salary:30000,hra:10000,special_allowance:5000},attendance,[],[d],dates);
+   assert.equal(r.salaryUnit,'hour');
+   assert.equal(r.regularEarnings,400);
+   assert.equal(r.grossSalary,400);
+   assert.equal(r.salaryStructureWarning,true);
+ }
+ {
+   const r=row({base_salary:30000,salary_unit:'month',monthly_ctc:50000,basic_salary:25000,hra:null,special_allowance:5000},[],[],[],denominatorDates);
+   assert.equal(r.regularRate,30000);
+   assert.equal(r.salaryStructureWarning,true);
+   assert.equal(r.salaryStructureMode,'base_salary_fallback_ctc_incomplete');
+   assert.equal(r.grossSalary,30000);
+ }
+
 // Static regression checks for the bugs shown in the UI.
 {
   const payrollSource=fs.readFileSync(path.join(__dirname,'../server/routes/payroll_routes.js'),'utf8');
   const payrollHtml=fs.readFileSync(path.join(__dirname,'../public/payroll.html'),'utf8');
   assert.equal(payrollSource.includes('rulesRes.rows.map'),false);
+  assert.equal(payrollSource.includes('p.monthly_ctc,p.basic_salary,p.hra,p.special_allowance,p.variable_pay,p.overtime_rate'),true);
+  assert.equal(payrollHtml.includes('Salary structure review'),true);
+  assert.equal(payrollHtml.includes('Payable hours'),true);
   assert.equal(payrollSource.includes("const ruleMap=rulesRes && typeof rulesRes==='object' ? rulesRes : {};"),true);
   const scripts=[...payrollHtml.matchAll(/<script(?: [^>]*)?>([\s\S]*?)<\/script>/gi)].map(m=>m[1]);
   const inline=scripts[scripts.length-1];
