@@ -199,6 +199,10 @@ check "superadmin login works" 200 "$CODE"
 SUPER_TOKEN=$(node -e "console.log(require('/tmp/r.json').token)")
 CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" $BASE/api/v1/saas/tenants -H "Authorization: Bearer $SUPER_TOKEN")
 check "superadmin lists all tenants" 200 "$CODE"
+GLOBEX_OWNER_PRESENT=$(node -e "const t=require('/tmp/r.json').tenants||[];const x=t.find(x=>x.slug==='globex');console.log(x&&Array.isArray(x.owners)&&x.owners.some(o=>o.email==='sarah@globex.demo')?'yes':'no')")
+check "platform tenant response exposes active owner identity for password recovery" yes "$GLOBEX_OWNER_PRESENT"
+CODE=$(curl -s -o /tmp/platform-admin.html -w "%{http_code}" "$BASE/platform-admin.html")
+check "platform admin recovery page is served" 200 "$CODE"
 
 echo ""
 echo "=== ROLE-BASED ACCESS CONTROL (Viewer must be read-only) ==="
