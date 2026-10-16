@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-only-jwt-secret';
 const payroll = require('../server/routes/payroll_routes');
 const { computeRow } = payroll;
 
