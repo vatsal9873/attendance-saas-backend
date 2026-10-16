@@ -53,7 +53,7 @@ function attendanceMinutes(a,fallbackMinutes,breakMinutes){
   if(first!=null&&last!=null){
     const firstDate=first instanceof Date?first:new Date(first),lastDate=last instanceof Date?last:new Date(last);
     if(!Number.isNaN(firstDate.getTime())&&!Number.isNaN(lastDate.getTime())&&(first instanceof Date||last instanceof Date||String(first).includes('T')||String(last).includes('T'))){let elapsed=(lastDate.getTime()-firstDate.getTime())/60000;if(elapsed<0)elapsed+=1440;return Math.max(0,elapsed-Math.max(0,Number(breakMinutes)||0));}
-    const toClock=value=>{const m=/^(\\d{1,2}):(\\d{2})/.exec(String(value||''));return m?Number(m[1])*60+Number(m[2]):null;};
+    const toClock=value=>{const m=/^(\d{1,2}):(\d{2})/.exec(String(value||''));return m?Number(m[1])*60+Number(m[2]):null;};
     const start=toClock(first),end=toClock(last);if(start!==null&&end!==null){let elapsed=end-start;if(elapsed<0)elapsed+=1440;return Math.max(0,elapsed-Math.max(0,Number(breakMinutes)||0));}
   }
   return last!=null?Math.max(0,Number(fallbackMinutes)||0):0;
@@ -245,7 +245,7 @@ function computeRow(emp,attendance,leaves,evaluationDates,denominatorDates,holid
   const fullCompliance=complianceFor(emp,regularEarnings,rules.compliance,salaryUnit==='month'?statutoryBase:regularEarnings);
   const totalDeductions=roundCents(attendanceDeductions+compliance.employeeTotal+advanceDeduction);
   const finalSalary=roundMoney(Math.max(0,grossSalary-totalDeductions),rules.salary.finalRounding);
-  const employerCost=roundCents(grossSalary+compliance.employerTotal);
+  const employerCost=roundCents(payableBaseEarnings+overtimePay+compliance.employerTotal);
   let ctcDifference=null;
   if(salaryUnit==='month'&&plan.monthlyCtc!==null&&!plan.ctcIncomplete){
     ctcDifference=roundCents(plan.monthlyCtc-(plan.regularRate+fullCompliance.employerTotal));
