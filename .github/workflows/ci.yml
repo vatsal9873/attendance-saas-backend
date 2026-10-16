@@ -99,6 +99,24 @@ jobs:
       - name: Phase 19 attendance status calculation regression
         run: npm run test:phase19
 
+      - name: Phase 20 calendar regression
+        run: npm run test:phase20
+
+      - name: Phase 21 dashboard present-after-punch regression
+        run: npm run test:phase21
+
+      - name: Phase 22 dashboard live-refresh regression
+        run: npm run test:phase22
+
+      - name: Phase 23 dashboard calendar regression
+        run: npm run test:phase23
+
+      - name: Phase 24 dashboard refresh efficiency regression
+        run: npm run test:phase24
+
+      - name: Phase 25 dashboard attendance metrics regression
+        run: npm run test:phase25
+
       - name: SaaS isolated regression
         id: saas
         shell: bash
