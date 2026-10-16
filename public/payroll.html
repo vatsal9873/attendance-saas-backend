@@ -52,7 +52,7 @@ function render(){
   const ready=r.approvalStatus==='Ready',flag=r.flagged;
   return '<tr class="border-b border-slate-100 hover:bg-slate-50">'+
    '<td class="px-3 py-3">'+(can&&!payrollState.locked?'<input class="payroll-row-check" type="checkbox" value="'+esc(r.employeeId)+'" aria-label="Select '+esc(r.employeeName)+'">':'—')+'</td>'+
-   '<td class="px-3 py-3 min-w-[210px]"><div class="font-semibold text-slate-900">'+esc(r.employeeName)+'</div><div class="text-xs text-slate-500 mt-1">'+esc(r.empCode)+' · '+esc(r.department||'—')+'</div>'+(flag?'<span class="payroll-flag mt-2">Review required</span>':'')+'</td>'+
+   '<td class="px-3 py-3 min-w-[210px]"><div class="font-semibold text-slate-900">'+esc(r.employeeName)+'</div><div class="text-xs text-slate-500 mt-1">'+esc(r.empCode)+' · '+esc(r.department||'—')+'</div><div class="text-xs text-slate-500 mt-1">Salary unit: '+esc(String(r.salaryUnit||'month').toUpperCase())+'</div>'+(r.salaryStructureWarning?'<div class="payroll-flag mt-2" title="'+esc(r.salaryStructureMessage||'Review salary structure')+'">Salary structure review</div>':(flag?'<span class="payroll-flag mt-2">Review required</span>':''))+'</td>'+
    '<td class="px-3 py-3 text-right text-sm">'+Number(r.scheduledDays||0)+'</td>'+
    '<td class="px-3 py-3 text-right text-sm">'+Number(r.daysPresent||0)+'</td>'+
    '<td class="px-3 py-3 text-right text-sm">'+Number(r.daysHalf||0)+'</td>'+
@@ -113,9 +113,9 @@ async function runPayroll(){
 }
 function exportPayrollCsv(){
  const rows=filteredRows();if(!rows.length)return UI.toast('There are no payroll rows to export.','error');
- const headers=['Employee','Employee Code','Department','Scheduled Days','Present Days','Half Days','Absent Days','Leave Days','Incomplete Days','Gross Salary','Attendance Deductions','Statutory Deductions','Advance Deduction','Overtime Pay','Total Deductions','Net Salary','Approval','Flagged'];
+ const headers=['Employee','Employee Code','Department','Salary Unit','Calculation Mode','Monthly CTC','Payable Base Earnings','Payable Days','Payable Hours','Scheduled Days','Present Days','Half Days','Absent Days','Leave Days','Incomplete Days','Gross Salary','Attendance Deductions','Employee Statutory Deductions','Employer Contributions','Employer Cost','Advance Deduction','Overtime Pay','Total Deductions','Net Salary','Salary Structure Warning','Approval','Flagged'];
  const value=(v)=>'"'+String(v??'').replace(/"/g,'""')+'"';
- const lines=[headers.map(value).join(',')].concat(rows.map(r=>[r.employeeName,r.empCode,r.department,r.scheduledDays,r.daysPresent,r.daysHalf,r.daysAbsent,r.daysLeave,r.daysIncomplete,r.grossSalary,r.attendanceDeductions,r.statutoryDeductions,r.advanceDeduction,r.overtimePay,r.totalDeductions,r.finalSalary,r.approvalStatus,r.flagged?'Yes':'No'].map(value).join(',')));
+ const lines=[headers.map(value).join(',')].concat(rows.map(r=>[r.employeeName,r.empCode,r.department,r.salaryUnit||'month',r.salaryStructureMode,r.monthlyCtc,r.payableBaseEarnings,r.payableDays,r.payableHours,r.scheduledDays,r.daysPresent,r.daysHalf,r.daysAbsent,r.daysLeave,r.daysIncomplete,r.grossSalary,r.attendanceDeductions,r.statutoryDeductions,r.statutory?.employerTotal||0,r.employerCost,r.advanceDeduction,r.overtimePay,r.totalDeductions,r.finalSalary,r.salaryStructureMessage||'',r.approvalStatus,r.flagged?'Yes':'No'].map(value).join(',')));
  const blob=new Blob(['\uFEFF'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='salarysathi-payroll-'+selectedMonth+'.csv';a.click();URL.revokeObjectURL(url);
 }
 function openInfoModal(title,body){
@@ -128,7 +128,40 @@ function openInfoModal(title,body){
 }
 function showPayslip(id){
  const r=payrollState.rows.find(x=>String(x.employeeId)===String(id));if(!r)return UI.toast('Payroll row not found.','error');
- const wrap=document.createElement('div');wrap.innerHTML='<p class="text-sm text-slate-500">Pay period: '+esc(selectedMonth)+'</p><div class="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm"><div><span class="text-slate-500">Employee</span><p class="font-semibold">'+esc(r.employeeName)+'</p></div><div><span class="text-slate-500">Employee code</span><p class="font-semibold">'+esc(r.empCode)+'</p></div><div><span class="text-slate-500">Department</span><p class="font-semibold">'+esc(r.department||'—')+'</p></div><div><span class="text-slate-500">Approval status</span><p class="font-semibold">'+esc(r.approvalStatus)+'</p></div></div><div class="mt-5 divide-y divide-slate-100 border-y border-slate-100">'+[['Base salary',r.baseSalary],['Gross salary',r.grossSalary],['Attendance deductions',r.attendanceDeductions],['Employee statutory deductions',r.statutoryDeductions],['Salary advance deduction',r.advanceDeduction],['Overtime pay',r.overtimePay],['Total deductions',r.totalDeductions],['Net payable',r.finalSalary]].map(item=>'<div class="flex justify-between gap-4 py-3 text-sm"><span class="text-slate-600">'+esc(item[0])+'</span><span class="font-semibold '+(item[0]==='Net payable'?'text-emerald-700':'text-slate-900')+'">'+money(item[1])+'</span></div>').join('')+'</div><p class="mt-4 text-xs text-slate-500">This is an attendance-based estimate generated from configured salary and overtime rules. It does not replace a validated Indian statutory payroll calculation.</p>';
+ const statutory=r.statutory||{},employeeStatutory=statutory.employee||{},employerStatutory=statutory.employer||{},components=r.salaryComponents||{};
+ const details=[
+  ['Salary unit',String(r.salaryUnit||'month').toUpperCase()],
+  ['Calculation mode',r.salaryStructureMode||'base_salary_fallback'],
+  ['Base Salary field',money(r.baseSalary)],
+  ['Basic salary component',components.basic==null?'Not configured':money(components.basic)],
+  ['HRA component',components.hra==null?'Not configured':money(components.hra)],
+  ['Special allowance',components.specialAllowance==null?'Not configured':money(components.specialAllowance)],
+  ['Variable pay',components.variablePay==null?'Not configured':money(components.variablePay)],
+  ['Monthly CTC',r.monthlyCtc==null?'Not entered':money(r.monthlyCtc)],
+  ['Payable days',Number(r.payableDays||0)],
+  ['Payable hours',Number(r.payableHours||0).toFixed(2)],
+  ['Payable base earnings',money(r.payableBaseEarnings)],
+  ['Gross earnings before deductions',money(r.grossSalary)],
+  ['Attendance / unpaid absence deduction',money(r.attendanceDeductions)],
+  ['Employee PF',money(employeeStatutory.pf||0)],
+  ['Employee ESIC',money(employeeStatutory.esi||0)],
+  ['Professional tax',money(employeeStatutory.pt||0)],
+  ['TDS',money(employeeStatutory.tds||0)],
+  ['Employee statutory total',money(r.statutoryDeductions)],
+  ['Advance repayment',money(r.advanceDeduction)],
+  ['Overtime pay',money(r.overtimePay)],
+  ['Total deductions',money(r.totalDeductions)],
+  ['Net payable',money(r.finalSalary)],
+  ['Employer PF',money(employerStatutory.pf||0)],
+  ['Employer ESIC',money(employerStatutory.esi||0)],
+  ['Estimated employer cost',money(r.employerCost)]
+ ];
+ const wrap=document.createElement('div');
+ wrap.innerHTML='<p class="text-sm text-slate-500">Pay period: '+esc(selectedMonth)+'</p><div class="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm"><div><span class="text-slate-500">Employee</span><p class="font-semibold">'+esc(r.employeeName)+'</p></div><div><span class="text-slate-500">Employee code</span><p class="font-semibold">'+esc(r.empCode)+'</p></div><div><span class="text-slate-500">Department</span><p class="font-semibold">'+esc(r.department||'—')+'</p></div><div><span class="text-slate-500">Approval status</span><p class="font-semibold">'+esc(r.approvalStatus)+'</p></div></div>'+
+ (r.salaryStructureWarning?'<div class="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800"><b>Salary structure review:</b> '+esc(r.salaryStructureMessage||'Review salary structure.')+'</div>':'')+
+ '<div class="mt-5 divide-y divide-slate-100 border-y border-slate-100">'+details.map(item=>'<div class="flex justify-between gap-4 py-3 text-sm"><span class="text-slate-600">'+esc(item[0])+'</span><span class="text-right font-semibold '+(item[0]==='Net payable'?'text-emerald-700':'text-slate-900')+'">'+esc(item[1])+'</span></div>').join('')+'</div>'+
+ (r.ctcDifference!==null&&r.ctcDifference!==undefined?'<p class="mt-3 text-xs text-slate-500">CTC difference (entered CTC minus salary components and configured employer statutory contributions): '+money(r.ctcDifference)+'. CTC is not added to employee earnings.</p>':'')+
+ '<p class="mt-4 text-xs text-slate-500">Statutory results depend on configured rules, employee eligibility and wage bases. Validate applicable Indian statutory requirements before production payroll.</p>';
  const body=document.createDocumentFragment();while(wrap.firstChild)body.append(wrap.firstChild);openInfoModal('Employee payslip',body)
 }
 function showRun(id){
