@@ -67,9 +67,9 @@ router.post('/:id/manual-correction', requireRoles('owner','admin','manager'), a
   const normalizedReason = typeof reason === 'string' ? reason.normalize('NFC').trim() : '';
   if (!normalizedReason) return res.status(400).json({error:'A correction reason is required.'});
   if (normalizedReason.length > 500) return res.status(400).json({error:'Correction reason must be 500 characters or fewer.'});
-  if (/[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]/u.test(normalizedReason)) return res.status(400).json({error:'Correction reason contains unsupported control characters.'});
-  if(hasFirstIn&&!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(String(firstIn).trim()))return res.status(400).json({error:'Punch In must be a valid 24-hour HH:MM time.'});
-  if(hasLastOut&&!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(String(lastOut).trim()))return res.status(400).json({error:'Punch Out must be a valid 24-hour HH:MM time.'});
+  if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(normalizedReason)) return res.status(400).json({error:'Correction reason contains unsupported control characters.'});
+  if(hasFirstIn&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(firstIn).trim()))return res.status(400).json({error:'Punch In must be a valid 24-hour HH:MM time.'});
+  if(hasLastOut&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(lastOut).trim()))return res.status(400).json({error:'Punch Out must be a valid 24-hour HH:MM time.'});
   try{
     const existing=await query('SELECT a.*,s.schedule,s.grace_period_minutes,e.branch_id FROM daily_attendance a JOIN employees e ON e.id=a.employee_id LEFT JOIN shifts s ON s.id=a.shift_id WHERE a.id=$1 AND a.tenant_id=$2',[req.params.id,req.tenantId]);
     if(!existing.rows.length)return res.status(404).json({error:'Attendance record not found.'});
@@ -84,6 +84,9 @@ router.post('/:id/manual-correction', requireRoles('owner','admin','manager'), a
     await audit({tenantId:req.tenantId,userId:req.user.id,action:'attendance.manual_correction',entityType:'attendance',entityId:req.params.id,metadata:{originalFirstIn:record.first_in,originalLastOut:record.last_out,newFirstIn:newIn,newLastOut:newOut,reason:normalizedReason,changedBy:req.user.id,changedAt:new Date().toISOString()},ipAddress:req.ip});
     res.json({attendance:upd.rows[0]});
   }catch(err){console.error('[Manual Attendance Correction Error]',err);res.status(400).json({error:err.message||'Failed to correct attendance.'})}
+});
+
+.'})}
 });
 
 router.post('/:id/correction', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
