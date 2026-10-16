@@ -86,8 +86,6 @@ router.post('/:id/manual-correction', requireRoles('owner','admin','manager'), a
   }catch(err){console.error('[Manual Attendance Correction Error]',err);res.status(400).json({error:err.message||'Failed to correct attendance.'})}
 });
 
-.'})}
-});
 
 router.post('/:id/correction', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
   const { reason, proposedOut } = req.body || {};
