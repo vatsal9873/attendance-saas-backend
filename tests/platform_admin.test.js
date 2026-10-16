@@ -8,7 +8,7 @@ const shell = fs.readFileSync(path.join(root, 'public', 'js', 'shell.js'), 'utf8
 const login = fs.readFileSync(path.join(root, 'public', 'login.html'), 'utf8');
 const saas = fs.readFileSync(path.join(root, 'server', 'routes', 'saas_routes.js'), 'utf8');
 
-const scripts = [...html.matchAll(/<script(?:\\s[^>]*)?>([\\s\\S]*?)<\\/script>/gi)].map(match => match[1]);
+const scripts = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)].map(match => match[1]);
 const inline = scripts[scripts.length - 1];
 assert.ok(inline, 'Platform Admin inline script exists');
 assert.doesNotThrow(() => new Function(inline), 'Platform Admin inline JavaScript parses');
