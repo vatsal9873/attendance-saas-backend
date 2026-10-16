@@ -239,6 +239,10 @@ async function runTests() {
   assert(invalidAnnualPolicy.status===400,'Leave policy rejects 400 annual days');
   const fractionalAnnualPolicy=await api('/api/v1/leave/settings/policies',{method:'POST',headers:{Authorization:'Bearer '+acme.token},body:{name:'QA fractional days',paid:true,annualAllowance:1.5,maxConsecutiveDays:null,requiresApproval:true,deductsBalance:true,carryForward:false,carryForwardMax:0,applicability:'all',effectiveFrom:'2026-01-01',effectiveTo:null}});
   assert(fractionalAnnualPolicy.status===400,'Leave policy rejects fractional annual allowance');
+  const maxAnnualPolicy=await api('/api/v1/leave/settings/policies',{method:'POST',headers:{Authorization:'Bearer '+acme.token},body:{name:'QA invalid 366 days',paid:true,annualAllowance:366,maxConsecutiveDays:null,requiresApproval:true,deductsBalance:true,carryForward:false,carryForwardMax:0,applicability:'all',effectiveFrom:'2026-01-01',effectiveTo:null}});
+  assert(maxAnnualPolicy.status===400,'Leave policy rejects 366 annual days as exceeding the 365-day cap');
+  const fractionalConsecutivePolicy=await api('/api/v1/leave/settings/policies',{method:'POST',headers:{Authorization:'Bearer '+acme.token},body:{name:'QA fractional consecutive days',paid:true,annualAllowance:12,maxConsecutiveDays:1.5,requiresApproval:true,deductsBalance:true,carryForward:false,carryForwardMax:0,applicability:'all',effectiveFrom:'2026-01-01',effectiveTo:null}});
+  assert(fractionalConsecutivePolicy.status===400,'Leave policy rejects fractional maximum consecutive leave days');
 
 
   const approveRes = await api(`/api/v1/leave/${leaveReq.data.leaveRequest.id}/status`, {
