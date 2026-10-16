@@ -426,7 +426,7 @@ async function loadEmployeePhoto(employeeId){
       preview.src=legacyEmployeePhotoUrl;preview.classList.remove('hidden');if(empty)empty.classList.add('hidden');
       if(status)status.textContent='Existing profile photo (legacy URL)';if(remove)remove.classList.add('hidden');
     }else{
-      preview.src='';preview.classList.add('hidden');if(empty)empty.classList.remove('hidden);
+      preview.src='';preview.classList.add('hidden');if(empty)empty.classList.remove('hidden');
       if(status)status.textContent='No profile photo uploaded yet.';if(remove)remove.classList.add('hidden');
     }
   }catch(err){if(status)status.textContent=err.message||'Profile photo could not be loaded.';}
@@ -449,7 +449,7 @@ async function removeEmployeePhoto(){
     if(preview){preview.src='';preview.classList.add('hidden');}if(empty)empty.classList.remove('hidden');if(status)status.textContent='Photo will not be uploaded.';
     return;
   }
-  if(!currentEmployeePhotoId){if(status=document.getElementById('employee-photo-status'))status.textContent='Choose a new image to replace the existing one.';return;}
+  if(!currentEmployeePhotoId){const status=document.getElementById('employee-photo-status');if(status)status.textContent='Choose a new image to replace the existing one.';return;}
   if(!confirm('Remove the current profile photo?'))return;
   await Api.del('/api/v1/employees/'+currentEmployeeId+'/documents/'+currentEmployeePhotoId);
   await loadEmployeePhoto(currentEmployeeId);UI.toast('Profile photo removed.');
