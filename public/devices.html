@@ -113,8 +113,8 @@ async function submitAdd(e) {
   try {
     const result = await Api.post('/api/v1/devices', body);
     closeAddModal();
-    await load();
     showDeviceApiKey(result.device?.name || body.name, result.apiKey, false);
+    await load();
   } catch (err) { UI.toast(err.message, 'error'); } finally { UI.setBusy(button, false); }
 }
 
