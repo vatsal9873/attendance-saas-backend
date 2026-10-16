@@ -16,6 +16,7 @@
 <script src="js/api.js"></script>
 <script src="js/ui.js"></script>
 <script src="js/shell.js"></script>
+<script src="js/employee-form-redesign.js"></script>
 <script>
 let devicesCache = [];
 let shiftsCache = [];
@@ -23,6 +24,8 @@ let branchesCache = [];
 let employeesCache = [];
 let currentRole = 'viewer';
 let currentEmployeeId = null;
+let currentEmployeePhotoId = null;
+let legacyEmployeePhotoUrl = null;
 let currentStep = 1;
 
 const escHtml = (value) => esc(value == null ? '' : String(value));
@@ -274,6 +277,7 @@ async function load(search = '', statusFilter = window.employeeStatusFilter || '
   document.getElementById('bulk-delete-btn').addEventListener('click', bulkArchiveEmployees);
   const globalSearch = document.getElementById('global-search');
   if (globalSearch) globalSearch.value = search || '';
+  applyEmployeeFormRedesign();
   document.getElementById('employee-form').addEventListener('submit', submitEmployee);
   renderStepTabs();
 }
@@ -289,34 +293,33 @@ function injectFormStyles() {
 }
 
 function renderStepTabs(){
-  const labels = ['Basic','Attendance','Payroll & Compliance','Address & Nominee','Documents'];
-  document.getElementById('step-tabs').innerHTML = labels.map((label, i) => `<button type="button" onclick="goToStep(${i+1})" class="step-tab px-3 pb-3 text-sm border-b-2 ${i+1===currentStep?'border-indigo-600 text-indigo-700 font-medium':'border-transparent text-slate-500'}">${i+1}. ${label}</button>`).join('');
-  document.querySelectorAll('.step-panel').forEach(el => el.classList.toggle('hidden', Number(el.dataset.step) !== currentStep));
-  document.getElementById('prev-btn').classList.toggle('hidden', currentStep === 1);
-  document.getElementById('next-btn').classList.toggle('hidden', currentStep === 5);
-  document.getElementById('save-btn').classList.toggle('hidden', currentStep !== 5);
+  const tabs=document.getElementById('step-tabs');
+  if(tabs?.parentElement)tabs.parentElement.classList.add('hidden');
+  document.querySelectorAll('.step-panel').forEach(section=>section.classList.remove('hidden'));
+  const saveButton=document.getElementById('save-btn');
+  if(saveButton){saveButton.classList.remove('hidden');saveButton.disabled=false;}
+  document.getElementById('next-btn')?.classList.add('hidden');
+  document.getElementById('prev-btn')?.classList.add('hidden');
 }
-
-function validateCurrentStep(){
-  const section = document.querySelector(`.step-panel[data-step="${currentStep}"]`);
-  const required = section.querySelectorAll('[required]');
-  for (const input of required) {
-    if (!input.reportValidity()) return false;
-  }
-  return true;
-}
-function goToStep(step){ if(step > currentStep && !validateCurrentStep()) return; currentStep = Math.min(5, Math.max(1, step)); renderStepTabs(); }
-function changeStep(direction){ if(direction > 0 && !validateCurrentStep()) return; currentStep = Math.min(5, Math.max(1, currentStep + direction)); renderStepTabs(); }
+function validateCurrentStep(){return Boolean(document.getElementById('employee-form')?.reportValidity());}
+function goToStep(){renderStepTabs();}
+function changeStep(){renderStepTabs();}
 
 function openAddModal(){
   currentEmployeeId = null;
+  currentEmployeePhotoId = null;
+  legacyEmployeePhotoUrl = null;
   currentStep = 1;
   document.getElementById('modal-title').textContent = 'Add Employee';
   document.getElementById('employee-form').reset();
   document.querySelector('[name="status"]').value = 'Active';
   document.querySelector('[name="employmentType"]').value = 'full_time';
+  document.querySelector('[name="salaryUnit"]').value = 'month';
   document.querySelector('[name="country"]').value = 'India';
   document.querySelector('[name="state"]').value = 'Gujarat';
+  const photoPreview=document.getElementById('employee-photo-preview'),photoEmpty=document.getElementById('employee-photo-empty'),photoStatus=document.getElementById('employee-photo-status'),photoRemove=document.getElementById('remove-employee-photo');
+  if(photoPreview){photoPreview.src='';photoPreview.classList.add('hidden');}if(photoEmpty)photoEmpty.classList.remove('hidden');if(photoStatus)photoStatus.textContent='JPG, PNG or WEBP; maximum 1.5 MB.';if(photoRemove)photoRemove.classList.add('hidden');
+  document.querySelectorAll('[data-file-status]').forEach(el=>el.textContent='Select one or more files; each up to 1.5 MB.');
   clearFormError();
   renderStepTabs();
   document.getElementById('employee-modal').classList.remove('hidden');
@@ -326,18 +329,18 @@ function closeEmployeeModal(){ document.getElementById('employee-modal').classLi
 function clearFormError(){ const el = document.getElementById('form-error'); el.classList.add('hidden'); el.textContent=''; }
 function showFormError(message){ const el = document.getElementById('form-error'); el.textContent = message; el.classList.remove('hidden'); }
 
-function setField(name, value){ const el = document.querySelector(`[name="${name}"]`); if(!el) return; if(el.type === 'checkbox') el.checked = Boolean(value); else el.value = value ?? ''; }
+function setField(name, value){ const el = document.querySelector(`[name="${name}"]`); if(!el) return; if(el.type === 'checkbox') el.checked = Boolean(value); else if(el.type !== 'file') el.value = value ?? ''; }
 function getProfilePayload(){
   const fd = new FormData(document.getElementById('employee-form'));
   const get = (k) => fd.get(k);
   const check = (k) => fd.get(k) === 'on';
   return {
     personalEmail:get('personalEmail'), gender:get('gender'), employmentType:get('employmentType'), dateJoined:get('dateJoined'), dateOfBirth:get('dateOfBirth'),
-    reportingManagerId:get('reportingManagerId') || null, photoUrl:get('photoUrl'), rfidCard:get('rfidCard'), fingerprintEnrollmentStatus:get('fingerprintEnrollmentStatus'),
-    faceEnrollmentStatus:get('faceEnrollmentStatus'), weeklyOffDay:get('weeklyOffDay'), attendancePolicy:get('attendancePolicy'), latePolicy:get('latePolicy'),
+    reportingManagerId:get('reportingManagerId') || null, rfidCard:get('rfidCard'), fingerprintEnrollmentStatus:get('fingerprintEnrollmentStatus'),
+    faceEnrollmentStatus:get('faceEnrollmentStatus'), attendancePolicy:get('attendancePolicy'), latePolicy:get('latePolicy'),
     branchId:get('branchId') || null, shiftId:get('shiftId') || null, assignedDeviceId:get('assignedDeviceId') || null, biometricPin:get('biometricPin') || null,
     currentAddress:get('currentAddress'), permanentAddress:get('permanentAddress'), city:get('city'), state:get('state'), pincode:get('pincode'), country:get('country'),
-    monthlyCtc:get('monthlyCtc'), basicSalary:get('basicSalary') || get('baseSalary'), hra:get('hra'), specialAllowance:get('specialAllowance'), variablePay:get('variablePay'), overtimeRate:get('overtimeRate'),
+    monthlyCtc:get('monthlyCtc') === '' ? null : get('monthlyCtc'), basicSalary:get('basicSalary') === '' ? null : get('basicSalary'), hra:get('hra') === '' ? null : get('hra'), specialAllowance:get('specialAllowance') === '' ? null : get('specialAllowance'), variablePay:get('variablePay') === '' ? null : get('variablePay'), overtimeRate:get('overtimeRate') === '' ? null : get('overtimeRate'),
     pfApplicable:check('pfApplicable'), esicApplicable:check('esicApplicable'), ptApplicable:check('ptApplicable'), tdsApplicable:check('tdsApplicable'),
     emergencyContactName:get('emergencyContactName'), emergencyContactRelationship:get('emergencyContactRelationship'), emergencyContactPhone:get('emergencyContactPhone'),
     emergencyContactAlternatePhone:get('emergencyContactAlternatePhone'), emergencyContactAddress:get('emergencyContactAddress'),
@@ -401,14 +404,11 @@ async function deleteEmployeeDocument(documentId){ if(!confirm('Delete this secu
 async function submitEmployee(e){
   e.preventDefault();
   clearFormError();
-  for (let step = 1; step <= 5; step++) {
-    currentStep = step;
-    renderStepTabs();
-    if (!validateCurrentStep()) return;
-  }
-  const fd = new FormData(e.target);
+  const form=document.getElementById('employee-form');
+  if(!form.reportValidity())return;
+  const fd = new FormData(form);
   const core = {
-    name:fd.get('name'), empCode:fd.get('empCode'), email:fd.get('email'), phone:fd.get('phone'), department:fd.get('department'), role:fd.get('role'), baseSalary:fd.get('baseSalary') || fd.get('basicSalary') || 0,
+    name:fd.get('name'), empCode:fd.get('empCode'), email:fd.get('email'), phone:fd.get('phone'), department:fd.get('department'), role:fd.get('role'), baseSalary:fd.get('baseSalary'), salaryUnit:fd.get('salaryUnit') || 'month', dateJoined:fd.get('dateJoined') || null,
     shiftId:fd.get('shiftId') || null, assignedDeviceId:fd.get('assignedDeviceId') || null, biometricPin:fd.get('biometricPin') || null, branchId:fd.get('branchId') || null, status:fd.get('status') || 'Active'
   };
   const profile = getProfilePayload();
@@ -428,7 +428,9 @@ async function submitEmployee(e){
     const endpoint = ['owner','admin'].includes(currentRole) ? `/api/v1/employees/${employeeId}/profile` : `/api/v1/employees/${employeeId}/profile/basic`;
     const profilePayload = ['owner','admin'].includes(currentRole) ? profile : Object.fromEntries(Object.entries(profile).filter(([k]) => !['aadhaar','pan','uan','esicIp','bankName','bankAccountHolderName','bankAccountNumber','ifsc','bankBranch','paymentMode'].includes(k)));
     await Api.put(endpoint, profilePayload);
+    await uploadSelectedEmployeePhoto(employeeId);
     await uploadSelectedEmployeeDocument(employeeId);
+    await loadEmployeePhoto(employeeId);
     await loadEmployeeDocuments(employeeId);
     await loadEmployeeStatusHistory(employeeId);
     closeEmployeeModal();
@@ -454,6 +456,7 @@ async function openProfile(id){
     const includeSensitive = ['owner','admin'].includes(currentRole);
     const data = await Api.get(`/api/v1/employees/${id}/profile${includeSensitive ? '?includeSensitive=true' : ''}`);
     fillProfileForm(data);
+    await loadEmployeePhoto(id);
     await loadEmployeeDocuments(id);
     await loadEmployeeStatusHistory(id);
     await loadEmployeeSummary(id);
