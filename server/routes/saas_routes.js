@@ -53,21 +53,29 @@ router.get('/tenants', async (req, res) => {
     `);
     // Counts computed in JS rather than correlated subqueries — portable across whichever
     // Postgres-compatible engine is behind `query` (real Postgres, or pg-mem for local dev).
-    const [employeesRes, devicesRes, usersRes] = await Promise.all([
+    const [employeesRes, devicesRes, usersRes, ownersRes] = await Promise.all([
       query('SELECT tenant_id FROM employees'),
       query('SELECT tenant_id FROM devices'),
       query('SELECT tenant_id FROM users WHERE tenant_id IS NOT NULL'),
+      query("SELECT id,tenant_id,name,email FROM users WHERE role='owner' AND is_active=TRUE AND tenant_id IS NOT NULL ORDER BY created_at ASC"),
     ]);
     const countBy = (rows) => rows.reduce((acc, r) => { acc[r.tenant_id] = (acc[r.tenant_id] || 0) + 1; return acc; }, {});
     const employeeCounts = countBy(employeesRes.rows);
     const deviceCounts = countBy(devicesRes.rows);
     const userCounts = countBy(usersRes.rows);
+    const ownersByTenant = {};
+    ownersRes.rows.forEach(owner => {
+      const tenantId = String(owner.tenant_id);
+      if (!ownersByTenant[tenantId]) ownersByTenant[tenantId] = [];
+      ownersByTenant[tenantId].push({ id: owner.id, name: owner.name, email: owner.email });
+    });
 
     const tenants = tenantsRes.rows.map(t => ({
       ...t,
       employee_count: employeeCounts[t.id] || 0,
       device_count: deviceCounts[t.id] || 0,
       user_count: userCounts[t.id] || 0,
+      owners: ownersByTenant[String(t.id)] || [],
     }));
     res.json({ tenants, total: tenants.length });
   } catch (err) {
