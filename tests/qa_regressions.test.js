@@ -13,6 +13,8 @@ const serverFiles = [
   'server/routes/payroll_routes.js',
   'server/routes/branch_routes.js',
   'server/routes/employee_routes.js',
+  'server/routes/users_routes.js',
+  'server/routes/leave_routes.js',
   'public/js/shell.js'
 ];
 for (const file of serverFiles) {
@@ -27,6 +29,7 @@ const htmlFiles = [
   'public/branches.html',
   'public/employees.html',
   'public/settings.html',
+  'public/login.html',
   'public/payroll.html'
 ];
 for (const file of htmlFiles) {
@@ -116,5 +119,14 @@ assert.ok(css.includes('flex:1 1 390px') && css.includes('min-width:140px'), 'se
 
 const settings = read('public/settings.html');
 assert.ok(settings.includes('id="password-form"') && settings.includes('/api/v1/auth/change-password'), 'settings must provide a secure password-change flow');
+assert.ok(settings.includes('resetUserPassword') && settings.includes('/reset-password'), 'settings must allow authorized password resets for other users');
+const userRoutes = read('server/routes/users_routes.js');
+assert.ok(userRoutes.includes("router.post('/:id/reset-password'") && userRoutes.includes("req.user.role !== 'owner'"), 'only an owner may reset another owner password');
+assert.ok(userRoutes.includes('auth_version=auth_version+1'), 'password reset must revoke existing sessions');
+const login = read('public/login.html');
+assert.ok(login.includes('no email-based recovery configured'), 'forgot-password guidance must be honest about recovery limitations');
+assert.ok(leaveSettings.includes('Adjust Balance') && leaveSettings.includes('Reset / Initialize Year'), 'leave balance controls must be available in Settings');
+assert.ok(leaveSettings.includes('/api/v1/leave/settings/balances/adjust') && leaveSettings.includes('/api/v1/leave/settings/balances/reset'), 'leave balance controls must call the existing endpoints');
+assert.ok(leaveSource.includes('Number.isInteger(delta)') && leaveSource.includes('FOR UPDATE'), 'leave balance adjustments must be whole-day and serialized');
 
 console.log('SalarySathi focused QA regressions: PASS');
