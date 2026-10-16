@@ -141,7 +141,7 @@ function computeRow(emp,attendance,leaves,evaluationDates,denominatorDates,holid
   };
 }
 async function computeAllRows(tenantId,month){
-  const {start,end}=monthRange(month);const today=getISTDateStr();const effectiveEnd=end>today?nextDate(today):end;const effectiveDates=dateRange(start,effectiveEnd);const denominatorDates=dateRange(start,end);
+  const {start,end}=monthRange(month);const today=getISTDateStr();const effectiveEnd=end>today?today:end;const effectiveDates=dateRange(start,effectiveEnd);const denominatorDates=dateRange(start,end);
   const [employeesRes,attendanceRes,leaveRes,holidayRes,rulesRes,advanceRes,otApprovalRes,approvalRes]=await Promise.all([
     query(`SELECT e.*,s.schedule,p.basic_salary,p.hra,p.special_allowance,p.variable_pay,p.pf_applicable,p.esic_applicable,p.pt_applicable,p.tds_applicable FROM employees e LEFT JOIN shifts s ON e.shift_id=s.id LEFT JOIN employee_profiles p ON p.employee_id=e.id WHERE e.tenant_id=$1 AND e.status='Active'`,[tenantId]),
     query('SELECT * FROM daily_attendance WHERE tenant_id=$1 AND work_date >= $2 AND work_date < $3',[tenantId,start,end]),
