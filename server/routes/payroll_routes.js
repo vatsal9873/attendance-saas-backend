@@ -83,6 +83,9 @@ function salaryPlanFor(emp){
   if(unit==='month'&&ctcIncomplete){
     warningMessage='Monthly CTC is entered, but Basic Salary, HRA or Special Allowance is missing. Payroll is temporarily using Base Salary; complete the salary structure to reconcile CTC.';
     mode='base_salary_fallback_ctc_incomplete';
+  }else if(unit==='month'&&anyComponent&&!coreComponentsComplete){
+    warningMessage='Basic Salary, HRA or Special Allowance is missing. Payroll is using the full Base Salary amount until the salary structure is complete.';
+    mode='base_salary_fallback';
   }else if(unit==='month'&&coreComponentsComplete){
     regularRate=components.basic+components.hra+components.specialAllowance+(components.variablePay===null?0:components.variablePay);
     mode=monthlyCtc===null?'salary_components_without_ctc':'salary_components';
