@@ -300,19 +300,19 @@ async function runTests() {
 
 
   console.log('\\n[Test Step 8] Device, branch and password reset regressions');
-  const noSerial=await api('/api/v1/devices',{method:'POST',headers:{Authorization:'Bearer '+globex.token},body:{name:'QA terminal without serial',location:'QA lab',type:'Fingerprint'}});
+  const noSerial=await api('/api/v1/devices',{method:'POST',headers:{Authorization:'Bearer '+acme.token},body:{name:'QA terminal without serial',location:'QA lab',type:'Fingerprint'}});
   assert(noSerial.status===400,'Device registration requires an explicit hardware serial');
   const qaSerial='QA-'+Date.now().toString().slice(-8);
-  const addedDevice=await api('/api/v1/devices',{method:'POST',headers:{Authorization:'Bearer '+globex.token},body:{name:'QA terminal',location:'QA lab',type:'Fingerprint',serialNumber:qaSerial}});
+  const addedDevice=await api('/api/v1/devices',{method:'POST',headers:{Authorization:'Bearer '+acme.token},body:{name:'QA terminal',location:'QA lab',type:'Fingerprint',serialNumber:qaSerial}});
   assert(addedDevice.status===201&&addedDevice.data.device.status==='offline','New devices start offline until a heartbeat is observed');
-  const duplicateDevice=await api('/api/v1/devices',{method:'POST',headers:{Authorization:'Bearer '+globex.token},body:{name:'Duplicate QA terminal',location:'QA lab',type:'Fingerprint',serialNumber:qaSerial.toLowerCase()}});
+  const duplicateDevice=await api('/api/v1/devices',{method:'POST',headers:{Authorization:'Bearer '+acme.token},body:{name:'Duplicate QA terminal',location:'QA lab',type:'Fingerprint',serialNumber:qaSerial.toLowerCase()}});
   assert(duplicateDevice.status===409,'Device serial uniqueness is case-insensitive within an organization');
   const deviceId=addedDevice.data.device.id, originalApiKey=addedDevice.data.apiKey;
-  const onlineDevice=await api('/api/v1/devices/'+deviceId,{method:'PUT',headers:{Authorization:'Bearer '+globex.token},body:{status:'online'}});
+  const onlineDevice=await api('/api/v1/devices/'+deviceId,{method:'PUT',headers:{Authorization:'Bearer '+acme.token},body:{status:'online'}});
   assert(onlineDevice.status===200,'Device can be marked online');
-  const devicesAfterOnline=await api('/api/v1/devices',{headers:{Authorization:'Bearer '+globex.token}});
+  const devicesAfterOnline=await api('/api/v1/devices',{headers:{Authorization:'Bearer '+acme.token}});
   assert(devicesAfterOnline.status===200&&devicesAfterOnline.data.devices.some(d=>d.id===deviceId&&d.status==='online'),'Online state survives device-list status calculation');
-  const rotated=await api('/api/v1/devices/'+deviceId+'/rotate-key',{method:'POST',headers:{Authorization:'Bearer '+globex.token},body:{apiKey:'client supplied value must be ignored'}});
+  const rotated=await api('/api/v1/devices/'+deviceId+'/rotate-key',{method:'POST',headers:{Authorization:'Bearer '+acme.token},body:{apiKey:'client supplied value must be ignored'}});
   assert(rotated.status===200&&rotated.data.apiKey!==originalApiKey,'API key rotation generates a new server-owned key');
   const oldDeviceKey=await api('/api/v1/devices/punch',{method:'POST',headers:{'X-Device-Serial':qaSerial,'X-Device-Key':originalApiKey},body:{biometricPin:'1001'}});
   assert(oldDeviceKey.status===401,'Old device API key is invalidated after rotation');
