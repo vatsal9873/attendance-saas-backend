@@ -48,6 +48,9 @@ jobs:
       - name: Phase 2 regression
         run: npm run test:phase2
 
+      - name: Phase 29 Rules overview and Owner role regression
+        run: npm run test:phase29
+
       - name: Phase 3 regression
         run: npm run test:phase3
 
