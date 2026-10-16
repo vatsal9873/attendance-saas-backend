@@ -78,16 +78,17 @@ function salaryPlanFor(emp){
   const anyComponent=Object.values(components).some(value=>value!==null);
   const monthlyFieldsPresent=monthlyCtc!==null||anyComponent;
   const coreComponentsComplete=components.basic!==null&&components.hra!==null&&components.specialAllowance!==null;
-  const ctcIncomplete=unit==='month'&&monthlyFieldsPresent&&!coreComponentsComplete;
+  const ctcIncomplete=unit==='month'&&monthlyCtc!==null&&!coreComponentsComplete;
   let regularRate=baseSalary,mode='base_salary_fallback',warningMessage='';
   if(unit==='month'&&ctcIncomplete){
-    warningMessage=monthlyCtc!==null
-      ?'Monthly CTC is entered, but Basic Salary, HRA or Special Allowance is missing. Payroll is temporarily using Base Salary; complete the salary structure to reconcile CTC.'
-      :'The salary structure is incomplete. Payroll is temporarily using Base Salary; enter Basic Salary, HRA and Special Allowance to use component-based earnings.';
+    warningMessage='Monthly CTC is entered, but Basic Salary, HRA or Special Allowance is missing. Payroll is temporarily using Base Salary; complete the salary structure to reconcile CTC.';
     mode='base_salary_fallback_ctc_incomplete';
-  }else if(unit==='month'&&coreComponentsComplete){
+  }else if(unit==='month'&&monthlyCtc!==null&&coreComponentsComplete){
     regularRate=components.basic+components.hra+components.specialAllowance+(components.variablePay===null?0:components.variablePay);
     mode='salary_components';
+  }else if(unit==='month'&&monthlyCtc===null){
+    regularRate=baseSalary+(components.hra===null?0:components.hra)+(components.specialAllowance===null?0:components.specialAllowance)+(components.variablePay===null?0:components.variablePay);
+    mode=anyComponent?'base_salary_plus_configured_allowances':'base_salary_fallback';
   }else if(unit!=='month'&&monthlyFieldsPresent){
     warningMessage='Monthly CTC and salary components are not added to a Day/Hour rate. Payroll uses the selected Base Salary unit; review statutory wage settings if this employee is not monthly-paid.';
     mode='unit_rate';
