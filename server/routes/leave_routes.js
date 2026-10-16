@@ -290,9 +290,9 @@ async function transitionLeave(req,status,leaveId){
   let client;
   try{
     client=await getClient(); await client.query('BEGIN');
-    const existingRes=await client.query(`SELECT l.*,p.deducts_balance AS policy_deducts_balance,p.paid AS policy_paid,p.id AS policy_id_actual,p.name AS policy_name FROM leave_requests l LEFT JOIN leave_policies p ON p.id=l.leave_policy_id WHERE l.id=$1 AND l.tenant_id=$2 FOR UPDATE OF l`,[leaveId,req.tenantId]);
+    const existingRes=await client.query('SELECT * FROM leave_requests WHERE id=$1 AND tenant_id=$2 FOR UPDATE',[leaveId,req.tenantId]);
     if(!existingRes.rows.length){await client.query('ROLLBACK');return{code:404,body:{error:'Leave request not found.'}};}
-    const existing=existingRes.rows[0]; if(existing.status===status){await client.query('ROLLBACK');return{code:409,body:{error:`Leave request is already ${status}.`}};} if(existing.status!=='Pending'){await client.query('ROLLBACK');return{code:409,body:{error:'Only pending leave requests can be approved or rejected.'}};}
+    const existing=existingRes.rows[0]; const policyMeta=existing.leave_policy_id?await client.query('SELECT id,deducts_balance,paid,name FROM leave_policies WHERE id=$1 AND tenant_id=$2',[existing.leave_policy_id,req.tenantId]):{rows:[]}; const metadataPolicy=policyMeta.rows[0]; existing.policy_deducts_balance=metadataPolicy?.deducts_balance; existing.policy_paid=metadataPolicy?.paid; existing.policy_id_actual=metadataPolicy?.id||null; existing.policy_name=metadataPolicy?.name||existing.leave_type; if(existing.status===status){await client.query('ROLLBACK');return{code:409,body:{error:`Leave request is already ${status}.`}};} if(existing.status!=='Pending'){await client.query('ROLLBACK');return{code:409,body:{error:'Only pending leave requests can be approved or rejected.'}};}
     let balanceBefore=null,balanceAfter=null;
     if(status==='Approved'){
       let policy = null;
