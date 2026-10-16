@@ -60,6 +60,7 @@ function renderShell(user = null) {
         <input id="global-search" type="search" placeholder="${SEARCH_CONTEXT[page].placeholder}" autocomplete="off" />
       </label>` : '<div class="sf-topbar-spacer" aria-hidden="true"></div>'}
       <div class="sf-top-actions">
+        <button id="theme-toggle" class="sf-icon-btn sf-theme-toggle" type="button" aria-label="Switch to dark mode" title="Switch theme"><span class="material-symbols-outlined" id="theme-toggle-icon">dark_mode</span></button>
         <div class="relative"><button id="notifications-btn" class="sf-icon-btn" type="button" aria-label="Notifications" aria-haspopup="menu" aria-expanded="false">
           <span class="material-symbols-outlined">notifications</span><span class="sf-dot"></span>
         </button><div id="notifications-panel" class="hidden absolute right-0 top-12 z-50 w-80 max-w-[calc(100vw-2rem)] bg-white border border-slate-200 rounded-xl shadow-xl p-4"><div class="flex items-center justify-between mb-3"><strong class="text-sm text-slate-900">Recent attendance activity</strong><span id="notifications-status" class="text-[11px] text-slate-400"></span></div><div id="notifications-list" class="space-y-1 text-sm text-slate-600">Loading…</div><a href="attendance.html" class="block mt-3 pt-3 border-t border-slate-100 text-xs font-semibold text-indigo-600">Open attendance records →</a></div></div>
