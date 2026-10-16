@@ -60,7 +60,7 @@ function renderShell(user = null) {
       ${SEARCH_CONTEXT[page] ? `<label class="sf-search" aria-label="${SEARCH_CONTEXT[page].aria}">
         <span class="material-symbols-outlined text-[18px]">search</span>
         <input id="global-search" type="search" placeholder="${SEARCH_CONTEXT[page].placeholder}" autocomplete="off" />
-      </label>` : '<div class="sf-topbar-spacer" aria-hidden="true"></div>'}
+      </label><button id="mobile-search-btn" class="sf-icon-btn sf-mobile-search-btn" type="button" aria-label="Open search" aria-expanded="false"><span class="material-symbols-outlined">search</span></button>` : '<div class="sf-topbar-spacer" aria-hidden="true"></div>'}
       <div class="sf-top-actions">
         <button id="theme-toggle" class="sf-icon-btn sf-theme-toggle" type="button" aria-label="Switch to dark mode" title="Switch to dark mode"><span class="material-symbols-outlined">dark_mode</span></button>
         <div class="relative"><button id="notifications-btn" class="sf-icon-btn" type="button" aria-label="Notifications" aria-haspopup="menu" aria-expanded="false">
@@ -153,6 +153,26 @@ function renderShell(user = null) {
     }
   });
   const globalSearch = document.getElementById('global-search');
+  const mobileSearchButton = document.getElementById('mobile-search-btn');
+  const syncMobileSearch = (open) => {
+    if (!globalSearch) return;
+    const searchLabel = globalSearch.closest('.sf-search');
+    searchLabel?.classList.toggle('sf-search-open', open);
+    mobileSearchButton?.setAttribute('aria-expanded', String(open));
+    mobileSearchButton?.setAttribute('aria-label', open ? 'Close search' : 'Open search');
+    const icon = mobileSearchButton?.querySelector('.material-symbols-outlined');
+    if (icon) icon.textContent = open ? 'close' : 'search';
+    if (open) globalSearch.focus();
+  };
+  mobileSearchButton?.addEventListener('click', () => {
+    const searchLabel = globalSearch?.closest('.sf-search');
+    syncMobileSearch(!searchLabel?.classList.contains('sf-search-open'));
+  });
+  document.addEventListener('click', event => {
+    if (!event.target.closest('.sf-search') && !event.target.closest('#mobile-search-btn')) {
+      syncMobileSearch(false);
+    }
+  });
   if (globalSearch) {
     globalSearch.addEventListener('input', event => {
       clearTimeout(globalSearch._searchTimer);
