@@ -138,7 +138,7 @@ function showGeneratedApiKey(name, key, title) {
   heading.textContent = title;
   const description = document.createElement('p');
   description.className = 'mt-2 text-sm text-slate-600';
-  description.textContent = `For ${name}. This key is shown once. Copy it and update the device configuration before closing.`;
+  description.textContent = `For ${name}. Save this API key now — it is shown only once. Copy it and update the device configuration before closing.`;
   const field = document.createElement('input');
   field.readOnly = true;
   field.value = key;
