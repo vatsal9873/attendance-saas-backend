@@ -729,3 +729,19 @@ Do not replace the current attendance engine with a dashboard-specific algorithm
 The dashboard should remain a read-only projection of the same authoritative attendance rules used by biometric ingestion/materialization, with raw punch fallback/recalculation for non-corrected rows.
 
 CI verification trigger: Phase 28 is intentionally placed before the unrelated legacy subscription regression so dashboard-specific checks fail fast.
+
+
+## SalarySathi QA branch notes — 2026-10-16
+
+Changes proposed on `fix/salarysathi-audit-2026-10` (not merged or deployed):
+- Manual attendance corrections require at least one valid Punch In/Out time; HH:MM validation is normalized, reasons support Unicode symbols and are length/control-character validated, and corrections remain audited.
+- The Attendance UI labels `Off` as `Weekly Off` while retaining the established backend status value.
+- Leave requests and leave-policy day limits use whole calendar days; configured allowances and carry-forward/consecutive limits are capped at 366.
+- Device creation requires the actual hardware serial and starts offline until a heartbeat is received; the UI displays the generated API key once for copy, and mark-online state updates the heartbeat timestamp.
+- Unassigned branches can be deleted; branches with employees or historical references must be reassigned/deactivated instead.
+- Employee bulk status editing uses a dropdown; shared header search alignment and an animated persisted dark-mode toggle were added.
+- Payroll UI now includes preview, review flags, per-employee readiness, CSV export, payslip views, run history and advances. Finalization is blocked until the selected month is closed; advance input is validated.
+- Password changes have a Settings form, tenant-scoped admin reset for another user, and a SuperAdmin-only owner recovery API with session invalidation.
+- Regression checks were added to `tests/test_saas_backend.js`. Run the suite only with its built-in pg-mem setup; it explicitly aborts when `DATABASE_URL` or `DATABASE_URL_UNPOOLED` is configured because its seed is destructive.
+
+Remaining verification: run all CI jobs on this branch, review their logs, and manually test responsive interactions against an isolated QA deployment. No Neon project or Render deployment was changed by this branch work.
