@@ -1,4 +1,12 @@
-(function(){const href='css/salary-sathi-modern.css';if(!document.querySelector('link[href="'+href+'"]')){const l=document.createElement('link');l.rel='stylesheet';l.href=href;document.head.appendChild(l);}})();
+(function(){
+  const href='css/salary-sathi-modern.css';
+  if(!document.querySelector('link[href="'+href+'"]')){
+    const l=document.createElement('link');l.rel='stylesheet';l.href=href;document.head.appendChild(l);
+  }
+  if(!document.querySelector('link[rel~="icon"]')){
+    const icon=document.createElement('link');icon.rel='icon';icon.type='image/svg+xml';icon.href='/assets/favicon.svg';document.head.appendChild(icon);
+  }
+})();
 // Renders the sidebar + topbar into #app-shell on every authenticated page.
 const SEARCH_CONTEXT = {
   employees: { placeholder: 'Search employees...', aria: 'Search employees' },
@@ -45,7 +53,7 @@ function renderShell(user = null) {
     <aside class="sf-sidebar">
       <div>
         <div class="sf-brand">
-          <div class="sf-brand-mark">S</div>
+          <img src="/assets/salary-sathi-mark.svg" alt="" class="sf-brand-mark" width="36" height="36" decoding="async">
           <span class="sf-brand-name">Salary Sathi</span>
         </div>
         <nav class="sf-nav" aria-label="Main navigation">${navHtml}</nav>
