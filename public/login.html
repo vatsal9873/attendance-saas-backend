@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Login — Salary Sathi</title>
+<link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
 <script src="https://cdn.tailwindcss.com"></script>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -13,17 +14,17 @@ body{font-family:'Inter',sans-serif;background:linear-gradient(135deg,#eef4ff 0%
 .login-brand-panel:after{content:'';position:absolute;width:260px;height:260px;border-radius:50%;right:-110px;bottom:-100px;background:rgba(255,255,255,.12)}
 .login-form-panel{padding:48px;background:#fff}
 .login-logo{display:flex;align-items:center;gap:10px;font-weight:800;font-size:21px}
-.login-logo-mark{width:38px;height:38px;border-radius:13px;background:#fff;color:#2f6df6;display:flex;align-items:center;justify-content:center;font-weight:900}
+.login-logo-mark{width:46px;height:46px;display:block;object-fit:contain;flex:0 0 auto;filter:drop-shadow(0 2px 4px rgba(10,38,90,.18))}
+.login-form-logo{width:40px;height:40px;display:block;object-fit:contain}
+.login-brand-tagline{margin-top:28px;font-size:11px;line-height:1.45;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#eaf4ff}
 .login-demo-card{margin-top:42px;padding:18px;border-radius:18px;background:rgba(255,255,255,.13);border:1px solid rgba(255,255,255,.2)}
 @media(max-width:800px){.login-shell{grid-template-columns:1fr}.login-brand-panel{display:none}.login-form-panel{padding:30px}}
 </style>
 </head>
 <body class="min-h-screen bg-[#f8f9ff] flex items-center justify-center p-4">
-  <div class="login-shell"> <section class="login-brand-panel"><div class="login-logo"><span class="login-logo-mark">S</span><span>Salary Sathi</span></div><div class="mt-20 max-w-md"><p class="text-sm text-blue-100 font-semibold uppercase tracking-[.14em]">Workforce operations</p><h1 class="mt-4 text-4xl font-extrabold leading-tight tracking-tight">Attendance, payroll and people management in one place.</h1><p class="mt-5 text-sm leading-6 text-blue-100">Connect biometric devices, manage employees, review attendance, handle leave, and prepare payroll from a single workspace.</p></div><div class="login-demo-card"><div class="text-xs text-blue-100">Built for teams using biometric attendance hardware</div><div class="mt-2 text-sm font-semibold">Real-time device events → Salary Sathi → Neon</div></div></section><section class="login-form-panel">
+  <div class="login-shell"> <section class="login-brand-panel"><div class="login-logo"><img src="/assets/salary-sathi-mark.svg" alt="" class="login-logo-mark" width="46" height="46"><span>Salary Sathi</span></div><div class="mt-20 max-w-md"><p class="login-brand-tagline">People <span aria-hidden="true">•</span> Attendance <span aria-hidden="true">•</span> Payroll <span aria-hidden="true">•</span> Growth</p><h1 class="mt-4 text-4xl font-extrabold leading-tight tracking-tight">Attendance, payroll and people management in one place.</h1><p class="mt-5 text-sm leading-6 text-blue-100">Connect biometric devices, manage employees, review attendance, handle leave, and prepare payroll from a single workspace.</p></div><div class="login-demo-card"><div class="text-xs text-blue-100">Built for teams using biometric attendance hardware</div><div class="mt-2 text-sm font-semibold">Real-time device events → Salary Sathi → Neon</div></div></section><section class="login-form-panel">
     <div class="flex items-center gap-2 justify-center mb-6">
-      <div class="h-10 w-10 rounded-xl bg-indigo-600 flex items-center justify-center">
-        <span class="text-white text-xl">✓</span>
-      </div>
+      <img src="/assets/salary-sathi-mark.svg" alt="" class="login-form-logo" width="40" height="40">
       <span class="text-xl font-bold text-slate-900">Salary Sathi</span>
     </div>
     <h1 class="text-2xl font-bold text-slate-900 text-center mb-1">Welcome back</h1>
