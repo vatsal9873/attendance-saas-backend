@@ -138,7 +138,7 @@ Attendance status behavior:
 - Paid holidays do not reduce monthly base salary. For day/hour plans, paid holiday units/minutes are credited by the implemented holiday branch. Missing/unpaid holidays can produce deductions according to absence settings.
 - Weekly offs are not ordinary absence dates. Attendance with valid last_out on a weekly off may receive separately categorized overtime.
 
-Per-day allocations record each approved request's paid flag. Allocation is chronological within the request being approved, using available balance; global reallocation of previously approved requests if an older request is approved later still needs additional design and regression coverage. The current schema and API are whole-day centric.
+Per-day allocations record each approved request's paid flag. For paid balance-consuming policies, approval re-evaluates approved leave requests for the employee, policy and leave year in date order, oldest day first, and reassigns paid/unpaid flags when an older request is approved later. Leave balances and request-level is_paid are synchronized in the same transaction. The chronology regression approves a later request first and an earlier request second. The current schema and submission API are whole-day centric.
 
 ## 9. Monthly day-rate denominator
 
@@ -274,7 +274,7 @@ Rules are versioned and payroll snapshots remain immutable. Any rule change that
 - Employee exit/termination date and final settlement are not implemented. Payroll selects status Active employees only.
 - Effective-dated salary profile and shift history are not implemented. Current employee salary/profile and current shift are used for selected month; expected_minutes is not a complete shift-history source.
 - Leave submission is whole-day only. Allocation schema allows fractions, but UI/API approval/balance policy has not been verified end-to-end for half days.
-- Current chronological allocation is written by date within the request being approved. Reallocating previously approved later-dated requests when an earlier request is approved later needs added design/tests.
+- Chronological leave allocation is implemented across approved requests for an employee, policy and leave year; keep the later-approved/earlier-date regression and legacy balance synchronization covered. Fractional/half-day allocation remains unsupported end-to-end.
 - A late/early monetary deduction policy (per minute or N lates to half day) is not implemented.
 - Paid date/mode is not recorded; finalization is not payment execution.
 - Compliance settings are configurable formulas, not a complete Indian statutory payroll engine.
