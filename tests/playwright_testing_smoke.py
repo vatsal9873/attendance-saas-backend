@@ -194,6 +194,45 @@ async def main():
                     )
 
                     if role in ("owner", "admin"):
+                        # Exercise the actual protected payroll page in Chromium
+                        # with the authenticated cookie, without clicking any
+                        # approval, advance, run, or finalization controls.
+                        ui_errors = []
+                        auth_page.on("pageerror", lambda exc: ui_errors.append(str(exc)))
+                        try:
+                            ui_response = await auth_page.goto(
+                                BASE_URL + "/payroll.html",
+                                wait_until="domcontentloaded",
+                                timeout=45000,
+                            )
+                            try:
+                                await auth_page.locator(".payroll-table tbody tr").first.wait_for(
+                                    state="visible", timeout=45000
+                                )
+                            except Exception:
+                                pass
+                            ui_row_count = await auth_page.locator(".payroll-table tbody tr").count()
+                            ui_text = (await auth_page.locator("body").inner_text())[:5000].lower()
+                            ui_loaded = (
+                                bool(ui_response and ui_response.status == 200)
+                                and urlparse(auth_page.url).path.lower().endswith("/payroll.html")
+                                and "payroll could not be loaded" not in ui_text
+                                and "loading payroll preview" not in ui_text
+                                and ui_row_count > 0
+                            )
+                            record(
+                                "authenticated payroll UI renders employee rows",
+                                ui_loaded,
+                                f"HTTP {ui_response.status if ui_response else 'none'}, rows={ui_row_count}, path={urlparse(auth_page.url).path}",
+                            )
+                        except Exception as exc:
+                            record("authenticated payroll UI renders employee rows", False, str(exc)[:250])
+                        record(
+                            "authenticated payroll UI has no uncaught JavaScript errors",
+                            len(ui_errors) == 0,
+                            "; ".join(ui_errors[:3]),
+                        )
+
                         preview_response = await context.request.get(
                             BASE_URL + f"/api/v1/payroll?month={MONTH}", timeout=60000
                         )
