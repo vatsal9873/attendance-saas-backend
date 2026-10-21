@@ -302,14 +302,14 @@ async function transitionLeave(req,status,leaveId){
           }
           for(const prior of priorUsage.rows){
             const allocations=allocationsByLeave.get(String(prior.id))||[];
-            const isPaid=prior.policy_paid===null||prior.policy_paid===undefined
-              ?(prior.is_paid===null||prior.is_paid===undefined?true:Boolean(prior.is_paid))
-              :Boolean(prior.policy_paid);
-            const deducts=Boolean(prior.policy_deducts_balance);
+            // Stored is_paid is authoritative. For older rows where it is null, use the
+            // configured policy flag; only paid units consume the paid leave balance.
+            const isPaid=prior.is_paid!==null&&prior.is_paid!==undefined
+              ?Boolean(prior.is_paid)
+              :(prior.policy_paid===null||prior.policy_paid===undefined?true:Boolean(prior.policy_paid));
             if(allocations.length){
-              if(isPaid)priorUsed+=allocations.filter(item=>Boolean(item.is_paid)).reduce((sum,item)=>sum+Number(item.units||1),0);
-              else if(deducts)priorUsed+=allocations.reduce((sum,item)=>sum+Number(item.units||1),0);
-            }else if(isPaid||deducts){
+              priorUsed+=allocations.filter(item=>Boolean(item.is_paid)).reduce((sum,item)=>sum+Number(item.units||1),0);
+            }else if(isPaid){
               priorUsed+=Number(prior.days_count||0);
             }
           }
