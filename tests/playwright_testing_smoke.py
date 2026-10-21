@@ -445,24 +445,49 @@ async def main():
                         # preserve the synthetic status mix without touching payroll approvals.
                         attendance_cases = [
                             (
+                                "2026-08-22",
+                                {"Absent", "Late", "Early Leave", "Late + Early Leave", "Half Day", "Incomplete / Missing Punch", "Present"},
+                                "August Saturday shift-day includes all core attendance statuses",
+                            ),
+                            (
+                                "2026-08-19",
+                                {"On Leave"},
+                                "August approved leave is reflected in daily attendance",
+                            ),
+                            (
+                                "2026-08-15",
+                                {"Holiday", "Present"},
+                                "August holiday calendar distinguishes off and worked holiday",
+                            ),
+                            (
+                                "2026-08-23",
+                                {"Off", "Present"},
+                                "August weekly off records distinguish rest day and overtime work",
+                            ),
+                            (
                                 "2026-09-19",
                                 {"Absent", "Late", "Early Leave", "Late + Early Leave", "Half Day", "Incomplete / Missing Punch", "Present"},
-                                "Saturday shift-day includes all core attendance statuses",
+                                "September Saturday shift-day includes all core attendance statuses",
                             ),
                             (
                                 "2026-09-29",
                                 {"On Leave"},
-                                "approved leave is reflected in daily attendance",
+                                "September approved leave is reflected in daily attendance",
                             ),
                             (
                                 "2026-09-16",
                                 {"Holiday", "Present"},
-                                "holiday calendar distinguishes off and worked holiday",
+                                "September holiday calendar distinguishes off and worked holiday",
                             ),
                             (
                                 "2026-09-27",
                                 {"Off", "Present"},
-                                "weekly off records distinguish rest day and overtime work",
+                                "September weekly off records distinguish rest day and overtime work",
+                            ),
+                            (
+                                "2026-09-30",
+                                set(),
+                                "historical records exclude the three employees hired in October",
                             ),
                         ]
                         for attendance_date, expected_statuses, label in attendance_cases:
@@ -510,7 +535,7 @@ async def main():
                                 statuses_ok = expected_statuses.issubset(statuses)
                                 extra_ok = True
                                 extra_details = ""
-                                if attendance_date == "2026-09-19":
+                                if attendance_date in ("2026-08-22", "2026-09-19"):
                                     extra_ok = any(value > 0 for value in overtime_values) and any(value > 0 for value in break_values)
                                     extra_details = f", overtime_rows={sum(value > 0 for value in overtime_values)}, break_rows={sum(value > 0 for value in break_values)}"
                                 record(
@@ -542,6 +567,46 @@ async def main():
                                 "August payroll preview includes company-scale roster",
                                 august_ok,
                                 f"HTTP {august_response.status}, rows={len(august_rows) if isinstance(august_rows, list) else 'invalid'}",
+                            )
+                            august_calculation_errors = []
+                            august_rules = (
+                                august_payload.get("rules") or august_payload.get("ruleSnapshot") or {}
+                            ) if isinstance(august_payload, dict) else {}
+                            august_rounding = Decimal(str(
+                                (august_rules.get("salary") or {}).get("finalRounding", "1")
+                            ))
+                            if august_rounding <= 0:
+                                august_rounding = Decimal("0.01")
+                            if isinstance(august_rows, list):
+                                for idx, row in enumerate(august_rows):
+                                    try:
+                                        gross = Decimal(str(row["grossSalary"]))
+                                        deductions = Decimal(str(row["totalDeductions"]))
+                                        net = Decimal(str(row["finalSalary"]))
+                                        advance = Decimal(str(row.get("advanceDeduction") or 0))
+                                        scheduled_advance = Decimal(str(row.get("scheduledAdvanceDeduction") or 0))
+                                        attendance_deductions = Decimal(str(row.get("attendanceDeductions") or 0))
+                                        statutory = Decimal(str(row.get("statutoryDeductions") or 0))
+                                        expected = (
+                                            max(Decimal("0"), gross - deductions) / august_rounding
+                                        ).quantize(Decimal("1"), rounding=ROUND_HALF_UP) * august_rounding
+                                        net_before_advance = max(
+                                            Decimal("0"), gross - attendance_deductions - statutory
+                                        )
+                                        if gross < 0 or deductions < 0 or net < 0:
+                                            august_calculation_errors.append(f"row {idx + 1} negative total")
+                                        if abs(net - expected) > Decimal("0.02"):
+                                            august_calculation_errors.append(f"row {idx + 1} net mismatch")
+                                        if advance < 0 or advance > scheduled_advance + Decimal("0.02"):
+                                            august_calculation_errors.append(f"row {idx + 1} advance cap mismatch")
+                                        if advance > net_before_advance + Decimal("0.02"):
+                                            august_calculation_errors.append(f"row {idx + 1} advance exceeds net")
+                                    except Exception:
+                                        august_calculation_errors.append(f"row {idx + 1} missing/nonnumeric payroll totals")
+                            record(
+                                "August payroll calculation and advance-recovery invariants",
+                                august_ok and isinstance(august_rows, list) and len(august_rows) > 0 and not august_calculation_errors,
+                                f"checked_rows={len(august_rows) if isinstance(august_rows, list) else 0}, issues={len(august_calculation_errors)}" + (f"; first_issue={august_calculation_errors[0]}" if august_calculation_errors else ""),
                             )
                             august_checks_response = await context.request.get(
                                 BASE_URL + "/api/v1/payroll/checks?month=2026-08",
