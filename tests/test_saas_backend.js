@@ -277,7 +277,7 @@ async function runTests() {
   assert(approveEarlierLeave.status===200,'Earlier-dated leave can be approved second');
   const allocations=await query('SELECT work_date,is_paid FROM leave_day_allocations WHERE tenant_id=$1 AND employee_id=$2 AND policy_id=$3 AND work_date >= $4::date AND work_date <= $5::date ORDER BY work_date',[acme.user.tenantId,tejas.id,chronologyPolicy.data.policy.id,'2026-09-02','2026-09-06']);
   const allocationMap=new Map(allocations.rows.map(row=>[String(row.work_date).slice(0,10),Boolean(row.is_paid)]));
-  assert(allocationMap.get('2026-09-02')===true,'Oldest leave day receives the paid balance even when its request was approved later');
+  assert(allocationMap.get('2026-09-02')===true,'Oldest leave day receives the paid balance even when its request was approved later: '+JSON.stringify({rows:allocations.rows,map:[...allocationMap]}));
   assert(allocationMap.get('2026-09-03')===false&&allocationMap.get('2026-09-05')===false&&allocationMap.get('2026-09-06')===false,'Later leave days become unpaid after the one-day balance is allocated chronologically');
   const chronologyBalance=await query('SELECT used_days FROM leave_balances WHERE tenant_id=$1 AND employee_id=$2 AND policy_id=$3 AND leave_year=2026',[acme.user.tenantId,tejas.id,chronologyPolicy.data.policy.id]);
   assert(Number(chronologyBalance.rows[0]?.used_days)===1,'Chronological reallocation preserves the one-day leave balance');
