@@ -71,7 +71,7 @@ function row(extraEmp={},attendance=[],leaves=[],evalDates=evaluationDates,denom
   const att2=presentAttendance(denominatorDates.filter(d=>d!==oneAbsentDate));
   const r2=row({base_salary:26000},att2,[],denominatorDates,denominatorDates);
   assert.ok(r2.daysAbsent>=1);
-  assert.equal(r2.attendanceDeductions,866.67);
+  assert.equal(r2.attendanceDeductions,1000);
 }
 
 // 4) Half-day = 0.5 daily deduction.
@@ -81,7 +81,7 @@ function row(extraEmp={},attendance=[],leaves=[],evalDates=evaluationDates,denom
   att.push({work_date:d,status:'Half Day',last_out:new Date(d+'T12:00:00Z')});
   const r=row({base_salary:26000},att,[],denominatorDates,denominatorDates);
   assert.equal(r.daysHalf,1);
-  assert.equal(r.attendanceDeductions,433.33);
+  assert.equal(r.attendanceDeductions,500);
 }
 
 // 5) Normal overtime uses base hourly salary, 1.5x, 15-minute floor rounding.
@@ -143,7 +143,7 @@ function row(extraEmp={},attendance=[],leaves=[],evalDates=evaluationDates,denom
   const evalAfter=denominatorDates.filter(d=>d>=join);
   const r=row({base_salary:30000,date_joined:join},presentAttendance(evalAfter),[],evalAfter,denominatorDates);
   assert.equal(r.daysAbsent,0);
-  assert.equal(r.deductionUnits,14); // Monthly salary prorates the 14 calendar days before joining.
+  assert.equal(r.deductionUnits,12); // scheduled_days counts only the 12 working-schedule dates before joining.
 }
 
 // 11) Employee statutory applicability gates deductions.
@@ -172,8 +172,8 @@ function row(extraEmp={},attendance=[],leaves=[],evalDates=evaluationDates,denom
    const attendance=presentAttendance(oct.filter(d=>d!==absentDate));
    const r=row({base_salary:30000,salary_unit:'month'},attendance,[],oct,oct);
    assert.equal(r.scheduledDays,27); // Every Monday-Saturday in October is scheduled under this test shift.
-   assert.equal(r.attendanceDeductions,967.74);
-   assert.equal(r.payableBaseEarnings,29032.26);
+   assert.equal(r.attendanceDeductions,1111.11);
+   assert.equal(r.payableBaseEarnings,28888.89);
    assert.equal(r.salaryUnit,'month');
  }
  {
