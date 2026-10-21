@@ -34,7 +34,8 @@ async function load() {
         <span class="text-xs px-2 py-0.5 rounded-full ${d.status === 'online' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-100 text-red-700'}">${esc(d.status)}</span>
       </div>
       <p class="text-xs text-slate-500 mb-1">${esc(d.location)}</p>
-      <p class="text-xs text-slate-400 mb-3">${esc(d.type)} · ${esc(d.serial)}</p>
+      <p class="text-xs text-slate-500 mb-1">Device type: ${esc(d.type)}</p>
+      <p class="text-xs text-slate-600 mb-3"><span class="font-medium">Serial number:</span> <span class="font-mono">${esc(d.serial || 'Not set')}</span></p>
       <p class="text-sm text-slate-600 mb-3">Today's throughput: <span class="font-semibold text-slate-900">${d.todaysCheckIns} check-ins</span></p>
       <div class="flex gap-2">
         <select id="emp-select-${d.id}" onchange="updatePunchButtonLabel('${d.id}', this.value)" class="flex-1 h-9 px-2 border border-slate-300 rounded-lg text-xs">
