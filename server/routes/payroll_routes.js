@@ -159,11 +159,24 @@ function computeRow(emp,attendance,leaves,evaluationDates,denominatorDates,holid
       ?payBasisDates.filter(d=>d<joinDate).length
       :Math.max(0,Number(rules.salary.fixedDays)||26)*(preJoinDates.length/Math.max(1,denominatorDates.length));
   const paidLeaveDates=new Set(),unpaidLeaveDates=new Set();
-  (leaves||[]).filter(l=>l.status==='Approved').forEach(l=>dateRange(l.start_date,nextDate(l.end_date)).forEach(d=>{
-    if(!scheduledSet.has(d))return;
-    const isPaid=l.is_paid!==undefined?Boolean(l.is_paid):String(l.leave_type||'').toLowerCase()!=='unpaid leave';
-    (isPaid?paidLeaveDates:unpaidLeaveDates).add(d);
-  }));
+  (leaves||[]).filter(l=>l.status==='Approved').forEach(l=>{
+    const allocations=Array.isArray(l.allocations)?l.allocations:[];
+    if(allocations.length){
+      allocations.forEach(allocation=>{
+        const d=dateOnly(allocation.work_date??allocation.date,'leave allocation date');
+        if(!scheduledSet.has(d))return;
+        (allocation.is_paid?paidLeaveDates:unpaidLeaveDates).add(d);
+      });
+      return;
+    }
+    // Legacy fallback: use the configured policy flag first; never infer pay status from the label.
+    const isPaid=l.is_paid!==undefined&&l.is_paid!==null?Boolean(l.is_paid)
+      :(l.policy_paid!==undefined&&l.policy_paid!==null?Boolean(l.policy_paid):true);
+    dateRange(l.start_date,nextDate(l.end_date)).forEach(d=>{
+      if(!scheduledSet.has(d))return;
+      (isPaid?paidLeaveDates:unpaidLeaveDates).add(d);
+    });
+  });
   const attendanceByDate=new Map((attendance||[]).map(a=>[dateOnly(a.work_date,'attendance work date'),a]));
   let present=0,half=0,absent=0,incomplete=0,leave=0,unapprovedOnLeave=0,paidLeaveUnits=0,unpaidLeaveUnits=0,deductionUnits=0;
   let overtimeMinutes=0,overtimeNormal=0,overtimeWeeklyOff=0,overtimeHoliday=0,pendingOvertimeMinutes=0,overtimePay=0;
@@ -309,10 +322,11 @@ function computeRow(emp,attendance,leaves,evaluationDates,denominatorDates,holid
 }
 async function computeAllRows(tenantId,month,db=query){
   const {start,end}=monthRange(month);const today=getISTDateStr();const effectiveEnd=end>today?today:end;const effectiveDates=dateRange(start,effectiveEnd);const denominatorDates=dateRange(start,end);
-  const [employeesRes,attendanceRes,leaveRes,holidayRes,rulesRes,advanceRes,otApprovalRes,approvalRes]=await Promise.all([
+  const [employeesRes,attendanceRes,leaveRes,allocationRes,holidayRes,rulesRes,advanceRes,otApprovalRes,approvalRes]=await Promise.all([
     db(`SELECT e.*,s.schedule,p.monthly_ctc,p.basic_salary,p.hra,p.special_allowance,p.variable_pay,p.overtime_rate,p.pf_applicable,p.esic_applicable,p.pt_applicable,p.tds_applicable FROM employees e LEFT JOIN shifts s ON e.shift_id=s.id LEFT JOIN employee_profiles p ON p.employee_id=e.id WHERE e.tenant_id=$1 AND e.status='Active'`,[tenantId]),
     db('SELECT * FROM daily_attendance WHERE tenant_id=$1 AND work_date >= $2 AND work_date < $3',[tenantId,start,end]),
-    db(`SELECT employee_id,start_date,end_date,days_count,status,leave_type,is_paid FROM leave_requests WHERE tenant_id=$1 AND status='Approved' AND start_date < $3 AND end_date >= $2`,[tenantId,start,end]),
+    db(`SELECT l.id,l.employee_id,l.start_date,l.end_date,l.days_count,l.status,l.leave_type,l.is_paid,l.leave_policy_id,p.paid AS policy_paid FROM leave_requests l LEFT JOIN leave_policies p ON p.id=l.leave_policy_id AND p.tenant_id=l.tenant_id WHERE l.tenant_id=$1 AND l.status='Approved' AND l.start_date < $3 AND l.end_date >= $2`,[tenantId,start,end]),
+    db('SELECT leave_request_id,employee_id,work_date,units,is_paid FROM leave_day_allocations WHERE tenant_id=$1 AND work_date >= $2 AND work_date < $3',[tenantId,start,end]),
     db('SELECT holiday_date,name,paid,overtime_enabled,branch_id FROM company_holidays WHERE tenant_id=$1 AND holiday_date >= $2 AND holiday_date < $3',[tenantId,start,end]),
     getRulesForDate(tenantId,['salary','overtime','attendance','break','compliance'],start,db),
     db('SELECT * FROM salary_advances WHERE tenant_id=$1 AND status=\'Active\' AND remaining_balance>0 ORDER BY created_at ASC',[tenantId]),
@@ -324,19 +338,26 @@ async function computeAllRows(tenantId,month,db=query){
   const rules={
     salary:merge('salary',{salaryBasis:'scheduled_days',fixedDays:26,hoursPerDay:0,halfDayDeductionUnits:0.5,unpaidLeaveDeduction:true,absenceDeduction:true,halfDayDeduction:true,missingPunchDeduction:true,finalRounding:'1'}),
     overtime:merge('overtime',{enabled:true,rateMultiplier:1.5,weeklyOffMultiplier:1.5,holidayMultiplier:2,minimumMinutes:15,roundingMinutes:15,maximumMinutesPerDay:240,normalDay:true,weeklyOff:true,holiday:true,requiresApproval:false,autoApprove:true}),
-    attendance:merge('attendance',{lateGraceMinutes:10,earlyLeaveGraceMinutes:10,halfDayAfterMinutes:240,absentAfterMinutes:0,missingPunchDeduction:false}),
+    attendance:merge('attendance',{lateGraceMinutes:10,earlyLeaveGraceMinutes:10,halfDayAfterMinutes:240,absentAfterMinutes:0,missingPunchDeduction:true}),
     break:merge('break',{breakMinutes:60,multipleBreaks:true,excessBreakAction:'deduct',openBreakAction:'exception'}),
     compliance:merge('compliance',{pfEnabled:false,pfEmployeeRate:0,pfEmployerRate:0,pfBasePercent:100,esiEnabled:false,esiEmployeeRate:0,esiEmployerRate:0,esiBasePercent:100,ptEnabled:false,ptFixedAmount:0,tdsEnabled:false,tdsMode:'percent',tdsRate:0,tdsFixedAmount:0})
   };
   rules.overtime.enabled=ruleMap.overtime?ruleMap.overtime.enabled!==false:true;
   rules.salary.missingPunchDeduction=Boolean(rules.attendance.missingPunchDeduction);
   rules.month=month;
+  const allocationsByRequest=new Map();
+  for(const allocation of allocationRes.rows){
+    const key=String(allocation.leave_request_id);
+    if(!allocationsByRequest.has(key))allocationsByRequest.set(key,[]);
+    allocationsByRequest.get(key).push({work_date:dateOnly(allocation.work_date),units:Number(allocation.units||1),is_paid:Boolean(allocation.is_paid)});
+  }
   const approvals=new Map(approvalRes.rows.map(r=>[String(r.employee_id),r.status]));const otByEmployee=new Map();
   for(const x of otApprovalRes.rows){if(!otByEmployee.has(String(x.employee_id)))otByEmployee.set(String(x.employee_id),new Map());otByEmployee.get(String(x.employee_id)).set(dateOnly(x.work_date),x)}
   const rows=employeesRes.rows.map(emp=>{
     const holidays=holidayRes.rows.filter(h=>!h.branch_id||String(h.branch_id)===String(emp.branch_id));
     const otApprovals=otByEmployee.get(String(emp.id))||new Map();
-    const row=computeRow(emp,attendanceRes.rows.filter(a=>a.employee_id===emp.id),leaveRes.rows.filter(l=>l.employee_id===emp.id),effectiveDates,denominatorDates,holidays,rules,advanceRes.rows.filter(a=>a.employee_id===emp.id),otApprovals);
+    const employeeLeaves=leaveRes.rows.filter(l=>l.employee_id===emp.id).map(l=>({...l,allocations:allocationsByRequest.get(String(l.id))||[]}));
+    const row=computeRow(emp,attendanceRes.rows.filter(a=>a.employee_id===emp.id),employeeLeaves,effectiveDates,denominatorDates,holidays,rules,advanceRes.rows.filter(a=>a.employee_id===emp.id),otApprovals);
     const approval=approvalRes.rows.find(r=>String(r.employee_id)===String(emp.id));
     return{...row,approvalStatus:approval?.status||'Pending',approvedNet:approval?.approved_net==null?null:Number(approval.approved_net),approvedHash:approval?.approved_hash||null};
   });
