@@ -41,8 +41,9 @@ const deviceServiceSource = fs.readFileSync(path.join(__dirname, '..', 'server',
   const tenantId = tenant.rows[0].id;
   const shiftRow = await db.query('INSERT INTO shifts(tenant_id,name,grace_period_minutes,schedule) VALUES($1,$2,$3,$4) RETURNING id', [tenantId, 'Night Shift', 10, JSON.stringify(shift.schedule)]);
   const deviceRow = await db.query("INSERT INTO devices(tenant_id,name,serial_number,device_type,api_key_hash,location,status) VALUES($1,'Phase11 Device',$2,'fingerprint','hash','Test','online') RETURNING id", [tenantId, `P11-${Date.now()}`]);
-  const employeeOne = await db.query("INSERT INTO employees(tenant_id,emp_code,name,department,role,base_salary,biometric_pin,shift_id,status) VALUES($1,'P11-1','Night Worker','IT','Engineer',50000,'9001',$2,'Active') RETURNING id", [tenantId, shiftRow.rows[0].id]);
-  await db.query("INSERT INTO employees(tenant_id,emp_code,name,department,role,base_salary,biometric_pin,shift_id,status) VALUES($1,'P11-2','Absent Worker','IT','Engineer',50000,'9002',$2,'Active')", [tenantId, shiftRow.rows[0].id]);
+  const employeeOne = await db.query("INSERT INTO employees(tenant_id,emp_code,name,department,role,base_salary,biometric_pin,shift_id,status,date_joined) VALUES($1,'P11-1','Night Worker','IT','Engineer',50000,'9001',$2,'Active','2026-01-01') RETURNING id", [tenantId, shiftRow.rows[0].id]);
+  await db.query("INSERT INTO employees(tenant_id,emp_code,name,department,role,base_salary,biometric_pin,shift_id,status,date_joined) VALUES($1,'P11-2','Absent Worker','IT','Engineer',50000,'9002',$2,'Active','2026-01-01')", [tenantId, shiftRow.rows[0].id]);
+  await db.query("INSERT INTO employees(tenant_id,emp_code,name,department,role,base_salary,biometric_pin,shift_id,status,date_joined) VALUES($1,'P11-3','Future Hire','IT','Engineer',50000,'9003',$2,'Active','2026-10-17')", [tenantId, shiftRow.rows[0].id]);
 
   await deviceService.ingestPunch({ tenantId, deviceId:deviceRow.rows[0].id, biometricPin:'9001', punchTime:'2026-09-16T22:30:00+05:30', punchType:'in', verifyMode:'fingerprint', externalEventId:'p11-in' });
   const second = await deviceService.ingestPunch({ tenantId, deviceId:deviceRow.rows[0].id, biometricPin:'9001', punchTime:'2026-09-17T05:45:00+05:30', punchType:'out', verifyMode:'fingerprint', externalEventId:'p11-out' });
@@ -53,6 +54,12 @@ const deviceServiceSource = fs.readFileSync(path.join(__dirname, '..', 'server',
   assert(materialized.created >= 1);
   const absent = await db.query("SELECT status FROM daily_attendance WHERE tenant_id=$1 AND work_date='2026-09-16' AND employee_id=(SELECT id FROM employees WHERE tenant_id=$1 AND emp_code='P11-2')", [tenantId]);
   assert.strictEqual(absent.rows[0].status, 'Absent');
+  const futureHireAttendance = await db.query(
+    "SELECT COUNT(*)::int AS total FROM daily_attendance WHERE tenant_id=$1 AND work_date='2026-09-16' AND employee_id=(SELECT id FROM employees WHERE tenant_id=$1 AND emp_code='P11-3')",
+    [tenantId]
+  );
+  assert.strictEqual(Number(futureHireAttendance.rows[0].total), 0,
+    'An employee whose joining date is after the work date must not receive historical attendance.');
 
   let tooLargeRejected = false;
   try {
