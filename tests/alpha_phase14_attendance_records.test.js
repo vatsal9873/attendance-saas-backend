@@ -7,6 +7,7 @@ const page = fs.readFileSync(path.join(__dirname, '..', 'public', 'attendance.ht
 
 assert.ok(route.includes('getISTDateStr()'), 'Attendance API must use the IST calendar date helper.');
 assert.ok(route.includes('await ensureDailyAttendanceForDate(req.tenantId, requestedDate);'), 'Attendance API must materialize the normalized requested date.');
+assert.ok(route.includes('(e.date_joined IS NULL OR e.date_joined <= a.work_date)'), 'Attendance records must not expose records dated before an employee joined.');
 assert.ok(page.includes("formatToParts(new Date())"), 'Attendance page must generate the IST date explicitly.');
 assert.ok(page.includes("const candidateDate = String(date || istToday()).trim();"), 'Attendance page must normalize its date candidate.');
 assert.ok(page.includes("const targetDate = /^\\d{4}-\\d{2}-\\d{2}$/.test(candidateDate) ? candidateDate : istToday();"), 'Attendance page must use ISO date format.');
