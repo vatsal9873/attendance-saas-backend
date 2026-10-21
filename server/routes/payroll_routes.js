@@ -1,5 +1,6 @@
 // Staffivo payroll engine: finalized attendance, overtime, break, salary and compliance policies.
 const express=require('express');
+const crypto=require('crypto');
 const {query,getClient}=require('../config/database');
 const {verifyToken,requireRoles}=require('../middleware/auth');
 const {tenantContext}=require('../middleware/tenant_context');
@@ -43,6 +44,16 @@ function expectedFor(schedule,dateStr,holiday,breakRules){
   return Math.max(0,span-Math.max(0,Number(breakRules?.breakMinutes)||0));
 }
 function workDays(schedule,dates,holidayDates,breakRules){return dates.filter(d=>expectedFor(schedule,d,holidayDates.has(d),breakRules)>0)}
+function payDayDenominator(basis,fixedDays,monthDates,scheduledDates){
+  const key=String(basis||'scheduled_days').trim().toLowerCase();
+  if(key==='calendar_days')return Math.max(1,monthDates.length);
+  if(key==='fixed_days')return Math.max(1,Number(fixedDays)||26);
+  if(key==='scheduled_days')return Math.max(1,scheduledDates.length);
+  return Math.max(1,monthDates.length);
+}
+function toPaise(value){const n=Number(value);return Number.isFinite(n)?Math.round(n*100):0}
+function fromPaise(value){return Number(value||0)/100}
+function addMoney(...values){return fromPaise(values.reduce((sum,value)=>sum+toPaise(value),0))}
 function roundDown(value,step){const n=Math.max(0,Number(value)||0),s=Math.max(1,Number(step)||1);return Math.floor(n/s)*s}
 function roundMoney(value,mode){
   const n=Math.max(0,Number(value)||0),step=Math.max(0,Number(mode)||0);return step?Math.round(n/step)*step:Math.round(n*100)/100;
@@ -63,10 +74,11 @@ function nullableAmount(value){
   if(value===undefined||value===null||String(value).trim()==='')return null;
   const n=Number(value);return Number.isFinite(n)&&n>=0?n:null;
 }
-function roundCents(value){return Math.round((Math.max(0,Number(value)||0)+Number.EPSILON)*100)/100;}
+function roundCents(value){return fromPaise(Math.max(0,toPaise(value)));}
 function salaryPlanFor(emp){
   const requested=String(emp.salary_unit||'month').trim().toLowerCase();
-  const unit=['month','day','hour'].includes(requested)?requested:'month';
+  const invalidUnit=!['month','day','hour'].includes(requested);
+  const unit=invalidUnit?'month':requested;
   const baseSalary=Math.max(0,Number(emp.base_salary)||0);
   const monthlyCtc=nullableAmount(emp.monthly_ctc);
   const components={
@@ -99,9 +111,10 @@ function salaryPlanFor(emp){
   }else if(unit!=='month'){
     mode='unit_rate';
   }
-  return{unit,baseSalary,monthlyCtc,components,regularRate:Math.max(0,regularRate),mode,ctcIncomplete,monthlyFieldsPresent,warningMessage};
+  if(invalidUnit)warningMessage='Invalid salary unit "'+requested+'". Payroll preview falls back to monthly mode; correct the employee salary unit before finalization.';
+  return{unit,requestedUnit:requested,invalidUnit,baseSalary,monthlyCtc,components,regularRate:Math.max(0,regularRate),mode,ctcIncomplete,monthlyFieldsPresent,warningMessage};
 }
-function complianceFor(emp,gross,settings,baseOverride){
+function complianceFor(emp,gross,settings,baseOverride,tdsBaseOverride){
   const s=settings||{};
   const configuredBasic=nullableAmount(emp.basic_salary);
   const base=baseOverride!==undefined&&baseOverride!==null?Math.max(0,Number(baseOverride)||0):(configuredBasic===null?Math.max(0,Number(emp.base_salary)||0):configuredBasic);
@@ -109,7 +122,7 @@ function complianceFor(emp,gross,settings,baseOverride){
   if(s.pfEnabled&&emp.pf_applicable){const b=base*Math.max(0,Number(s.pfBasePercent)||0)/100;out.employee.pf=Math.round(b*Math.max(0,Number(s.pfEmployeeRate)||0)/100);out.employer.pf=Math.round(b*Math.max(0,Number(s.pfEmployerRate)||0)/100);}
   if(s.esiEnabled&&emp.esic_applicable){const b=base*Math.max(0,Number(s.esiBasePercent)||0)/100;out.employee.esi=Math.round(b*Math.max(0,Number(s.esiEmployeeRate)||0)/100);out.employer.esi=Math.round(b*Math.max(0,Number(s.esiEmployerRate)||0)/100);}
   if(s.ptEnabled&&emp.pt_applicable){out.employee.pt=Math.round(Math.max(0,Number(s.ptFixedAmount)||0));}
-  if(s.tdsEnabled&&emp.tds_applicable){out.employee.tds=s.tdsMode==='fixed'?Math.round(Math.max(0,Number(s.tdsFixedAmount)||0)):Math.round(Math.max(0,gross)*Math.max(0,Number(s.tdsRate)||0)/100);}
+  if(s.tdsEnabled&&emp.tds_applicable){out.employee.tds=s.tdsMode==='fixed'?Math.round(Math.max(0,Number(s.tdsFixedAmount)||0)):Math.round(Math.max(0,Number(tdsBaseOverride===undefined?gross:tdsBaseOverride)||0)*Math.max(0,Number(s.tdsRate)||0)/100);}
   out.employeeTotal=Object.values(out.employee).reduce((a,b)=>a+Number(b||0),0);
   out.employerTotal=Object.values(out.employer).reduce((a,b)=>a+Number(b||0),0);
   return out;
@@ -132,8 +145,19 @@ function computeRow(emp,attendance,leaves,evaluationDates,denominatorDates,holid
   const joinDate=emp.date_joined?dateOnly(emp.date_joined,'joining date'):null;
   const evalDates=evaluationDates.filter(d=>!joinDate||d>=joinDate);
   const scheduledDays=workDays(schedule,denominatorDates,holidayDates,rules.break),scheduledSet=new Set(scheduledDays);
+  const payBasisDates=denominatorDates.filter(d=>{
+    if(!isScheduled(schedule,d))return false;
+    const holiday=holidayByDate.get(d);
+    return !holiday||holiday.paid!==false;
+  });
+  const salaryBasis=String(rules.salary.salaryBasis||'scheduled_days').toLowerCase();
+  const dayDenominator=payDayDenominator(salaryBasis,rules.salary.fixedDays,denominatorDates,payBasisDates);
   const preJoinDates=joinDate?denominatorDates.filter(d=>d<joinDate):[];
-  const preJoinUnits=salaryUnit==='month'?preJoinDates.length:0;
+  const preJoinUnits=salaryUnit!=='month'?0:salaryBasis==='calendar_days'
+    ?preJoinDates.length
+    :salaryBasis==='scheduled_days'
+      ?payBasisDates.filter(d=>d<joinDate).length
+      :Math.max(0,Number(rules.salary.fixedDays)||26)*(preJoinDates.length/Math.max(1,denominatorDates.length));
   const paidLeaveDates=new Set(),unpaidLeaveDates=new Set();
   (leaves||[]).filter(l=>l.status==='Approved').forEach(l=>dateRange(l.start_date,nextDate(l.end_date)).forEach(d=>{
     if(!scheduledSet.has(d))return;
@@ -141,7 +165,7 @@ function computeRow(emp,attendance,leaves,evaluationDates,denominatorDates,holid
     (isPaid?paidLeaveDates:unpaidLeaveDates).add(d);
   }));
   const attendanceByDate=new Map((attendance||[]).map(a=>[dateOnly(a.work_date,'attendance work date'),a]));
-  let present=0,half=0,absent=0,incomplete=0,leave=0,paidLeaveUnits=0,unpaidLeaveUnits=0,deductionUnits=0;
+  let present=0,half=0,absent=0,incomplete=0,leave=0,unapprovedOnLeave=0,paidLeaveUnits=0,unpaidLeaveUnits=0,deductionUnits=0;
   let overtimeMinutes=0,overtimeNormal=0,overtimeWeeklyOff=0,overtimeHoliday=0,pendingOvertimeMinutes=0,overtimePay=0;
   let payableDayUnits=0,payableRegularMinutes=0,paidHolidayUnits=0;
   const breakMinutes=Math.max(0,Number(rules.break?.breakMinutes)||0);
@@ -183,7 +207,14 @@ function computeRow(emp,attendance,leaves,evaluationDates,denominatorDates,holid
       else{countDay(1);countMinutes(expectedMinutes);}
       continue;
     }
-    if(a.status==='On Leave'){leave++;paidLeaveUnits++;countDay(1);countMinutes(expectedMinutes);continue;}
+    if(a.status==='On Leave'){
+      // Only an approved leave request above can make this a paid/unpaid leave day.
+      // A materialized status alone must not bypass the absence policy.
+      unapprovedOnLeave++;absent++;
+      if(rules.salary.absenceDeduction){if(salaryUnit==='month')deductionUnits+=1;}
+      else{countDay(1);countMinutes(expectedMinutes);}
+      continue;
+    }
     if(['Present','Late','Early Leave','Late + Early Leave'].includes(a.status)){
       if(a.last_out){
         present++;
@@ -212,7 +243,8 @@ function computeRow(emp,attendance,leaves,evaluationDates,denominatorDates,holid
       if(rules.salary.missingPunchDeduction){if(salaryUnit==='month')deductionUnits+=1;}
       else if(salaryUnit==='day')countDay(1);
       const logged=nullableAmount(a.effective_minutes??a.worked_minutes);
-      if(salaryUnit==='hour'&&logged!==null)countMinutes(Math.min(expectedMinutes,logged));
+      // No punch-out means unpaid until corrected, even if effective_minutes has a stale value.
+      if(salaryUnit==='hour'&&logged!==null&&(a.last_out||!rules.salary.missingPunchDeduction))countMinutes(Math.min(expectedMinutes,logged));
     }else if(a.status==='Absent'){
       absent++;
       if(rules.salary.absenceDeduction){if(salaryUnit==='month')deductionUnits+=1;}
@@ -227,27 +259,31 @@ function computeRow(emp,attendance,leaves,evaluationDates,denominatorDates,holid
   const calendarDays=Math.max(1,denominatorDates.length),scheduledCount=Math.max(1,scheduledDays.length);
   const avgShiftMinutes=scheduledDays.reduce((sum,d)=>sum+shiftMinutes(d),0)/scheduledCount;
   const hoursPerDay=Math.max(1,Number(rules.salary.hoursPerDay)>0?Number(rules.salary.hoursPerDay):avgShiftMinutes/60);
-  const monthlyDailyRate=plan.regularRate/calendarDays;
+  const monthlyDailyRate=plan.regularRate/dayDenominator;
   const dailyRate=salaryUnit==='day'?plan.regularRate:monthlyDailyRate;
-  const hourlyRate=salaryUnit==='hour'?plan.regularRate:(salaryUnit==='day'?dailyRate/hoursPerDay:plan.regularRate/(scheduledCount*hoursPerDay));
+  // A monthly employee's derived OT hour must use the same day-rate basis as absence deductions.
+  const hourlyRate=salaryUnit==='hour'?plan.regularRate:dailyRate/hoursPerDay;
   const configuredOvertimeRate=nullableAmount(emp.overtime_rate),overtimeHourlyRate=configuredOvertimeRate===null?hourlyRate:configuredOvertimeRate;
   const normalMult=Math.max(0,Number(rules.overtime.rateMultiplier)||0),weeklyMult=Math.max(0,Number(rules.overtime.weeklyOffMultiplier??normalMult)||0),holidayMult=Math.max(0,Number(rules.overtime.holidayMultiplier??normalMult)||0);
   const overtimeByType={normalHours:overtimeNormal/60,weeklyOffHours:overtimeWeeklyOff/60,holidayHours:overtimeHoliday/60};
   overtimePay=roundCents((overtimeNormal/60)*overtimeHourlyRate*normalMult+(overtimeWeeklyOff/60)*overtimeHourlyRate*weeklyMult+(overtimeHoliday/60)*overtimeHourlyRate*holidayMult);
   overtimeMinutes=overtimeNormal+overtimeWeeklyOff+overtimeHoliday;
   const totalDeductionUnits=salaryUnit==='month'?deductionUnits+preJoinUnits:0;
-  const attendanceDeductions=salaryUnit==='month'?roundCents(totalDeductionUnits*monthlyDailyRate):0;
-  const advanceDeduction=(advanceRows||[]).filter(x=>x.status==='Active'&&String(x.start_month)<=String(rules.month)).reduce((sum,x)=>sum+Math.min(Number(x.monthly_deduction||0),Math.max(0,Number(x.remaining_balance||0))),0);
+  const attendanceDeductions=salaryUnit==='month'?Math.min(plan.regularRate,roundCents(totalDeductionUnits*monthlyDailyRate)):0;
+  const scheduledAdvanceDeduction=(advanceRows||[]).filter(x=>x.status==='Active'&&String(x.start_month)<=String(rules.month)).reduce((sum,x)=>sum+Math.min(toPaise(x.monthly_deduction||0),Math.max(0,toPaise(x.remaining_balance||0))),0)/100;
   const regularEarnings=salaryUnit==='month'?plan.regularRate:salaryUnit==='day'?plan.regularRate*payableDayUnits:plan.regularRate*(payableRegularMinutes/60);
   const payableBaseEarnings=salaryUnit==='month'?Math.max(0,regularEarnings-attendanceDeductions):regularEarnings;
-  const grossSalary=roundCents(Math.max(0,regularEarnings+overtimePay));
+  const grossSalary=addMoney(Math.max(0,regularEarnings),overtimePay);
   const fullBasic=nullableAmount(emp.basic_salary);
   const statutoryBase=fullBasic===null?plan.baseSalary:fullBasic;
   const complianceBase=salaryUnit==='month'?Math.max(0,statutoryBase-(statutoryBase/calendarDays)*totalDeductionUnits):Math.max(0,regularEarnings);
-  const compliance=complianceFor(emp,grossSalary,rules.compliance,complianceBase);
+  const compliance=complianceFor(emp,grossSalary,rules.compliance,complianceBase,addMoney(payableBaseEarnings,overtimePay));
   const fullCompliance=complianceFor(emp,regularEarnings,rules.compliance,salaryUnit==='month'?statutoryBase:regularEarnings);
-  const totalDeductions=roundCents(attendanceDeductions+compliance.employeeTotal+advanceDeduction);
-  const finalSalary=roundMoney(Math.max(0,grossSalary-totalDeductions),rules.salary.finalRounding);
+  const netBeforeAdvancePaise=Math.max(0,toPaise(grossSalary)-toPaise(attendanceDeductions)-toPaise(compliance.employeeTotal));
+  const advanceDeduction=fromPaise(Math.min(toPaise(scheduledAdvanceDeduction),netBeforeAdvancePaise));
+  const advanceRecoveryReduced=toPaise(advanceDeduction)<toPaise(scheduledAdvanceDeduction);
+  const totalDeductions=fromPaise(toPaise(attendanceDeductions)+toPaise(compliance.employeeTotal)+toPaise(advanceDeduction));
+  const finalSalary=roundMoney(fromPaise(Math.max(0,toPaise(grossSalary)-toPaise(totalDeductions))),rules.salary.finalRounding);
   const employerCost=roundCents(payableBaseEarnings+overtimePay+compliance.employerTotal);
   let ctcDifference=null;
   if(salaryUnit==='month'&&plan.monthlyCtc!==null&&!plan.ctcIncomplete){
@@ -259,48 +295,50 @@ function computeRow(emp,attendance,leaves,evaluationDates,denominatorDates,holid
   const salaryStructureWarning=Boolean(plan.warningMessage);
   return{
     employeeId:emp.id,employeeName:emp.name,empCode:emp.emp_code,department:emp.department,baseSalary:plan.baseSalary,
-    salaryUnit,monthlyCtc:plan.monthlyCtc,salaryStructureMode:plan.mode,salaryStructureWarning,salaryStructureMessage:plan.warningMessage||null,
+    salaryUnit,salaryBasis,dayRateDenominator:dayDenominator,invalidSalaryUnit:plan.invalidUnit,monthlyCtc:plan.monthlyCtc,salaryStructureMode:plan.mode,salaryStructureWarning,salaryStructureMessage:plan.warningMessage||null,
     salaryComponents:plan.components,regularRate:roundCents(plan.regularRate),regularEarnings:roundCents(regularEarnings),payableBaseEarnings:roundCents(payableBaseEarnings),
     payableDays:roundCents(payableDayUnits),payableHours:roundCents(payableRegularMinutes/60),ctcDifference,employerCost,
-    scheduledDays:scheduledDays.length,daysPresent:present,daysHalf:half,daysAbsent:absent,daysLeave:leave,daysIncomplete:incomplete,
+    scheduledDays:scheduledDays.length,daysPresent:present,daysHalf:half,daysAbsent:absent,daysLeave:leave,daysIncomplete:incomplete,unapprovedOnLeave,
     paidLeaveUnits:roundCents(paidLeaveUnits),unpaidLeaveUnits:roundCents(unpaidLeaveUnits),paidHolidayUnits:roundCents(paidHolidayUnits),
     deductionUnits:roundCents(salaryUnit==='month'?totalDeductionUnits:deductionUnits),attendanceDeductions,
     statutoryDeductions:compliance.employeeTotal,statutory:{employee:compliance.employee,employer:compliance.employer,employerTotal:compliance.employerTotal,base:compliance.base},
-    advanceDeduction:roundCents(advanceDeduction),overtimePay,overtimeMinutes,overtimeHours:roundCents(overtimeMinutes/60),overtimeByType,
+    advanceDeduction:roundCents(advanceDeduction),scheduledAdvanceDeduction:roundCents(scheduledAdvanceDeduction),advanceRecoveryReduced,overtimePay,overtimeMinutes,overtimeHours:roundCents(overtimeMinutes/60),overtimeByType,
     grossSalary,totalDeductions,finalSalary,pendingOvertimeMinutes,
-    flagged:absent>2||incomplete>0||pendingOvertimeMinutes>0||overtimeMinutes>10*60||salaryStructureWarning
+    flagged:absent>2||incomplete>0||unapprovedOnLeave>0||pendingOvertimeMinutes>0||overtimeMinutes>10*60||salaryStructureWarning||advanceRecoveryReduced
   };
 }
-async function computeAllRows(tenantId,month){
+async function computeAllRows(tenantId,month,db=query){
   const {start,end}=monthRange(month);const today=getISTDateStr();const effectiveEnd=end>today?today:end;const effectiveDates=dateRange(start,effectiveEnd);const denominatorDates=dateRange(start,end);
   const [employeesRes,attendanceRes,leaveRes,holidayRes,rulesRes,advanceRes,otApprovalRes,approvalRes]=await Promise.all([
-    query(`SELECT e.*,s.schedule,p.monthly_ctc,p.basic_salary,p.hra,p.special_allowance,p.variable_pay,p.overtime_rate,p.pf_applicable,p.esic_applicable,p.pt_applicable,p.tds_applicable FROM employees e LEFT JOIN shifts s ON e.shift_id=s.id LEFT JOIN employee_profiles p ON p.employee_id=e.id WHERE e.tenant_id=$1 AND e.status='Active'`,[tenantId]),
-    query('SELECT * FROM daily_attendance WHERE tenant_id=$1 AND work_date >= $2 AND work_date < $3',[tenantId,start,end]),
-    query(`SELECT employee_id,start_date,end_date,days_count,status,leave_type,is_paid FROM leave_requests WHERE tenant_id=$1 AND status='Approved' AND start_date < $3 AND end_date >= $2`,[tenantId,start,end]),
-    query('SELECT holiday_date,name,paid,overtime_enabled,branch_id FROM company_holidays WHERE tenant_id=$1 AND holiday_date >= $2 AND holiday_date < $3',[tenantId,start,end]),
-    getRulesForDate(tenantId,['salary','overtime','attendance','break','compliance'],start),
-    query('SELECT * FROM salary_advances WHERE tenant_id=$1 AND status=\'Active\' AND remaining_balance>0 ORDER BY created_at ASC',[tenantId]),
-    query('SELECT employee_id,work_date,status,overtime_minutes FROM overtime_approvals WHERE tenant_id=$1 AND work_date >= $2 AND work_date < $3',[tenantId,start,end]),
-    query('SELECT employee_id,status FROM payroll_approvals WHERE tenant_id=$1 AND period_month=$2',[tenantId,month])
+    db(`SELECT e.*,s.schedule,p.monthly_ctc,p.basic_salary,p.hra,p.special_allowance,p.variable_pay,p.overtime_rate,p.pf_applicable,p.esic_applicable,p.pt_applicable,p.tds_applicable FROM employees e LEFT JOIN shifts s ON e.shift_id=s.id LEFT JOIN employee_profiles p ON p.employee_id=e.id WHERE e.tenant_id=$1 AND e.status='Active'`,[tenantId]),
+    db('SELECT * FROM daily_attendance WHERE tenant_id=$1 AND work_date >= $2 AND work_date < $3',[tenantId,start,end]),
+    db(`SELECT employee_id,start_date,end_date,days_count,status,leave_type,is_paid FROM leave_requests WHERE tenant_id=$1 AND status='Approved' AND start_date < $3 AND end_date >= $2`,[tenantId,start,end]),
+    db('SELECT holiday_date,name,paid,overtime_enabled,branch_id FROM company_holidays WHERE tenant_id=$1 AND holiday_date >= $2 AND holiday_date < $3',[tenantId,start,end]),
+    getRulesForDate(tenantId,['salary','overtime','attendance','break','compliance'],start,db),
+    db('SELECT * FROM salary_advances WHERE tenant_id=$1 AND status=\'Active\' AND remaining_balance>0 ORDER BY created_at ASC',[tenantId]),
+    db('SELECT employee_id,work_date,status,overtime_minutes FROM overtime_approvals WHERE tenant_id=$1 AND work_date >= $2 AND work_date < $3',[tenantId,start,end]),
+    db('SELECT employee_id,status,approved_net,approved_hash FROM payroll_approvals WHERE tenant_id=$1 AND period_month=$2',[tenantId,month])
   ]);
   const ruleMap=rulesRes && typeof rulesRes==='object' ? rulesRes : {};
   const merge=(key,defaults)=>({...defaults,...(ruleMap[key]?.settings||{})});
   const rules={
-    salary:merge('salary',{salaryBasis:'scheduled_days',fixedDays:26,hoursPerDay:0,halfDayDeductionUnits:0.5,unpaidLeaveDeduction:true,absenceDeduction:true,halfDayDeduction:true,missingPunchDeduction:false,finalRounding:'0.01'}),
+    salary:merge('salary',{salaryBasis:'scheduled_days',fixedDays:26,hoursPerDay:0,halfDayDeductionUnits:0.5,unpaidLeaveDeduction:true,absenceDeduction:true,halfDayDeduction:true,missingPunchDeduction:true,finalRounding:'1'}),
     overtime:merge('overtime',{enabled:true,rateMultiplier:1.5,weeklyOffMultiplier:1.5,holidayMultiplier:2,minimumMinutes:15,roundingMinutes:15,maximumMinutesPerDay:240,normalDay:true,weeklyOff:true,holiday:true,requiresApproval:false,autoApprove:true}),
     attendance:merge('attendance',{lateGraceMinutes:10,earlyLeaveGraceMinutes:10,halfDayAfterMinutes:240,absentAfterMinutes:0,missingPunchDeduction:false}),
     break:merge('break',{breakMinutes:60,multipleBreaks:true,excessBreakAction:'deduct',openBreakAction:'exception'}),
     compliance:merge('compliance',{pfEnabled:false,pfEmployeeRate:0,pfEmployerRate:0,pfBasePercent:100,esiEnabled:false,esiEmployeeRate:0,esiEmployerRate:0,esiBasePercent:100,ptEnabled:false,ptFixedAmount:0,tdsEnabled:false,tdsMode:'percent',tdsRate:0,tdsFixedAmount:0})
   };
   rules.overtime.enabled=ruleMap.overtime?ruleMap.overtime.enabled!==false:true;
-  rules.salary.missingPunchDeduction=rules.attendance.missingPunchDeduction!==false;
+  rules.salary.missingPunchDeduction=Boolean(rules.attendance.missingPunchDeduction);
   rules.month=month;
   const approvals=new Map(approvalRes.rows.map(r=>[String(r.employee_id),r.status]));const otByEmployee=new Map();
   for(const x of otApprovalRes.rows){if(!otByEmployee.has(String(x.employee_id)))otByEmployee.set(String(x.employee_id),new Map());otByEmployee.get(String(x.employee_id)).set(dateOnly(x.work_date),x)}
   const rows=employeesRes.rows.map(emp=>{
     const holidays=holidayRes.rows.filter(h=>!h.branch_id||String(h.branch_id)===String(emp.branch_id));
     const otApprovals=otByEmployee.get(String(emp.id))||new Map();
-    return{...computeRow(emp,attendanceRes.rows.filter(a=>a.employee_id===emp.id),leaveRes.rows.filter(l=>l.employee_id===emp.id),effectiveDates,denominatorDates,holidays,rules,advanceRes.rows.filter(a=>a.employee_id===emp.id),otApprovals),approvalStatus:approvals.get(String(emp.id))||'Pending'};
+    const row=computeRow(emp,attendanceRes.rows.filter(a=>a.employee_id===emp.id),leaveRes.rows.filter(l=>l.employee_id===emp.id),effectiveDates,denominatorDates,holidays,rules,advanceRes.rows.filter(a=>a.employee_id===emp.id),otApprovals);
+    const approval=approvalRes.rows.find(r=>String(r.employee_id)===String(emp.id));
+    return{...row,approvalStatus:approval?.status||'Pending',approvedNet:approval?.approved_net==null?null:Number(approval.approved_net),approvedHash:approval?.approved_hash||null};
   });
   return{rows,rules,ruleSnapshot:JSON.parse(JSON.stringify(rules))};
 }
