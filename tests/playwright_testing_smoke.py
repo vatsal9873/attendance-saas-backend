@@ -54,7 +54,7 @@ async def main():
         # Login screen renders, with no credential submission.
         try:
             response = await page.goto(BASE_URL + "/login.html", wait_until="domcontentloaded", timeout=45000)
-            await page.get_by_label("Work Email").wait_for(state="visible", timeout=15000)
+            await page.locator("#email").wait_for(state="visible", timeout=15000)
             await page.locator("#password").wait_for(state="visible", timeout=5000)
             title = await page.title()
             brand = await page.get_by_text("Salary Sathi", exact=True).count()
