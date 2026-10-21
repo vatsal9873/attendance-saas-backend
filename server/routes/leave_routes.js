@@ -43,6 +43,7 @@ function dateRange(startValue,endExclusiveValue) {
 }
 function yearRange(year) { return { start: `${year}-01-01`, end: `${Number(year) + 1}-01-01` }; }
 function cleanDate(value) { return value instanceof Date ? value.toISOString().slice(0, 10) : String(value || '').slice(0, 10); }
+function dateOnly(value) { const date=cleanDate(value); return parseDateOnly(date) ? date : ''; }
 function normalizeLegacyBalances(value) {
   if (!value) return {};
   if (typeof value === 'object') return value;
@@ -278,6 +279,7 @@ async function transitionLeave(req,status,leaveId){
       let balanceUsageIncrement=0;
       let available=0;
       let syncedUsed=0;
+      let priorUsed=0;
       let balanceRow=null;
       if(deductsBalance){
         const year=yearOf(existing.start_date);
@@ -298,7 +300,6 @@ async function transitionLeave(req,status,leaveId){
              AND l.id<>$8`,
           [req.tenantId,existing.employee_id,range.start,range.end,policy.id,policy.name,'Unpaid Leave',leaveId]
         );
-        let priorUsed=0;
         if(priorUsage.rows.length){
           const priorIds=priorUsage.rows.map(row=>row.id);
           const allocationPlaceholders=priorIds.map((_,i)=>'$'+(i+3)).join(',');
