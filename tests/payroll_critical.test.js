@@ -201,6 +201,42 @@ function row(extraEmp={},attendance=[],leaves=[],evalDates=evaluationDates,denom
  }
 
 
+{
+  const dates=denominatorDates,d='2026-09-01';
+  const attendance=presentAttendance(dates.filter(x=>x!==d));
+  attendance.push({work_date:d,status:'Present',last_out:new Date(d+'T18:20:00Z'),overtime_minutes:20});
+  const calendar=JSON.parse(JSON.stringify(baseRules));
+  calendar.salary.salaryBasis='calendar_days';calendar.salary.finalRounding='0.01';
+  const r=row({base_salary:26000},attendance,[],dates,dates,[],calendar);
+  assert.equal(r.overtimeMinutes,15);
+  assert.equal(r.overtimePay,40.63);
+  const scheduled=JSON.parse(JSON.stringify(baseRules));
+  scheduled.salary.salaryBasis='scheduled_days';scheduled.salary.finalRounding='0.01';
+  const sr=row({base_salary:26000},attendance,[],dates,dates,[],scheduled);
+  assert.equal(sr.overtimePay,46.88);
+}
+{
+  // Statutory contributions are rounded independently to whole rupees using Math.round.
+  const rules=JSON.parse(JSON.stringify(baseRules));
+  rules.salary.finalRounding='0.01';
+  rules.compliance={...rules.compliance,pfEnabled:true,pfBasePercent:100,pfEmployeeRate:12,pfEmployerRate:12};
+  const r=row({base_salary:20,salary_unit:'month',basic_salary:10.5,pf_applicable:true},[],[],[],denominatorDates,[],rules);
+  assert.equal(r.statutory.employee.pf,1);
+  assert.equal(r.statutory.employer.pf,1);
+}
+{
+  // Calendar basis remains tied to real month length (including leap February).
+  for(const month of ['2027-02','2028-02','2026-04','2026-01']){
+    const dates=monthDates(month),absenceDate=dates.find(isScheduledDate);
+    const rules=JSON.parse(JSON.stringify(baseRules));
+    rules.salary.salaryBasis='calendar_days';rules.salary.finalRounding='0.01';
+    const attendance=presentAttendance(dates.filter(d=>d!==absenceDate));
+    const r=row({base_salary:26000},attendance,[],dates,dates,[],rules);
+    assert.equal(r.dayRateDenominator,dates.length,month+' calendar denominator');
+    assert.equal(r.attendanceDeductions,Math.round((26000/dates.length+Number.EPSILON)*100)/100,month+' single-absence deduction');
+  }
+}
+
 // Payroll basis and pay-impact regressions from the audit prompt.
 {
   const dates=denominatorDates;
