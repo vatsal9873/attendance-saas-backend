@@ -72,8 +72,11 @@ function payrollRowHash(row){
 }
 function roundDown(value,step){const n=Math.max(0,Number(value)||0),s=Math.max(1,Number(step)||1);return Math.floor(n/s)*s}
 function roundMoney(value,mode){
-  const n=Math.max(0,Number(value)||0),step=Math.max(0,Number(mode)||0);return step?Math.round(n/step)*step:Math.round(n*100)/100;
+  const cents=Math.max(0,toPaise(value));
+  const stepPaise=Math.max(0,Math.round((Number(mode)||0)*100));
+  return fromPaise(stepPaise?Math.round(cents/stepPaise)*stepPaise:cents);
 }
+function roundSignedCents(value){const n=Number(value);return Number.isFinite(n)?Math.round((n+Math.sign(n||1)*Number.EPSILON)*100)/100:0;}
 function attendanceMinutes(a,fallbackMinutes,breakMinutes){
   for(const key of ['effective_minutes','effectiveMinutes','worked_minutes','work_minutes']){const parsed=nullableAmount(a?.[key]);if(parsed!==null)return parsed;}
   const first=a?.first_in??a?.firstIn,last=a?.last_out??a?.lastOut;
@@ -313,10 +316,10 @@ function computeRow(emp,attendance,leaves,evaluationDates,denominatorDates,holid
   const advanceRecoveryReduced=toPaise(advanceDeduction)<toPaise(scheduledAdvanceDeduction);
   const totalDeductions=fromPaise(toPaise(attendanceDeductions)+toPaise(compliance.employeeTotal)+toPaise(advanceDeduction));
   const finalSalary=roundMoney(fromPaise(Math.max(0,toPaise(grossSalary)-toPaise(totalDeductions))),rules.salary.finalRounding);
-  const employerCost=roundCents(payableBaseEarnings+overtimePay+compliance.employerTotal);
+  const employerCost=addMoney(payableBaseEarnings,overtimePay,compliance.employerTotal);
   let ctcDifference=null;
   if(salaryUnit==='month'&&plan.monthlyCtc!==null&&!plan.ctcIncomplete){
-    ctcDifference=roundCents(plan.monthlyCtc-(plan.regularRate+fullCompliance.employerTotal));
+    ctcDifference=roundSignedCents(plan.monthlyCtc-addMoney(plan.regularRate,fullCompliance.employerTotal));
     if(Math.abs(ctcDifference)>Math.max(1,plan.monthlyCtc*0.01)&&!plan.warningMessage){
       plan.warningMessage='Monthly CTC does not reconcile with configured salary components plus employer statutory contributions. Review the breakdown; CTC is not added to earnings.';
     }
