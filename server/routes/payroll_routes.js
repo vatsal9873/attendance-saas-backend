@@ -458,9 +458,9 @@ router.put('/approve',requireRoles('owner','admin'),async(req,res)=>{
       const approvedNet=status==='Ready'?row.finalSalary:null;
       const approvedHash=status==='Ready'?payrollRowHash(row):null;
       await client.query(
-        \`INSERT INTO payroll_approvals(tenant_id,employee_id,period_month,status,approved_net,approved_hash,updated_at)
+        `INSERT INTO payroll_approvals(tenant_id,employee_id,period_month,status,approved_net,approved_hash,updated_at)
          VALUES($1,$2,$3,$4,$5,$6,NOW())
-         ON CONFLICT(tenant_id,employee_id,period_month) DO UPDATE SET status=$4,approved_net=$5,approved_hash=$6,updated_at=NOW()\`,
+         ON CONFLICT(tenant_id,employee_id,period_month) DO UPDATE SET status=$4,approved_net=$5,approved_hash=$6,updated_at=NOW()`,
         [req.tenantId,id,month,status,approvedNet,approvedHash]
       );
     }
@@ -512,16 +512,16 @@ router.post('/run',requireRoles('owner','admin'),async(req,res)=>{
     const total=fromPaise(ready.reduce((sum,row)=>sum+toPaise(row.finalSalary),0));
     const checksAcknowledgement={acknowledged:req.body?.acknowledgeWarnings===true,warnings:checks.warnings};
     const summary={rows:ready,ruleSnapshot:data.ruleSnapshot,pendingEmployees,checksAcknowledgement,changedSinceApproval:changedSinceApproval.map(row=>({employeeId:row.employeeId,employeeName:row.employeeName,approvedNet:row.approvedNet,currentNet:row.finalSalary}))};
-    const result=await txQuery(\`INSERT INTO payroll_runs(tenant_id,period_month,total_payout,status,summary,finalized_at) VALUES($1,$2,$3,'Finalized',$4,NOW())
-      ON CONFLICT(tenant_id,period_month) DO UPDATE SET total_payout=$3,summary=$4,status='Finalized',finalized_at=NOW() RETURNING *\`,[req.tenantId,month,total,JSON.stringify(summary)]);
+    const result=await txQuery(`INSERT INTO payroll_runs(tenant_id,period_month,total_payout,status,summary,finalized_at) VALUES($1,$2,$3,'Finalized',$4,NOW())
+      ON CONFLICT(tenant_id,period_month) DO UPDATE SET total_payout=$3,summary=$4,status='Finalized',finalized_at=NOW() RETURNING *`,[req.tenantId,month,total,JSON.stringify(summary)]);
     // Only recover advance money actually included in the employee's net deduction.
     for(const row of ready){
       let recoveryRemaining=Math.max(0,toPaise(row.advanceDeduction||0));
       if(!recoveryRemaining)continue;
       const advances=await txQuery(
-        \`SELECT id,remaining_balance,monthly_deduction FROM salary_advances
+        `SELECT id,remaining_balance,monthly_deduction FROM salary_advances
          WHERE tenant_id=$1 AND employee_id=$2 AND status='Active' AND remaining_balance>0 AND start_month <= $3
-         ORDER BY created_at ASC,id ASC FOR UPDATE\`,
+         ORDER BY created_at ASC,id ASC FOR UPDATE`,
         [req.tenantId,row.employeeId,month]
       );
       for(const advance of advances.rows){
@@ -530,7 +530,7 @@ router.post('/run',requireRoles('owner','admin'),async(req,res)=>{
         const applied=Math.min(scheduled,recoveryRemaining);
         if(applied<=0)continue;
         await txQuery(
-          \`UPDATE salary_advances SET remaining_balance=GREATEST(0,remaining_balance-$1::numeric),updated_at=NOW(),status=CASE WHEN remaining_balance-$1::numeric<=0 THEN 'Closed' ELSE status END WHERE id=$2 AND tenant_id=$3\`,
+          `UPDATE salary_advances SET remaining_balance=GREATEST(0,remaining_balance-$1::numeric),updated_at=NOW(),status=CASE WHEN remaining_balance-$1::numeric<=0 THEN 'Closed' ELSE status END WHERE id=$2 AND tenant_id=$3`,
           [fromPaise(applied),advance.id,req.tenantId]
         );
         recoveryRemaining-=applied;
