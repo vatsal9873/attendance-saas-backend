@@ -321,46 +321,131 @@ async function transitionLeave(req,status,leaveId){
       }
 
       const allocations=[];
+      let allocationsPersisted=false;
       let remainingPaidBalance=available;
-      for(const workDate of leaveDates){
-        let isPaid=configuredPaid;
-        if(configuredPaid&&deductsBalance){
-          isPaid=remainingPaidBalance>=1;
-          if(isPaid){remainingPaidBalance-=1;balanceUsageIncrement+=1;}
+      if(configuredPaid&&deductsBalance&&balanceRow){
+        // Reallocate the full policy/year by date, not approval order. This ensures an older leave
+        // request approved later takes paid balance priority over later-dated approvals.
+        const priorRowsRes=await client.query(
+          "SELECT id,start_date,end_date,days_count,is_paid,leave_type,leave_policy_id FROM leave_requests WHERE tenant_id=$1 AND employee_id=$2 AND status='Approved' AND start_date >= $3::date AND start_date < $4::date AND (leave_policy_id=$5 OR (leave_policy_id IS NULL AND (leave_type=$6 OR leave_type=$7))) AND id<>$8",
+          [req.tenantId,existing.employee_id,range.start,range.end,policy.id,policy.name,'Unpaid Leave',leaveId]
+        );
+        const priorRows=priorRowsRes.rows;
+        const priorIds=priorRows.map(row=>row.id);
+        let previousAllocationRows=[];
+        if(priorIds.length){
+          const placeholders=priorIds.map((_,i)=>'$'+(i+3)).join(',');
+          const found=await client.query(
+            "SELECT leave_request_id,work_date,units,is_paid FROM leave_day_allocations WHERE tenant_id=$1 AND employee_id=$2 AND leave_request_id IN ("+placeholders+")",
+            [req.tenantId,existing.employee_id,...priorIds]
+          );
+          previousAllocationRows=found.rows;
         }
-        allocations.push({workDate,isPaid,units:1});
-      }
-      const paidUnits=allocations.filter(x=>x.isPaid).reduce((sum,x)=>sum+x.units,0);
-      if(deductsBalance&&!configuredPaid)balanceUsageIncrement=Math.min(leaveDates.length,Math.floor(available));
-      const allPaid=allocations.length>0&&allocations.every(x=>x.isPaid);
-      requestIsPaid=allPaid;
-      if(deductsBalance){
-        if(configuredPaid)balanceUsageIncrement=paidUnits;
-        balanceAfter=Math.max(0,available-balanceUsageIncrement);
-        await client.query('UPDATE leave_balances SET used_days=$1,updated_at=NOW() WHERE id=$2',[syncedUsed+balanceUsageIncrement,balanceRow.id]);
+        const previousAllocations=new Map();
+        for(const item of previousAllocationRows){
+          previousAllocations.set(String(item.leave_request_id)+'|'+dateOnly(item.work_date),item);
+        }
+        const currentRequest={id:leaveId,start_date:startValue,end_date:endValue,days_count:leaveDates.length,is_paid:existing.is_paid,leave_type:existing.leave_type,leave_policy_id:policy.id};
+        const allRequests=[...priorRows,currentRequest];
+        const entries=[];
+        for(const request of allRequests){
+          const dates=dateRange(dateOnly(request.start_date),nextDate(dateOnly(request.end_date)));
+          for(const workDate of dates)entries.push({requestId:String(request.id),request,workDate,units:1,isCurrent:String(request.id)===String(leaveId)});
+        }
+        entries.sort((a,b)=>a.workDate.localeCompare(b.workDate)||a.requestId.localeCompare(b.requestId));
+        const balanceLimit=Math.max(0,number(balanceRow.allocated_days)+number(balanceRow.adjustment_days));
+        const untrackedUsed=Math.max(0,syncedUsed-priorUsed);
+        remainingPaidBalance=Math.max(0,balanceLimit-untrackedUsed);
+        let newTotalPaidUnits=0;
+        for(const entry of entries){
+          entry.isPaid=remainingPaidBalance>=entry.units;
+          if(entry.isPaid){remainingPaidBalance-=entry.units;newTotalPaidUnits+=entry.units;}
+        }
+        // If reallocation changes the paid status of any older leave date in a finalized period,
+        // reject it instead of silently changing historical pay.
+        for(const entry of entries.filter(item=>!item.isCurrent)){
+          const key=entry.requestId+'|'+entry.workDate;
+          const old=previousAllocations.get(key);
+          const oldPaid=old?Boolean(old.is_paid):(entry.request.is_paid===null||entry.request.is_paid===undefined?true:Boolean(entry.request.is_paid));
+          if(oldPaid!==entry.isPaid)await assertPayrollMonthUnlocked(req.tenantId,entry.workDate,client.query.bind(client));
+        }
+        const paidByRequest=new Map();
+        for(const entry of entries){
+          const key=entry.requestId;
+          if(!paidByRequest.has(key))paidByRequest.set(key,[]);
+          paidByRequest.get(key).push(entry);
+          await client.query(
+            "INSERT INTO leave_day_allocations(tenant_id,leave_request_id,employee_id,policy_id,work_date,units,is_paid) VALUES($1,$2,$3,$4,$5::date,$6,$7) ON CONFLICT(tenant_id,leave_request_id,work_date) DO UPDATE SET policy_id=EXCLUDED.policy_id,units=EXCLUDED.units,is_paid=EXCLUDED.is_paid",
+            [req.tenantId,entry.requestId,existing.employee_id,entry.request.leave_policy_id||policy.id,entry.workDate,entry.units,entry.isPaid]
+          );
+        }
+        for(const prior of priorRows){
+          const requestEntries=paidByRequest.get(String(prior.id))||[];
+          const fullyPaid=requestEntries.length>0&&requestEntries.every(item=>item.isPaid);
+          if(Boolean(prior.is_paid)!==fullyPaid||prior.is_paid===null||prior.is_paid===undefined){
+            await client.query("UPDATE leave_requests SET is_paid=$1 WHERE id=$2 AND tenant_id=$3 AND status='Approved'",[fullyPaid,prior.id,req.tenantId]);
+          }
+        }
+        const currentAllocations=paidByRequest.get(String(leaveId))||[];
+        for(const entry of currentAllocations)allocations.push({workDate:entry.workDate,isPaid:entry.isPaid,units:entry.units});
+        const allPaid=allocations.length>0&&allocations.every(item=>item.isPaid);
+        requestIsPaid=allPaid;
+        const balanceUsageIncrement=newTotalPaidUnits-priorUsed;
+        balanceBefore=Math.max(0,balanceLimit-untrackedUsed-priorUsed);
+        balanceAfter=Math.max(0,balanceLimit-untrackedUsed-newTotalPaidUnits);
+        await client.query("UPDATE leave_balances SET used_days=$1,updated_at=NOW() WHERE id=$2",[untrackedUsed+newTotalPaidUnits,balanceRow.id]);
         const legacyKey=LEGACY_BALANCE_KEYS[policy.name];
-        if(legacyKey&&balanceUsageIncrement>0){
+        if(legacyKey&&balanceUsageIncrement!==0){
           const legacyRes=await client.query('SELECT leave_balances FROM employees WHERE id=$1 AND tenant_id=$2 FOR UPDATE',[existing.employee_id,req.tenantId]);
           if(legacyRes.rows.length){
             const legacy=normalizeLegacyBalances(legacyRes.rows[0].leave_balances);
             const item=legacy[legacyKey]&&typeof legacy[legacyKey]==='object'?legacy[legacyKey]:{total:number(policy.annualAllowance),used:0};
-            item.used=number(item.used)+balanceUsageIncrement;
+            item.used=Math.max(0,number(item.used)+balanceUsageIncrement);
             if(item.total===undefined)item.total=number(policy.annualAllowance);
             legacy[legacyKey]=item;
             await client.query('UPDATE employees SET leave_balances=$1,updated_at=NOW() WHERE id=$2 AND tenant_id=$3',[JSON.stringify(legacy),existing.employee_id,req.tenantId]);
           }
         }
+        allocationsPersisted=true;
+      }else{
+        for(const workDate of leaveDates){
+          let isPaid=configuredPaid;
+          if(configuredPaid&&deductsBalance){
+            isPaid=remainingPaidBalance>=1;
+            if(isPaid){remainingPaidBalance-=1;balanceUsageIncrement+=1;}
+          }
+          allocations.push({workDate,isPaid,units:1});
+        }
+        const paidUnits=allocations.filter(item=>item.isPaid).reduce((sum,item)=>sum+item.units,0);
+        if(deductsBalance&&!configuredPaid)balanceUsageIncrement=Math.min(leaveDates.length,Math.floor(available));
+        requestIsPaid=allocations.length>0&&allocations.every(item=>item.isPaid);
+        if(deductsBalance){
+          if(configuredPaid)balanceUsageIncrement=paidUnits;
+          balanceAfter=Math.max(0,available-balanceUsageIncrement);
+          await client.query('UPDATE leave_balances SET used_days=$1,updated_at=NOW() WHERE id=$2',[syncedUsed+balanceUsageIncrement,balanceRow.id]);
+          const legacyKey=LEGACY_BALANCE_KEYS[policy.name];
+          if(legacyKey&&balanceUsageIncrement>0){
+            const legacyRes=await client.query('SELECT leave_balances FROM employees WHERE id=$1 AND tenant_id=$2 FOR UPDATE',[existing.employee_id,req.tenantId]);
+            if(legacyRes.rows.length){
+              const legacy=normalizeLegacyBalances(legacyRes.rows[0].leave_balances);
+              const item=legacy[legacyKey]&&typeof legacy[legacyKey]==='object'?legacy[legacyKey]:{total:number(policy.annualAllowance),used:0};
+              item.used=number(item.used)+balanceUsageIncrement;
+              if(item.total===undefined)item.total=number(policy.annualAllowance);
+              legacy[legacyKey]=item;
+              await client.query('UPDATE employees SET leave_balances=$1,updated_at=NOW() WHERE id=$2 AND tenant_id=$3',[JSON.stringify(legacy),existing.employee_id,req.tenantId]);
+            }
+          }
+        }
       }
-      // Allocation rows are authoritative for mixed paid/unpaid requests. Request-level is_paid
+      // Allocation rows are authoritative for mixed paid/unpaid requests; request-level is_paid
       // remains true only when every day is paid, for compatibility with older readers.
-      for(const allocation of allocations){
-        await client.query(
-          `INSERT INTO leave_day_allocations(tenant_id,leave_request_id,employee_id,policy_id,work_date,units,is_paid)
-           VALUES($1,$2,$3,$4,$5::date,$6,$7)
-           ON CONFLICT(tenant_id,leave_request_id,work_date) DO UPDATE SET
-             policy_id=EXCLUDED.policy_id,units=EXCLUDED.units,is_paid=EXCLUDED.is_paid`,
-          [req.tenantId,leaveId,existing.employee_id,policy?.id||existing.leave_policy_id||null,allocation.workDate,allocation.units,allocation.isPaid]
-        );
+      if(!allocationsPersisted){
+        for(const allocation of allocations){
+          await client.query(
+            "INSERT INTO leave_day_allocations(tenant_id,leave_request_id,employee_id,policy_id,work_date,units,is_paid) VALUES($1,$2,$3,$4,$5::date,$6,$7) ON CONFLICT(tenant_id,leave_request_id,work_date) DO UPDATE SET policy_id=EXCLUDED.policy_id,units=EXCLUDED.units,is_paid=EXCLUDED.is_paid",
+            [req.tenantId,leaveId,existing.employee_id,policy?.id||existing.leave_policy_id||null,allocation.workDate,allocation.units,allocation.isPaid]
+          );
+        }
       }
       await assertPayrollRangeUnlocked(req.tenantId,startValue,endValue,client.query.bind(client));
       for(const dateStr of leaveDates){
