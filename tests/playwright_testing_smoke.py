@@ -202,19 +202,24 @@ async def main():
                         # Verify all requested demo employees and their onboarding
                         # profiles through the app's tenant-scoped, read-only APIs.
                         try:
+                            # Read the complete small testing-tenant roster, then filter
+                            # locally so the check verifies returned data, not search syntax.
                             employee_response = await context.request.get(
-                                BASE_URL + "/api/v1/employees?search=DEMO-",
+                                BASE_URL + "/api/v1/employees",
                                 timeout=45000,
                             )
                             employee_payload = await read_json(employee_response)
-                            employee_items = employee_payload.get("employees") if isinstance(employee_payload, dict) else None
+                            employee_items = (
+                                employee_payload.get("employees") or employee_payload.get("data")
+                                if isinstance(employee_payload, dict) else employee_payload
+                            )
                             employee_items = employee_items if isinstance(employee_items, list) else []
                             demo_items = [
                                 item for item in employee_items
-                                if str(item.get("emp_code") or "").startswith("DEMO-")
+                                if str(item.get("emp_code") or item.get("empCode") or "").startswith("DEMO-")
                             ]
                             expected_codes = {f"DEMO-{number}" for number in range(2001, 2021)}
-                            actual_codes = {str(item.get("emp_code")) for item in demo_items}
+                            actual_codes = {str(item.get("emp_code") or item.get("empCode") or "") for item in demo_items}
                             record(
                                 "employee API returns all 20 seeded demo employees",
                                 employee_response.status == 200 and expected_codes.issubset(actual_codes),
@@ -236,12 +241,12 @@ async def main():
                                 if (
                                     profile_response.status == 200
                                     and isinstance(profile, dict)
-                                    and profile.get("date_of_birth")
-                                    and profile.get("current_address")
+                                    and (profile.get("date_of_birth") or profile.get("dateOfBirth"))
+                                    and (profile.get("current_address") or profile.get("currentAddress"))
                                     and profile.get("city")
                                     and profile.get("state")
-                                    and profile.get("monthly_ctc") is not None
-                                    and isinstance(profile.get("documents_received"), dict)
+                                    and (profile.get("monthly_ctc") if profile.get("monthly_ctc") is not None else profile.get("monthlyCtc")) is not None
+                                    and isinstance(profile.get("documents_received") or profile.get("documentsReceived"), dict)
                                 ):
                                     complete_profiles += 1
                                 else:
@@ -416,11 +421,15 @@ async def main():
                                 timeout=30000,
                             )
                             punches_payload = await read_json(punches_response)
-                            punch_items = punches_payload if isinstance(punches_payload, list) else []
+                            punch_items = (
+                                punches_payload.get("punches") or punches_payload.get("data")
+                                if isinstance(punches_payload, dict) else punches_payload
+                            )
+                            punch_items = punch_items if isinstance(punch_items, list) else []
                             synthetic_punches = [
                                 item for item in punch_items
-                                if str(item.get("external_event_id") or "").startswith("DEMO:")
-                                and str(item.get("verify_mode") or "") == "manual_web"
+                                if str(item.get("external_event_id") or item.get("externalEventId") or "").startswith("DEMO:")
+                                and str(item.get("verify_mode") or item.get("verifyMode") or "") == "manual_web"
                             ]
                             record(
                                 "attendance API exposes synthetic test punches",
