@@ -122,7 +122,7 @@ Other currently known limitations:
 - Payroll selects Active employees only; exit settlement is absent.
 - Current salary profile and current shift are used; history is absent.
 - Leave request API is whole-day only.
-- Leave approval allocates days chronologically inside the request, but globally reassigning previously approved leave allocations when an older request is approved later still needs testing/design.
+- Leave approval re-evaluates approved requests for the same employee, policy and leave year in chronological date order, reassigns paid/unpaid allocations and synchronizes balance/request summaries transactionally. Regression coverage proves older dates win even when approved after newer leave. Half-day leave remains unsupported end-to-end.
 - A stale row after a finalized run cannot be added through a second run today; this is covered by Phase 3 supplementary payroll design.
 - Configurable statutory arithmetic is not a complete Indian statutory/legal payroll engine.
 - Rule versions are selected by the first day of the month; a mid-month effective date applies from the next payroll month.
@@ -134,5 +134,5 @@ Other currently known limitations:
 - Changes grouped by phase with commits and regression tests.
 - Pay-impact table with before/after amounts.
 - Additive migration list and rollback notes.
-- Actual payroll test, full-suite and CI results with workflow/job links and real failure details.
+- Last code verification before this docs update: commit 89bc9775c8b98ae3931c40818be3194c3b66f740 passed [CI Regression](https://github.com/vatsal9873/attendance-saas-backend/actions/runs/39686068315) and [Payroll Critical Verification](https://github.com/vatsal9873/attendance-saas-backend/actions/runs/39686068327). Re-run for the final PR head after docs or code updates.
 - Honest remaining risks and Phase 3 proposed migration/API shapes for confirmation.
