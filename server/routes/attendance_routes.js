@@ -53,7 +53,7 @@ router.get('/', async (req, res) => {
   if (filter === 'issues') { params.push(getISTDateStr()); conditions.push(`(a.status = 'Absent' OR (a.status IN ('Present','Late','Half Day') AND a.last_out IS NULL AND a.work_date < $${params.length}))`); }
 
   try {
-    const result = await query(`SELECT a.*, e.name AS employee_name, e.emp_code, e.department, COALESCE(oa.status,'Pending') AS overtime_approval_status FROM daily_attendance a JOIN employees e ON e.id = a.employee_id LEFT JOIN overtime_approvals oa ON oa.tenant_id=a.tenant_id AND oa.employee_id=a.employee_id AND oa.work_date=a.work_date WHERE ${conditions.join(' AND ')} ORDER BY a.work_date DESC LIMIT 500`, params);
+    const result = await query(`SELECT a.*, e.name AS employee_name, e.emp_code, e.department, COALESCE(oa.status,'Pending') AS overtime_approval_status FROM daily_attendance a JOIN employees e ON e.id = a.employee_id LEFT JOIN overtime_approvals oa ON oa.tenant_id=a.tenant_id AND oa.employee_id=a.employee_id AND oa.work_date=a.work_date WHERE ${conditions.join(' AND ')} AND (e.date_joined IS NULL OR e.date_joined <= a.work_date) ORDER BY a.work_date DESC LIMIT 500`, params);
     const attendance = result.rows.map(r => ({ ...r, first_in: formatISTTime(r.first_in), last_out: formatISTTime(r.last_out), date: r.work_date instanceof Date ? r.work_date.toISOString().slice(0, 10) : String(r.work_date).slice(0, 10), employee: { name: r.employee_name, empCode: r.emp_code, department: r.department } }));
     res.json({ attendance, total: attendance.length });
   } catch (err) { console.error('[List Attendance Error]', err); res.status(500).json({ error: 'Failed to fetch attendance.' }); }
