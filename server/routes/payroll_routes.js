@@ -506,7 +506,8 @@ router.post('/run',requireRoles('owner','admin'),async(req,res)=>{
       if(changedSinceApproval.length){
         await client.query('COMMIT');
         await audit({tenantId:req.tenantId,userId:req.user.id,action:'payroll.approval.stale',entityType:'payroll',metadata:{month,changedSinceApproval:changedSinceApproval.map(row=>({employeeId:row.employeeId,employeeName:row.employeeName,approvedNet:row.approvedNet,currentNet:row.finalSalary})),reason:'Payroll changed after approval; rows returned to Pending.'},ipAddress:req.ip});
-        return res.status(409).json({error:'Payroll changed after approval. The affected rows were returned to Pending; review and approve them again.',changedSinceApproval:changedSinceApproval.map(row=>({employeeId:row.employeeId,employeeName:row.employeeName,approvedNet:row.approvedNet,currentNet:row.finalSalary})),paidCount:0});
+        const changedDetails=changedSinceApproval.map(row=>row.employeeName+' (approved ₹'+Number(row.approvedNet||0).toFixed(2)+', current ₹'+Number(row.finalSalary||0).toFixed(2)+')').join('; ');
+        return res.status(409).json({error:'Payroll changed after approval for '+changedDetails+'. The affected rows were returned to Pending; review and approve them again.',changedSinceApproval:changedSinceApproval.map(row=>({employeeId:row.employeeId,employeeName:row.employeeName,approvedNet:row.approvedNet,currentNet:row.finalSalary})),paidCount:0});
       }
       await client.query('ROLLBACK');
       return res.status(400).json({error:'No payroll rows are marked Ready. Review and approve at least one employee first.'});
