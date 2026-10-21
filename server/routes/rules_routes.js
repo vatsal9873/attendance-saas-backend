@@ -41,7 +41,7 @@ const RULES=[
  ]},
 ];
 const defaults={
- attendance:{lateGraceMinutes:10,earlyLeaveGraceMinutes:10,halfDayAfterMinutes:240,absentAfterMinutes:0,missingPunchAction:'exception',missingPunchDeduction:false,correctionRequireReason:true,effectiveFrom:new Date().toISOString().slice(0,10)},
+ attendance:{lateGraceMinutes:10,earlyLeaveGraceMinutes:10,halfDayAfterMinutes:240,absentAfterMinutes:0,missingPunchAction:'exception',missingPunchDeduction:true,correctionRequireReason:true,effectiveFrom:new Date().toISOString().slice(0,10)},
  overtime:{enabled:true,rateMultiplier:1.5,weeklyOffMultiplier:1.5,holidayMultiplier:2,minimumMinutes:15,roundingMinutes:15,maximumMinutesPerDay:240,normalDay:true,weeklyOff:true,holiday:true,requiresApproval:false,autoApprove:true,effectiveFrom:new Date().toISOString().slice(0,10)},
  salary:{salaryBasis:'scheduled_days',fixedDays:26,hoursPerDay:0,halfDayDeductionUnits:0.5,unpaidLeaveDeduction:true,absenceDeduction:true,halfDayDeduction:true,finalRounding:'1',effectiveFrom:new Date().toISOString().slice(0,10)},
  break:{breakMinutes:60,multipleBreaks:true,excessBreakAction:'deduct',openBreakAction:'exception',correctionRequireReason:true,effectiveFrom:new Date().toISOString().slice(0,10)},
