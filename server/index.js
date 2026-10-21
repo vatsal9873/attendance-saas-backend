@@ -44,6 +44,7 @@ app.get('/', (req, res) => res.redirect(302, '/login.html'));
 
 app.use(express.static(path.join(__dirname, '..', 'public')));
 app.use('/api/v1', (req, res, next) => { const originalJson = res.json.bind(res); res.json = body => originalJson(camelizeKeys(body)); next(); });
+app.use('/api/v1/search', require('./routes/search_routes'));
 
 app.use('/api/v1/auth', require('./routes/auth_routes'));
 app.use('/api/v1/saas', require('./routes/saas_routes'));
