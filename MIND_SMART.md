@@ -29,6 +29,7 @@ The baseline inspected before changes had successful runs for CI Regression and 
 ## 3. Payroll source map — read this first for salary changes
 
 - Detailed source-of-truth guide: PAYROLL_ENGINE.md
+- Phase 3 migration/API proposals (design-only): PAYROLL_PHASE3_DESIGN.md
 - Frontend: public/payroll.html
 - Calculation/API backend: server/routes/payroll_routes.js
 - Rules UI/API: public/rules.html and server/routes/rules_routes.js
@@ -106,6 +107,8 @@ Required change workflow:
 - Migrations must be additive/idempotent; rollback by reverting app code and leaving compatible additive schema in place, not by dropping data.
 
 ## 8. Known gaps and Phase 3 designs — do not implement without confirmation
+
+Detailed proposed migration and API shapes are recorded in PAYROLL_PHASE3_DESIGN.md. It is a proposal, not implemented behavior.
 
 The audit prompt requests design first for these features. Keep them design-only until separately approved:
 1. Supplementary payroll runs for employees left Pending after a period run, with a run_no and uniqueness preventing double payment per employee/period.
