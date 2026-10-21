@@ -1,0 +1,41 @@
+name: Playwright Testing Deployment Smoke
+
+on:
+  push:
+    branches:
+      - main
+      - test/playwright-payroll-smoke-20261022
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  playwright-smoke:
+    name: Read-only browser smoke tests (testing site)
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PLAYWRIGHT_BASE_URL: https://attendance-saas-backend-c7sb.onrender.com
+      PLAYWRIGHT_TEST_MONTH: "2026-10"
+    steps:
+      - name: Check out testing repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install Playwright
+        run: python -m pip install --upgrade pip playwright
+
+      - name: Install Chromium and browser dependencies
+        run: python -m playwright install --with-deps chromium
+
+      - name: Test deployed testing website
+        run: python tests/playwright_testing_smoke.py
