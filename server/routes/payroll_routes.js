@@ -54,6 +54,22 @@ function payDayDenominator(basis,fixedDays,monthDates,scheduledDates){
 function toPaise(value){const n=Number(value);return Number.isFinite(n)?Math.round(n*100):0}
 function fromPaise(value){return Number(value||0)/100}
 function addMoney(...values){return fromPaise(values.reduce((sum,value)=>sum+toPaise(value),0))}
+function payrollRowHash(row){
+  const payload={
+    salaryUnit:row.salaryUnit,salaryBasis:row.salaryBasis,dayRateDenominator:row.dayRateDenominator,
+    regularRate:row.regularRate,regularEarnings:row.regularEarnings,payableBaseEarnings:row.payableBaseEarnings,
+    payableDays:row.payableDays,payableHours:row.payableHours,scheduledDays:row.scheduledDays,
+    daysPresent:row.daysPresent,daysHalf:row.daysHalf,daysAbsent:row.daysAbsent,daysLeave:row.daysLeave,
+    daysIncomplete:row.daysIncomplete,unapprovedOnLeave:row.unapprovedOnLeave,deductionUnits:row.deductionUnits,
+    attendanceDeductions:row.attendanceDeductions,statutoryDeductions:row.statutoryDeductions,
+    statutory:row.statutory,advanceDeduction:row.advanceDeduction,scheduledAdvanceDeduction:row.scheduledAdvanceDeduction,
+    overtimePay:row.overtimePay,overtimeMinutes:row.overtimeMinutes,overtimeByType:row.overtimeByType,
+    grossSalary:row.grossSalary,totalDeductions:row.totalDeductions,finalSalary:row.finalSalary,
+    salaryComponents:row.salaryComponents,monthlyCtc:row.monthlyCtc,salaryStructureMode:row.salaryStructureMode,
+    salaryStructureWarning:row.salaryStructureWarning
+  };
+  return crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+}
 function roundDown(value,step){const n=Math.max(0,Number(value)||0),s=Math.max(1,Number(step)||1);return Math.floor(n/s)*s}
 function roundMoney(value,mode){
   const n=Math.max(0,Number(value)||0),step=Math.max(0,Number(mode)||0);return step?Math.round(n/step)*step:Math.round(n*100)/100;
@@ -289,7 +305,7 @@ function computeRow(emp,attendance,leaves,evaluationDates,denominatorDates,holid
   const grossSalary=addMoney(Math.max(0,regularEarnings),overtimePay);
   const fullBasic=nullableAmount(emp.basic_salary);
   const statutoryBase=fullBasic===null?plan.baseSalary:fullBasic;
-  const complianceBase=salaryUnit==='month'?Math.max(0,statutoryBase-(statutoryBase/calendarDays)*totalDeductionUnits):Math.max(0,regularEarnings);
+  const complianceBase=salaryUnit==='month'?Math.max(0,statutoryBase-(statutoryBase/dayDenominator)*totalDeductionUnits):Math.max(0,regularEarnings);
   const compliance=complianceFor(emp,grossSalary,rules.compliance,complianceBase,addMoney(payableBaseEarnings,overtimePay));
   const fullCompliance=complianceFor(emp,regularEarnings,rules.compliance,salaryUnit==='month'?statutoryBase:regularEarnings);
   const netBeforeAdvancePaise=Math.max(0,toPaise(grossSalary)-toPaise(attendanceDeductions)-toPaise(compliance.employeeTotal));
@@ -363,6 +379,39 @@ async function computeAllRows(tenantId,month,db=query){
   });
   return{rows,rules,ruleSnapshot:JSON.parse(JSON.stringify(rules))};
 }
+
+ 
+async function collectPayrollChecks(tenantId,month,db=query,computedData=null){
+  const {start,end}=monthRange(month);
+  const data=computedData||await computeAllRows(tenantId,month,db);
+  const [incompleteRes,correctionRes,pendingLeaveRes,otRes]=await Promise.all([
+    db(`SELECT employee_id,work_date,status,first_in,last_out FROM daily_attendance WHERE tenant_id=$1 AND work_date >= $2 AND work_date < $3 AND (status='Incomplete / Missing Punch' OR (status IN ('Present','Late','Early Leave','Late + Early Leave','Half Day') AND last_out IS NULL)) ORDER BY work_date,employee_id`,[tenantId,start,end]),
+    db('SELECT employee_id,work_date,correction_reason,proposed_out FROM daily_attendance WHERE tenant_id=$1 AND correction_requested=TRUE AND work_date >= $2 AND work_date < $3 ORDER BY work_date,employee_id',[tenantId,start,end]),
+    db(`SELECT id,employee_id,leave_type,start_date,end_date,days_count FROM leave_requests WHERE tenant_id=$1 AND status='Pending' AND start_date < $3::date AND end_date >= $2::date ORDER BY start_date,employee_id`,[tenantId,start,end]),
+    data.rules.overtime.requiresApproval&&!data.rules.overtime.autoApprove
+      ?db(`SELECT employee_id,work_date,overtime_minutes,status FROM overtime_approvals WHERE tenant_id=$1 AND work_date >= $2 AND work_date < $3 AND status<>'Approved' AND overtime_minutes>0 ORDER BY work_date,employee_id`,[tenantId,start,end])
+      :Promise.resolve({rows:[]})
+  ]);
+  const hardBlocks=[],warnings=[];
+  for(const row of data.rows){
+    if(row.invalidSalaryUnit)hardBlocks.push({type:'invalid_salary_unit',employeeId:row.employeeId,employeeName:row.employeeName,message:'Salary unit is invalid. Set it to month, day or hour.'});
+    if(!(Number(row.regularRate)>0))hardBlocks.push({type:'missing_salary',employeeId:row.employeeId,employeeName:row.employeeName,message:'Salary is missing or zero. Configure a positive salary before finalization.'});
+    if(row.salaryStructureWarning)warnings.push({type:'salary_structure',employeeId:row.employeeId,employeeName:row.employeeName,message:row.salaryStructureMessage||'Review salary structure.'});
+    if(row.unapprovedOnLeave>0)warnings.push({type:'unapproved_on_leave',employeeId:row.employeeId,employeeName:row.employeeName,count:row.unapprovedOnLeave,message:'Attendance is marked On Leave without an approved leave request. Payroll applies the normal absence policy.'});
+    if(row.flagged&&!row.salaryStructureWarning&&row.unapprovedOnLeave===0)warnings.push({type:'flagged_payroll_row',employeeId:row.employeeId,employeeName:row.employeeName,message:'This payroll row has attendance or overtime exceptions that should be reviewed.'});
+  }
+  incompleteRes.rows.forEach(r=>warnings.push({type:'incomplete_punch',employeeId:r.employee_id,date:dateOnly(r.work_date),status:r.status,message:'Incomplete punch requires review.'}));
+  correctionRes.rows.forEach(r=>warnings.push({type:'pending_attendance_correction',employeeId:r.employee_id,date:dateOnly(r.work_date),message:'Attendance correction is awaiting review.'}));
+  pendingLeaveRes.rows.forEach(r=>warnings.push({type:'pending_leave',leaveRequestId:r.id,employeeId:r.employee_id,startDate:dateOnly(r.start_date),endDate:dateOnly(r.end_date),message:'A leave request overlapping this pay period is awaiting review.'}));
+  otRes.rows.forEach(r=>warnings.push({type:'pending_overtime_approval',employeeId:r.employee_id,date:dateOnly(r.work_date),minutes:Number(r.overtime_minutes||0),message:'Overtime requires approval before it can be included.'}));
+  return {month,hardBlocks,warnings,canFinalize:hardBlocks.length===0,requiresAcknowledgement:warnings.length>0};
+}
+
+router.get('/checks',requireRoles('owner','admin'),async(req,res)=>{
+  const month=req.query.month||getISTMonthStr();
+  try{monthRange(month);const checks=await collectPayrollChecks(req.tenantId,month);res.json(checks)}
+  catch(err){res.status(400).json({error:err.message||'Failed to run payroll checks.'})}
+});
 
 router.get('/',async(req,res)=>{
   const month=req.query.month||getISTMonthStr();
