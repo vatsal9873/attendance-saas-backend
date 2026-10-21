@@ -276,7 +276,7 @@ async function transitionLeave(req,status,leaveId){
         balanceRow=balanceRes.rows[0];
         const range=yearRange(year);
         const priorUsage=await client.query(
-          \`SELECT COALESCE(SUM(
+          `SELECT COALESCE(SUM(
              CASE
                WHEN EXISTS(SELECT 1 FROM leave_day_allocations lda WHERE lda.tenant_id=l.tenant_id AND lda.leave_request_id=l.id)
                  THEN CASE WHEN COALESCE(p.paid,l.is_paid,TRUE) THEN
@@ -292,7 +292,7 @@ async function transitionLeave(req,status,leaveId){
            WHERE l.tenant_id=$1 AND l.employee_id=$2 AND l.status='Approved'
              AND l.start_date >= $3::date AND l.start_date < $4::date
              AND (l.leave_policy_id=$5 OR (l.leave_policy_id IS NULL AND (l.leave_type=$6 OR l.leave_type=$7)))
-             AND l.id<>$8\`,
+             AND l.id<>$8`,
           [req.tenantId,existing.employee_id,range.start,range.end,policy.id,policy.name,'Unpaid Leave',leaveId]
         );
         syncedUsed=Math.max(number(balanceRow.used_days),number(priorUsage.rows[0]?.used_days));
@@ -336,21 +336,21 @@ async function transitionLeave(req,status,leaveId){
       // remains true only when every day is paid, for compatibility with older readers.
       for(const allocation of allocations){
         await client.query(
-          \`INSERT INTO leave_day_allocations(tenant_id,leave_request_id,employee_id,policy_id,work_date,units,is_paid)
+          `INSERT INTO leave_day_allocations(tenant_id,leave_request_id,employee_id,policy_id,work_date,units,is_paid)
            VALUES($1,$2,$3,$4,$5::date,$6,$7)
            ON CONFLICT(tenant_id,leave_request_id,work_date) DO UPDATE SET
-             policy_id=EXCLUDED.policy_id,units=EXCLUDED.units,is_paid=EXCLUDED.is_paid\`,
+             policy_id=EXCLUDED.policy_id,units=EXCLUDED.units,is_paid=EXCLUDED.is_paid`,
           [req.tenantId,leaveId,existing.employee_id,policy?.id||existing.leave_policy_id||null,allocation.workDate,allocation.units,allocation.isPaid]
         );
       }
       await assertPayrollRangeUnlocked(req.tenantId,startValue,endValue,client.query.bind(client));
       for(const dateStr of leaveDates){
         await client.query(
-          \`INSERT INTO daily_attendance(tenant_id,employee_id,work_date,status,updated_at)
+          `INSERT INTO daily_attendance(tenant_id,employee_id,work_date,status,updated_at)
            VALUES($1,$2,$3::date,'On Leave',NOW())
            ON CONFLICT(tenant_id,employee_id,work_date) DO UPDATE SET
              status=CASE WHEN daily_attendance.status IN ('Absent','Off','On Leave') THEN 'On Leave' ELSE daily_attendance.status END,
-             updated_at=NOW()\`,
+             updated_at=NOW()`,
           [req.tenantId,existing.employee_id,dateStr]
         );
       }
