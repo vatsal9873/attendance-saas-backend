@@ -166,21 +166,27 @@ async def main():
                     await auth_page.locator("#submit-btn").click()
                 login_response = await login_info.value
                 login_payload = await read_json(login_response)
-                logged_in = login_response.status == 200 and isinstance(login_payload.get("user"), dict)
+                # Verify the session separately: the authoritative signal is that
+                # the browser's HttpOnly cookie authenticates against /auth/me.
+                me_response = await context.request.get(BASE_URL + "/api/v1/auth/me", timeout=30000)
+                me_payload = await read_json(me_response)
+                user = me_payload.get("user") if isinstance(me_payload, dict) else None
+                logged_in = (
+                    login_response.status == 200
+                    and me_response.status == 200
+                    and isinstance(user, dict)
+                )
+                payload_keys = ", ".join(sorted(login_payload.keys())) if isinstance(login_payload, dict) else type(login_payload).__name__
                 record(
                     "dedicated test account authenticates",
                     logged_in,
-                    f"HTTP {login_response.status}",
+                    f"login HTTP {login_response.status}, session probe HTTP {me_response.status}, login JSON keys=[{payload_keys}]",
                 )
 
                 if logged_in:
-                    # Confirm server-side role and tenant-scoped authentication.
-                    me_response = await context.request.get(BASE_URL + "/api/v1/auth/me", timeout=30000)
-                    me_payload = await read_json(me_response)
-                    user = me_payload.get("user") if isinstance(me_payload, dict) else None
-                    if not isinstance(user, dict):
-                        user = login_payload.get("user", {})
-                    role = str(user.get("role") or login_payload.get("user", {}).get("role") or "").lower()
+                    # The current-user endpoint identifies role without exposing
+                    # personal details in logs.
+                    role = str(user.get("role") or "").lower()
                     record(
                         "test account has payroll read access role",
                         me_response.status == 200 and role in ("owner", "admin"),
