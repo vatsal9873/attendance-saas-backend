@@ -24,6 +24,8 @@ function minutes(t) { const [h,m] = String(t || '').split(':').map(Number); retu
 function isOvernight(cfg) { return !!(cfg && cfg.working && minutes(cfg.end) < minutes(cfg.start)); }
 function assignedCount(s) { return Number(s.assigned_employee_count ?? s.assignedEmployeeCount ?? 0); }
 
+let shiftSearch = new URLSearchParams(window.location.search).get('globalSearch') || '';
+
 function summarizeDays(days) {
   const working = DAY_ORDER.filter(k => days[k] && days[k].working);
   const off = DAY_ORDER.filter(k => !days[k] || !days[k].working);
@@ -40,7 +42,10 @@ function summarizeDays(days) {
 async function load() {
   const el = document.getElementById('page-content');
   const data = await Api.get('/api/v1/shifts');
-  const cards = data.shifts.map(s => {
+  const query = String(shiftSearch || '').trim().toLowerCase();
+  const allShifts = Array.isArray(data.shifts) ? data.shifts : [];
+  const visibleShifts = allShifts.filter(s => !query || [s.name, summarizeDays(s.days || {})].some(value => String(value || '').toLowerCase().includes(query)));
+  const cards = visibleShifts.map(s => {
     const count = assignedCount(s);
     return `
     <div class="bg-white border border-slate-200 rounded-xl p-5">
@@ -74,7 +79,7 @@ async function load() {
       <div><h1 class="text-2xl font-bold text-slate-900">Shifts</h1><p class="text-sm text-slate-500">Define custom time slots, then assign each employee to one from their profile in Employees</p></div>
       <button onclick="openCreateModal()" class="h-10 px-4 inline-flex items-center bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg">+ Create Shift</button>
     </div>
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">${cards || '<p class="text-sm text-slate-400 col-span-2">No shifts yet — create your first one.</p>'}</div>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">${cards || (query ? '<p class="text-sm text-slate-400 col-span-2">No shifts match &quot;' + esc(shiftSearch) + '&quot;.</p>' : '<p class="text-sm text-slate-400 col-span-2">No shifts yet — create your first one.</p>')}</div>
     <div id="shift-modal" class="hidden fixed inset-0 bg-slate-900/40 flex items-center justify-center z-50 p-4">
       <div class="bg-white rounded-xl p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto">
         <h2 id="modal-title" class="text-lg font-semibold text-slate-900 mb-2">Create Shift</h2>
@@ -98,13 +103,26 @@ function dayRowHtml(key, cfg) {
   const start = (cfg && cfg.start) || '09:00';
   const end = (cfg && cfg.end) || '18:00';
   const isHalfDay = !!(cfg && cfg.isHalfDay);
-  return `<div class="day-row flex flex-wrap items-center gap-3 p-3 rounded-lg border border-slate-200 transition-colors" data-day="${key}">
-    <label class="flex items-center gap-2 w-32 text-sm font-medium text-slate-700 cursor-pointer"><input type="checkbox" class="day-working h-4 w-4 accent-indigo-600" ${working ? 'checked' : ''} onchange="toggleDayRow('${key}')" /> <span>${DAY_LABELS[key]}</span><span class="day-status text-[10px] px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-500">${working ? 'Working' : 'Off'}</span></label>
-    <input type="time" class="day-start h-8 px-2 border border-slate-300 rounded text-xs" value="${start}" ${working ? '' : 'disabled'} />
-    <span class="text-xs text-slate-400">to</span>
-    <input type="time" class="day-end h-8 px-2 border border-slate-300 rounded text-xs" value="${end}" ${working ? '' : 'disabled'} />
-    <span class="overnight-label hidden text-[11px] font-medium text-indigo-600">Next day</span>
-    <label class="flex items-center gap-1 text-xs text-slate-500 ml-auto"><input type="checkbox" class="day-halfday" ${isHalfDay ? 'checked' : ''} ${working ? '' : 'disabled'} /> Half day</label>
+  return `<div class="day-row shift-day-row" data-day="${key}">
+    <label class="shift-day-label text-sm font-medium text-slate-700 cursor-pointer">
+      <input type="checkbox" class="day-working h-4 w-4 accent-indigo-600" ${working ? 'checked' : ''} onchange="toggleDayRow('${key}')" />
+      <span>${DAY_LABELS[key]}</span>
+      <span class="day-status text-[10px] px-1.5 py-0.5 rounded-full ${working ? 'bg-indigo-50 text-indigo-700' : 'bg-slate-100 text-slate-500'}">${working ? 'Working' : 'Off'}</span>
+    </label>
+    <div class="shift-time-field shift-start-field">
+      <label class="shift-time-label" for="shift-start-${key}">From</label>
+      <input id="shift-start-${key}" type="time" class="day-start" value="${start}" ${working ? '' : 'disabled'} />
+    </div>
+    <span class="shift-time-separator text-xs text-slate-400" aria-hidden="true">to</span>
+    <div class="shift-time-field shift-end-field">
+      <label class="shift-time-label" for="shift-end-${key}">To</label>
+      <input id="shift-end-${key}" type="time" class="day-end" value="${end}" ${working ? '' : 'disabled'} />
+      <span class="overnight-label hidden text-[11px] font-medium text-indigo-600">Next day</span>
+    </div>
+    <label class="day-halfday-label text-xs text-slate-500">
+      <input type="checkbox" class="day-halfday" ${isHalfDay ? 'checked' : ''} ${working ? '' : 'disabled'} />
+      <span>Half day</span>
+    </label>
   </div>`;
 }
 
@@ -155,6 +173,10 @@ async function deleteShift(id,assignedCountValue) {
   if(!confirm('Delete this shift?'))return;
   try{await Api.del(`/api/v1/shifts/${id}`);UI.toast('Shift deleted.');await load();}catch(err){UI.toast(err.message,'error');}
 }
+document.addEventListener('salary-sathi:search', event => {
+  shiftSearch = String(event.detail?.query || '').trim();
+  UI.run(() => load());
+});
 UI.run(()=>load());
 </script>
 </body>

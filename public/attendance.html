@@ -40,7 +40,7 @@ const statusColors = {
   'Weekly Off': 'bg-slate-100 text-slate-500',
 };
 
-let selectedDate = '';
+let selectedDate = new URLSearchParams(window.location.search).get('date') || '';
 let attendanceFilter = 'all';
 let attendanceSearch = '';
 function istToday() {
@@ -129,14 +129,16 @@ async function load(filter = attendanceFilter, date = selectedDate) {
   }).join('');
 
   el.innerHTML = `
-    <div class="flex items-center justify-between mb-6">
-      <div>
+    <div class="attendance-page-header mb-6">
+      <div class="attendance-page-heading">
         <h1 class="text-2xl font-bold text-slate-900">Attendance Records &amp; Corrections</h1>
         <p class="text-sm text-slate-500">${matchingAttendance.length} record(s) matching current filter/search</p>
       </div>
-      <input id="attendance-date" type="date" value="${targetDate}" onchange="selectedDate=this.value;load('all', this.value)" onclick="this.showPicker?.()" class="h-10 px-3 border border-slate-300 text-sm rounded-lg" />
-      <button id="attendance-csv-btn" onclick="exportAttendanceCsv()" class="h-10 px-4 inline-flex items-center border border-slate-300 text-sm font-medium rounded-lg">⬇ Export CSV</button>
-      <button id="attendance-pdf-btn" onclick="exportAttendancePdf()" class="h-10 px-4 inline-flex items-center border border-slate-300 text-sm font-medium rounded-lg">⬇ Export PDF</button>
+      <div class="attendance-header-actions" aria-label="Attendance filters and exports">
+        <input id="attendance-date" type="date" value="${targetDate}" onchange="selectedDate=this.value;load('all', this.value)" onclick="this.showPicker?.()" class="attendance-date-input h-10 px-3 border border-slate-300 text-sm rounded-lg" aria-label="Attendance date" />
+        <button id="attendance-csv-btn" type="button" onclick="exportAttendanceCsv()" class="attendance-export-btn h-10 px-4 inline-flex items-center justify-center gap-2 border border-slate-300 text-sm font-medium rounded-lg"><span aria-hidden="true">⬇</span><span>Export CSV</span></button>
+        <button id="attendance-pdf-btn" type="button" onclick="exportAttendancePdf()" class="attendance-export-btn h-10 px-4 inline-flex items-center justify-center gap-2 border border-slate-300 text-sm font-medium rounded-lg"><span aria-hidden="true">⬇</span><span>Export PDF</span></button>
+      </div>
     </div>
 
     <div class="flex gap-2 mb-4">

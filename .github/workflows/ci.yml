@@ -30,6 +30,27 @@ jobs:
       - name: Block high and critical dependency vulnerabilities
         run: npm audit --audit-level=high
 
+      - name: Root URL login redirect regression
+        run: node tests/root_redirect.test.js
+
+      - name: Mobile forms and dark-mode regression
+        run: node tests/mobile_forms_dark_mode.test.js
+
+      - name: Mobile navigation interaction and responsive layout regression
+        run: node tests/mobile_navigation.test.js
+
+      - name: Mobile notification alignment and behavior regression
+        run: node tests/mobile_notifications.test.js
+
+      - name: Attendance mobile export layout regression
+        run: node tests/mobile_attendance_export_layout.test.js
+
+      - name: Global search tenant isolation and privacy regression
+        run: node tests/global_search.test.js
+
+      - name: Global search responsive UI and navigation regression
+        run: node tests/global_search_ui.test.js
+
       - name: eSSL ADMS parser regression
         run: npm run test:adms
 
