@@ -173,7 +173,7 @@ function computeRow(emp,attendance,leaves,evaluationDates,denominatorDates,holid
     ?preJoinDates.length
     :salaryBasis==='scheduled_days'
       ?payBasisDates.filter(d=>d<joinDate).length
-      :Math.max(0,Number(rules.salary.fixedDays)||26)*(preJoinDates.length/Math.max(1,denominatorDates.length));
+      :preJoinDates.length;
   const paidLeaveDates=new Set(),unpaidLeaveDates=new Set();
   (leaves||[]).filter(l=>l.status==='Approved').forEach(l=>{
     const allocations=Array.isArray(l.allocations)?l.allocations:[];
