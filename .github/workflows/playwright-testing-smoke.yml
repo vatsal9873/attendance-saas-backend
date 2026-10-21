@@ -20,7 +20,9 @@ jobs:
     timeout-minutes: 12
     env:
       PLAYWRIGHT_BASE_URL: https://attendance-saas-backend-c7sb.onrender.com
-      PLAYWRIGHT_TEST_MONTH: "2026-10"
+      PLAYWRIGHT_TEST_MONTH: "2026-09"
+      PLAYWRIGHT_TEST_EMAIL: ${{ secrets.PLAYWRIGHT_TEST_EMAIL }}
+      PLAYWRIGHT_TEST_PASSWORD: ${{ secrets.PLAYWRIGHT_TEST_PASSWORD }}
     steps:
       - name: Check out testing repository
         uses: actions/checkout@v4
