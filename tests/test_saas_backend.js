@@ -293,12 +293,31 @@ async function runTests() {
   assert(payrollChecks.status===200,'Owner can inspect payroll preflight checks');
   assert(Array.isArray(payrollChecks.data.hardBlocks)&&Array.isArray(payrollChecks.data.warnings),'Payroll checks separate hard blocks from warnings');
   assert(payrollChecks.data.hardBlocks.length===0,'Seeded payroll rows have no hard-blocking salary issue');
+  const mutateApprovedRow=await query(
+    "UPDATE daily_attendance SET overtime_minutes=COALESCE(overtime_minutes,0)+15,updated_at=NOW() WHERE tenant_id=$1 AND employee_id=$2 AND work_date='2026-09-10' RETURNING id",
+    [acme.user.tenantId,tejas.id]
+  );
+  assert(mutateApprovedRow.rows.length===1,'Pay-relevant attendance can be changed in the test fixture after approval');
+  const staleRun=await api('/api/v1/payroll/run',{
+    method:'POST',
+    headers:{Authorization:`Bearer ${acme.token}`},
+    body:{month:'2026-09',acknowledgeWarnings:true}
+  });
+  assert(staleRun.status===409&&staleRun.data.changedSinceApproval?.some(row=>row.employeeId===tejas.id),'Finalization rejects a Ready row whose pay changed after approval');
+  const staleApproval=await query('SELECT status,approved_net,approved_hash FROM payroll_approvals WHERE tenant_id=$1 AND employee_id=$2 AND period_month=$3',[acme.user.tenantId,tejas.id,'2026-09']);
+  assert(staleApproval.rows[0]?.status==='Pending'&&staleApproval.rows[0]?.approved_net==null&&staleApproval.rows[0]?.approved_hash==null,'A stale Ready row is returned to Pending and its approval fingerprint is cleared');
+  const refreshedApproval=await api('/api/v1/payroll/approve',{
+    method:'PUT',
+    headers:{Authorization:`Bearer ${acme.token}`},
+    body:{month:'2026-09',employeeIds:[tejas.id],status:'Ready'}
+  });
+  assert(refreshedApproval.status===200,'Owner can approve the recalculated payroll row after reviewing the change');
   const payrollRun = await api('/api/v1/payroll/run', {
     method: 'POST',
     headers: { Authorization: `Bearer ${acme.token}` },
     body: { month: '2026-09', acknowledgeWarnings: true }
   });
-  assert(payrollRun.status === 200, `Approved payroll can be finalized: ${JSON.stringify(payrollRun.data)}`);
+  assert(payrollRun.status === 200, `Approved payroll can be finalized after refreshed approval: ${JSON.stringify(payrollRun.data)}`);
   assert(payrollRun.data.paidCount === 1, 'Only the Ready employee is finalized for payout');
 
   const lockedPreview = await api('/api/v1/payroll?month=2026-09', {
