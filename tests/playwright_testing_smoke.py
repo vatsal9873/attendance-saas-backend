@@ -484,11 +484,19 @@ async def main():
                                 statuses = {str(row.get("status") or "") for row in attendance_rows}
                                 demo_codes = {code for code in employee_codes if code.startswith("DEMO-")}
                                 overtime_values = [
-                                    int(row.get("overtime_minutes") or 0)
+                                    int(
+                                        row.get("overtime_minutes")
+                                        if row.get("overtime_minutes") is not None
+                                        else row.get("overtimeMinutes") or 0
+                                    )
                                     for row in attendance_rows
                                 ]
                                 break_values = [
-                                    int(row.get("break_minutes") or 0)
+                                    int(
+                                        row.get("break_minutes")
+                                        if row.get("break_minutes") is not None
+                                        else row.get("breakMinutes") or 0
+                                    )
                                     for row in attendance_rows
                                 ]
                                 row_count_ok = (
