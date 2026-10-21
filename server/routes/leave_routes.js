@@ -4,7 +4,7 @@ const { verifyToken, requireRoles } = require('../middleware/auth');
 const { tenantContext } = require('../middleware/tenant_context');
 const { getISTDateStr } = require('../utils/istTime');
 const { audit } = require('../services/audit_service');
-const { assertPayrollRangeUnlocked } = require('../services/payroll_lock_service');
+const { assertPayrollMonthUnlocked, assertPayrollRangeUnlocked } = require('../services/payroll_lock_service');
 const {
   ensureDefaultLeavePolicies,
   initializeBalances,
