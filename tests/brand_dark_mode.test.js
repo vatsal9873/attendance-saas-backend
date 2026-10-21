@@ -6,9 +6,9 @@ const path = require('node:path');
 
 const stylesheetPath = path.join(__dirname, '..', 'public', 'css', 'salary-sathi-modern.css');
 const css = fs.readFileSync(stylesheetPath, 'utf8');
-const darkBrandRule = css.match(/html\\[data-theme=["']dark["']\\]\\s+\\.sf-brand-name\\s*\\{([^}]*)\\}/i);
+const darkBrandRule = 'html[data-theme="dark"] .sf-brand-name{color:#f8fafc!important}';
 
-assert.ok(darkBrandRule, 'A dark-mode rule must target the Salary Sathi brand name.');
-assert.match(darkBrandRule[1], /color\\s*:\\s*#f8fafc\\s*!important/i, 'The brand name must use a high-contrast light color in dark mode.');
+assert.ok(css.includes('.sf-brand-name{'), 'The shared stylesheet must define the Salary Sathi brand name.');
+assert.ok(css.includes(darkBrandRule), 'The Salary Sathi brand name must use a high-contrast light color in dark mode.');
 
 console.log('Salary Sathi dark-mode brand contrast regression passed.');
