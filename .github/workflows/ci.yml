@@ -36,6 +36,9 @@ jobs:
       - name: Mobile forms and dark-mode regression
         run: node tests/mobile_forms_dark_mode.test.js
 
+      - name: Salary Sathi brand dark-mode contrast regression
+        run: node tests/brand_dark_mode.test.js
+
       - name: Mobile navigation interaction and responsive layout regression
         run: node tests/mobile_navigation.test.js
 
