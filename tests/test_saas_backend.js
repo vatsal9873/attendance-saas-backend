@@ -280,10 +280,16 @@ async function runTests() {
   });
   assert(payrollApprove.status === 200, `Payroll employee can be marked Ready: ${JSON.stringify(payrollApprove.data)}`);
 
+  const payrollChecks = await api('/api/v1/payroll/checks?month=2026-09', {
+    headers: { Authorization: `Bearer ${acme.token}` }
+  });
+  assert(payrollChecks.status===200,'Owner can inspect payroll preflight checks');
+  assert(Array.isArray(payrollChecks.data.hardBlocks)&&Array.isArray(payrollChecks.data.warnings),'Payroll checks separate hard blocks from warnings');
+  assert(payrollChecks.data.hardBlocks.length===0,'Seeded payroll rows have no hard-blocking salary issue');
   const payrollRun = await api('/api/v1/payroll/run', {
     method: 'POST',
     headers: { Authorization: `Bearer ${acme.token}` },
-    body: { month: '2026-09' }
+    body: { month: '2026-09', acknowledgeWarnings: true }
   });
   assert(payrollRun.status === 200, `Approved payroll can be finalized: ${JSON.stringify(payrollRun.data)}`);
   assert(payrollRun.data.paidCount === 1, 'Only the Ready employee is finalized for payout');
