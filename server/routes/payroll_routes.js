@@ -542,7 +542,7 @@ router.post('/run',requireRoles('owner','admin'),async(req,res)=>{
   }catch(err){if(client){try{await client.query('ROLLBACK')}catch{}}console.error('[Payroll Run Error]',err);res.status(400).json({error:err.message||'Failed to run payroll.'})}finally{if(client)client.release()}
 });
 
-router.get('/runs',async(req,res)=>{
+router.get('/runs',requireRoles('owner','admin'),async(req,res)=>{
   try{
     const result=await query(`SELECT id,period_month,total_payout,status,summary,finalized_at,created_at
       FROM payroll_runs WHERE tenant_id=$1 ORDER BY period_month DESC LIMIT 24`,[req.tenantId]);
@@ -554,7 +554,7 @@ router.get('/runs',async(req,res)=>{
   }catch(err){console.error('[Payroll History Error]',err);res.status(500).json({error:'Failed to load payroll history.'})}
 });
 
-router.get('/advances',requireRoles('owner','admin','manager','viewer'),async(req,res)=>{
+router.get('/advances',requireRoles('owner','admin'),async(req,res)=>{
   try{
     const conditions=['a.tenant_id=$1'];const params=[req.tenantId];
     if(req.query.employeeId){params.push(req.query.employeeId);conditions.push(`a.employee_id=$${params.length}`)}
@@ -567,7 +567,7 @@ router.post('/advances',requireRoles('owner','admin'),async(req,res)=>{
   let validStartMonth=false;try{monthRange(startMonth);validStartMonth=true}catch{}
   if(!isUuid(employeeId)||!Number.isFinite(amount)||amount<=0||Math.round(amount*100)!==amount*100||!Number.isFinite(monthlyDeduction)||monthlyDeduction<=0||Math.round(monthlyDeduction*100)!==monthlyDeduction*100||monthlyDeduction>amount||!validStartMonth)return res.status(400).json({error:'Provide a valid employee, amounts with at most two decimal places, monthly deduction between 0 and the advance amount, and a real start month.'});
   try{
-    const e=await query('SELECT id FROM employees WHERE id=$1 AND tenant_id=$2',[employeeId,req.tenantId]);if(!e.rows.length)return res.status(404).json({error:'Employee not found.'});
+    const e=await query('SELECT id,status FROM employees WHERE id=$1 AND tenant_id=$2',[employeeId,req.tenantId]);if(!e.rows.length)return res.status(404).json({error:'Employee not found.'});if(e.rows[0].status!=='Active')return res.status(400).json({error:'Salary advances can only be created for Active employees.'});
     const r=await query(`INSERT INTO salary_advances(tenant_id,employee_id,original_amount,remaining_balance,monthly_deduction,start_month,notes,created_by) VALUES($1,$2,$3,$3,$4,$5,$6,$7) RETURNING *`,[req.tenantId,employeeId,amount,monthlyDeduction,startMonth,String(req.body?.notes||'').slice(0,1000),req.user.id]);
     await audit({tenantId:req.tenantId,userId:req.user.id,action:'salary_advance.created',entityType:'salary_advance',entityId:r.rows[0].id,metadata:{employeeId,amount,monthlyDeduction,startMonth},ipAddress:req.ip});res.status(201).json({advance:r.rows[0]});
   }catch(err){res.status(500).json({error:'Failed to create salary advance.'})}
@@ -598,3 +598,6 @@ module.exports.computeRow=computeRow;
 module.exports.normalizedOvertime=normalizedOvertime;
 module.exports.roundMoney=roundMoney;
 module.exports.monthRange=monthRange;
+module.exports.payDayDenominator=payDayDenominator;
+module.exports.payrollRowHash=payrollRowHash;
+module.exports.collectPayrollChecks=collectPayrollChecks;
