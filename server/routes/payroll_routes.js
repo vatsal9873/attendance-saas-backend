@@ -413,64 +413,132 @@ router.get('/checks',requireRoles('owner','admin'),async(req,res)=>{
   catch(err){res.status(400).json({error:err.message||'Failed to run payroll checks.'})}
 });
 
-router.get('/',async(req,res)=>{
+router.get('/',requireRoles('owner','admin'),async(req,res)=>{
   const month=req.query.month||getISTMonthStr();
   try{
-    const data=await computeAllRows(req.tenantId,month);const ready=data.rows.filter(r=>r.approvalStatus==='Ready');const locked=await query('SELECT id,status FROM payroll_runs WHERE tenant_id=$1 AND period_month=$2',[req.tenantId,month]);
-    res.json({month,locked:locked.rows.some(r=>r.status==='Finalized'),status:locked.rows[0]?.status||'Draft',totalPayroll:ready.reduce((s,r)=>s+r.finalSalary,0),readyCount:ready.length,pendingCount:data.rows.length-ready.length,flaggedCount:data.rows.filter(r=>r.flagged).length,rows:data.rows,ruleSnapshot:data.ruleSnapshot});
+    monthRange(month);
+    const locked=await query('SELECT id,status,total_payout,summary,finalized_at FROM payroll_runs WHERE tenant_id=$1 AND period_month=$2',[req.tenantId,month]);
+    const run=locked.rows.find(r=>r.status==='Finalized');
+    if(run){
+      let summary=run.summary||{};
+      if(typeof summary==='string'){try{summary=JSON.parse(summary)}catch{summary={}}}
+      const rows=Array.isArray(summary.rows)?summary.rows:[];
+      const pendingEmployees=Array.isArray(summary.pendingEmployees)?summary.pendingEmployees:[];
+      const totalPayroll=fromPaise(rows.reduce((sum,row)=>sum+toPaise(row.finalSalary??row.final_salary),0));
+      return res.json({month,locked:true,status:'Finalized',totalPayroll,readyCount:rows.length,pendingCount:pendingEmployees.length,flaggedCount:rows.filter(r=>r.flagged).length,rows,ruleSnapshot:summary.ruleSnapshot||{},checksAcknowledgement:summary.checksAcknowledgement||null,pendingEmployees});
+    }
+    const data=await computeAllRows(req.tenantId,month);
+    const ready=data.rows.filter(r=>r.approvalStatus==='Ready');
+    res.json({month,locked:false,status:locked.rows[0]?.status||'Draft',totalPayroll:fromPaise(ready.reduce((sum,row)=>sum+toPaise(row.finalSalary),0)),readyCount:ready.length,pendingCount:data.rows.length-ready.length,flaggedCount:data.rows.filter(r=>r.flagged).length,rows:data.rows,ruleSnapshot:data.ruleSnapshot});
   }catch(err){console.error('[Payroll Preview Error]',err);res.status(400).json({error:err.message||'Failed to compute payroll.'})}
 });
 
 router.put('/approve',requireRoles('owner','admin'),async(req,res)=>{
   const{month,employeeIds,status}=req.body||{};
-  if(!/^\d{4}-\d{2}$/.test(String(month||''))||!Array.isArray(employeeIds)||!employeeIds.length)return res.status(400).json({error:'month and a non-empty employeeIds array are required'});
+  let range;
+  try{range=monthRange(month)}catch{return res.status(400).json({error:'Provide a valid payroll month in YYYY-MM format.'})}
+  if(range.start>getISTDateStr())return res.status(400).json({error:'Payroll approvals cannot be set for a future month.'});
+  if(!Array.isArray(employeeIds)||!employeeIds.length)return res.status(400).json({error:'month and a non-empty employeeIds array are required'});
   if(!['Ready','Pending'].includes(status))return res.status(400).json({error:'status must be "Ready" or "Pending"'});
   if(employeeIds.some(id=>!isUuid(id))||new Set(employeeIds).size!==employeeIds.length)return res.status(400).json({error:'employeeIds must be valid and unique UUIDs.'});
-  const lock=await query('SELECT status FROM payroll_runs WHERE tenant_id=$1 AND period_month=$2',[req.tenantId,month]);if(lock.rows[0]?.status==='Finalized')return res.status(409).json({error:'Payroll is finalized and locked.'});
   let client;
   try{
-    client=await getClient();await client.query('BEGIN');await client.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE',[req.tenantId]);
-    const placeholders=employeeIds.map((_,i)=>String.fromCharCode(36)+(i+2)).join(',');
-    const valid=await client.query(`SELECT id FROM employees WHERE tenant_id=$1 AND status='Active' AND id IN (${placeholders}) FOR UPDATE`,[req.tenantId,...employeeIds]);
+    client=await getClient();await client.query('BEGIN');
+    await client.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE',[req.tenantId]);
+    const lock=await client.query('SELECT status FROM payroll_runs WHERE tenant_id=$1 AND period_month=$2 FOR UPDATE',[req.tenantId,month]);
+    if(lock.rows[0]?.status==='Finalized'){await client.query('ROLLBACK');return res.status(409).json({error:'Payroll is finalized and locked.'})}
+    const valid=await client.query("SELECT id FROM employees WHERE tenant_id=$1 AND status='Active' AND id = ANY($2::uuid[]) FOR UPDATE",[req.tenantId,employeeIds]);
     if(valid.rows.length!==employeeIds.length){await client.query('ROLLBACK');return res.status(400).json({error:'One or more employees are invalid for this organization.'})}
-    for(const id of employeeIds)await client.query(`INSERT INTO payroll_approvals(tenant_id,employee_id,period_month,status,updated_at) VALUES($1,$2,$3,$4,NOW()) ON CONFLICT(tenant_id,employee_id,period_month) DO UPDATE SET status=$4,updated_at=NOW()`,[req.tenantId,id,month,status]);
-    await client.query('COMMIT');await audit({tenantId:req.tenantId,userId:req.user.id,action:'payroll.approval.updated',entityType:'payroll',metadata:{month,employeeIds,status},ipAddress:req.ip});res.json({updated:employeeIds.length,status});
+    let data=null;
+    if(status==='Ready')data=await computeAllRows(req.tenantId,month,client.query.bind(client));
+    const rowMap=new Map((data?.rows||[]).map(row=>[String(row.employeeId),row]));
+    for(const id of employeeIds){
+      const row=rowMap.get(String(id));
+      if(status==='Ready'&&!row){await client.query('ROLLBACK');return res.status(400).json({error:'Payroll row could not be calculated for one or more selected employees.'})}
+      const approvedNet=status==='Ready'?row.finalSalary:null;
+      const approvedHash=status==='Ready'?payrollRowHash(row):null;
+      await client.query(
+        \`INSERT INTO payroll_approvals(tenant_id,employee_id,period_month,status,approved_net,approved_hash,updated_at)
+         VALUES($1,$2,$3,$4,$5,$6,NOW())
+         ON CONFLICT(tenant_id,employee_id,period_month) DO UPDATE SET status=$4,approved_net=$5,approved_hash=$6,updated_at=NOW()\`,
+        [req.tenantId,id,month,status,approvedNet,approvedHash]
+      );
+    }
+    await client.query('COMMIT');
+    await audit({tenantId:req.tenantId,userId:req.user.id,action:'payroll.approval.updated',entityType:'payroll',metadata:{month,employeeIds,status,approvedHashes:status==='Ready'},ipAddress:req.ip});
+    res.json({updated:employeeIds.length,status});
   }catch(err){if(client){try{await client.query('ROLLBACK')}catch{}}console.error('[Payroll Approve Error]',err);res.status(500).json({error:'Failed to update payroll approval status.'})}finally{if(client)client.release()}
 });
 
 router.post('/run',requireRoles('owner','admin'),async(req,res)=>{
-  const month=req.body?.month||getISTMonthStr();if(!/^\d{4}-\d{2}$/.test(String(month)))return res.status(400).json({error:'Invalid payroll month.'});
-  try { if (monthRange(month).end > getISTDateStr()) return res.status(400).json({error:'Payroll can only be finalized after the selected month has ended.'}); } catch (err) { return res.status(400).json({error:'Invalid payroll month.'}); }
+  const month=req.body?.month||getISTMonthStr();
+  let range;
+  try{range=monthRange(month)}catch{return res.status(400).json({error:'Invalid payroll month.'})}
+  if(range.end>getISTDateStr())return res.status(400).json({error:'Payroll can only be finalized after the selected month has ended.'});
   let client;
   try{
-    client=await getClient();await client.query('BEGIN');await client.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE',[req.tenantId]);
+    client=await getClient();
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
+    await client.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE',[req.tenantId]);
     const existing=await client.query('SELECT id,status FROM payroll_runs WHERE tenant_id=$1 AND period_month=$2 FOR UPDATE',[req.tenantId,month]);
-    if(existing.rows.length&&existing.rows[0].status==='Finalized'){await client.query('ROLLBACK');return res.status(409).json({error:'Payroll for this month is already finalized and locked.'})}
-    const data=await computeAllRows(req.tenantId,month);const ready=data.rows.filter(r=>r.approvalStatus==='Ready');const pending=data.rows.filter(r=>r.approvalStatus!=='Ready');
-    if(!ready.length){await client.query('ROLLBACK');return res.status(400).json({error:'No payroll rows are marked Ready. Review and approve at least one employee first.'})}
-    const total=ready.reduce((s,r)=>s+r.finalSalary,0);
-    const result=await client.query(`INSERT INTO payroll_runs(tenant_id,period_month,total_payout,status,summary,finalized_at) VALUES($1,$2,$3,'Finalized',$4,NOW())
-      ON CONFLICT(tenant_id,period_month) DO UPDATE SET total_payout=$3,summary=$4,status='Finalized',finalized_at=NOW() RETURNING *`,[req.tenantId,month,total,JSON.stringify({rows:ready,ruleSnapshot:data.ruleSnapshot})]);
-    // Apply each active salary advance's own capped monthly deduction only after finalization.
+    if(existing.rows.some(r=>r.status==='Finalized')){await client.query('ROLLBACK');return res.status(409).json({error:'Payroll for this month is already finalized and locked.'})}
+    const txQuery=client.query.bind(client);
+    const data=await computeAllRows(req.tenantId,month,txQuery);
+    const checks=await collectPayrollChecks(req.tenantId,month,txQuery,data);
+    if(checks.hardBlocks.length){await client.query('ROLLBACK');return res.status(409).json({error:'Payroll has hard-blocking validation errors. Correct them before finalization.',hardBlocks:checks.hardBlocks,warnings:checks.warnings})}
+    if(checks.requiresAcknowledgement&&req.body?.acknowledgeWarnings!==true){await client.query('ROLLBACK');return res.status(409).json({error:'Review the payroll warnings and confirm acknowledgeWarnings=true before finalization.',warnings:checks.warnings,hardBlocks:[]})}
+
+    const originallyReady=data.rows.filter(row=>row.approvalStatus==='Ready');
+    const changedSinceApproval=originallyReady.filter(row=>{
+      const hash=payrollRowHash(row);
+      return !row.approvedHash||row.approvedNet===null||row.approvedHash!==hash||toPaise(row.approvedNet)!==toPaise(row.finalSalary);
+    });
+    for(const row of changedSinceApproval){
+      await txQuery("UPDATE payroll_approvals SET status='Pending',approved_net=NULL,approved_hash=NULL,updated_at=NOW() WHERE tenant_id=$1 AND employee_id=$2 AND period_month=$3",[req.tenantId,row.employeeId,month]);
+    }
+    const changedIds=new Set(changedSinceApproval.map(row=>String(row.employeeId)));
+    const ready=data.rows.filter(row=>row.approvalStatus==='Ready'&&!changedIds.has(String(row.employeeId)));
+    const pendingEmployees=data.rows.filter(row=>row.approvalStatus!=='Ready'||changedIds.has(String(row.employeeId))).map(row=>({employeeId:row.employeeId,employeeName:row.employeeName}));
+    if(!ready.length){
+      if(changedSinceApproval.length){
+        await client.query('COMMIT');
+        await audit({tenantId:req.tenantId,userId:req.user.id,action:'payroll.approval.stale',entityType:'payroll',metadata:{month,changedSinceApproval:changedSinceApproval.map(row=>({employeeId:row.employeeId,employeeName:row.employeeName,approvedNet:row.approvedNet,currentNet:row.finalSalary})),reason:'Payroll changed after approval; rows returned to Pending.'},ipAddress:req.ip});
+        return res.status(409).json({error:'Payroll changed after approval. The affected rows were returned to Pending; review and approve them again.',changedSinceApproval:changedSinceApproval.map(row=>({employeeId:row.employeeId,employeeName:row.employeeName,approvedNet:row.approvedNet,currentNet:row.finalSalary})),paidCount:0});
+      }
+      await client.query('ROLLBACK');
+      return res.status(400).json({error:'No payroll rows are marked Ready. Review and approve at least one employee first.'});
+    }
+
+    const total=fromPaise(ready.reduce((sum,row)=>sum+toPaise(row.finalSalary),0));
+    const checksAcknowledgement={acknowledged:req.body?.acknowledgeWarnings===true,warnings:checks.warnings};
+    const summary={rows:ready,ruleSnapshot:data.ruleSnapshot,pendingEmployees,checksAcknowledgement,changedSinceApproval:changedSinceApproval.map(row=>({employeeId:row.employeeId,employeeName:row.employeeName,approvedNet:row.approvedNet,currentNet:row.finalSalary}))};
+    const result=await txQuery(\`INSERT INTO payroll_runs(tenant_id,period_month,total_payout,status,summary,finalized_at) VALUES($1,$2,$3,'Finalized',$4,NOW())
+      ON CONFLICT(tenant_id,period_month) DO UPDATE SET total_payout=$3,summary=$4,status='Finalized',finalized_at=NOW() RETURNING *\`,[req.tenantId,month,total,JSON.stringify(summary)]);
+    // Only recover advance money actually included in the employee's net deduction.
     for(const row of ready){
-      if(Number(row.advanceDeduction||0)<=0)continue;
-      const advances=await client.query(
-        `SELECT id,remaining_balance,monthly_deduction FROM salary_advances
+      let recoveryRemaining=Math.max(0,toPaise(row.advanceDeduction||0));
+      if(!recoveryRemaining)continue;
+      const advances=await txQuery(
+        \`SELECT id,remaining_balance,monthly_deduction FROM salary_advances
          WHERE tenant_id=$1 AND employee_id=$2 AND status='Active' AND remaining_balance>0 AND start_month <= $3
-         ORDER BY created_at ASC,id ASC FOR UPDATE`,
+         ORDER BY created_at ASC,id ASC FOR UPDATE\`,
         [req.tenantId,row.employeeId,month]
       );
       for(const advance of advances.rows){
-        const deduction=Math.min(Number(advance.monthly_deduction||0),Math.max(0,Number(advance.remaining_balance||0)));
-        if(deduction<=0)continue;
-        await client.query(
-          `UPDATE salary_advances SET remaining_balance=GREATEST(0,remaining_balance-$1),updated_at=NOW(),status=CASE WHEN remaining_balance-$1<=0 THEN 'Closed' ELSE status END WHERE id=$2 AND tenant_id=$3`,
-          [deduction,advance.id,req.tenantId]
+        if(recoveryRemaining<=0)break;
+        const scheduled=Math.min(toPaise(advance.monthly_deduction||0),Math.max(0,toPaise(advance.remaining_balance||0)));
+        const applied=Math.min(scheduled,recoveryRemaining);
+        if(applied<=0)continue;
+        await txQuery(
+          \`UPDATE salary_advances SET remaining_balance=GREATEST(0,remaining_balance-$1::numeric),updated_at=NOW(),status=CASE WHEN remaining_balance-$1::numeric<=0 THEN 'Closed' ELSE status END WHERE id=$2 AND tenant_id=$3\`,
+          [fromPaise(applied),advance.id,req.tenantId]
         );
+        recoveryRemaining-=applied;
       }
     }
-    await client.query('COMMIT');await audit({tenantId:req.tenantId,userId:req.user.id,action:'payroll.finalized',entityType:'payroll_run',entityId:result.rows[0].id,metadata:{month,paidCount:ready.length,pendingCount:pending.length,totalPayout:total,ruleSnapshot:data.ruleSnapshot},ipAddress:req.ip});
-    res.json({payrollRun:result.rows[0],paidCount:ready.length,pendingCount:pending.length,pendingEmployees:pending.map(r=>r.employeeName)});
+    await client.query('COMMIT');
+    await audit({tenantId:req.tenantId,userId:req.user.id,action:'payroll.finalized',entityType:'payroll_run',entityId:result.rows[0].id,metadata:{month,paidCount:ready.length,pendingCount:pendingEmployees.length,totalPayout:total,ruleSnapshot:data.ruleSnapshot,acknowledgeWarnings:checksAcknowledgement.acknowledged,acknowledgedWarnings:checks.warnings,changedSinceApproval:summary.changedSinceApproval},ipAddress:req.ip});
+    res.json({payrollRun:result.rows[0],paidCount:ready.length,pendingCount:pendingEmployees.length,pendingEmployees:pendingEmployees.map(row=>row.employeeName),changedSinceApproval:summary.changedSinceApproval,checksAcknowledgement});
   }catch(err){if(client){try{await client.query('ROLLBACK')}catch{}}console.error('[Payroll Run Error]',err);res.status(400).json({error:err.message||'Failed to run payroll.'})}finally{if(client)client.release()}
 });
 
