@@ -440,6 +440,80 @@ async def main():
                         except Exception as exc:
                             record("attendance API exposes synthetic test punches", False, str(exc)[:250])
 
+                        # Exercise attendance materialization on historical dates through
+                        # the live API. It must return only employees hired by that date and
+                        # preserve the synthetic status mix without touching payroll approvals.
+                        attendance_cases = [
+                            (
+                                "2026-09-19",
+                                {"Absent", "Late", "Early Leave", "Late + Early Leave", "Half Day", "Incomplete / Missing Punch", "Present"},
+                                "Saturday shift-day includes all core attendance statuses",
+                            ),
+                            (
+                                "2026-09-29",
+                                {"On Leave"},
+                                "approved leave is reflected in daily attendance",
+                            ),
+                            (
+                                "2026-09-16",
+                                {"Holiday", "Present"},
+                                "holiday calendar distinguishes off and worked holiday",
+                            ),
+                            (
+                                "2026-09-27",
+                                {"Off", "Present"},
+                                "weekly off records distinguish rest day and overtime work",
+                            ),
+                        ]
+                        for attendance_date, expected_statuses, label in attendance_cases:
+                            try:
+                                attendance_response = await context.request.get(
+                                    BASE_URL + f"/api/v1/attendance?date={attendance_date}",
+                                    timeout=60000,
+                                )
+                                attendance_payload = await read_json(attendance_response)
+                                attendance_rows = (
+                                    attendance_payload.get("attendance")
+                                    if isinstance(attendance_payload, dict) else None
+                                )
+                                attendance_rows = attendance_rows if isinstance(attendance_rows, list) else []
+                                employee_codes = {
+                                    str((row.get("employee") or {}).get("empCode") or "")
+                                    for row in attendance_rows
+                                }
+                                statuses = {str(row.get("status") or "") for row in attendance_rows}
+                                demo_codes = {code for code in employee_codes if code.startswith("DEMO-")}
+                                overtime_values = [
+                                    int(row.get("overtime_minutes") or 0)
+                                    for row in attendance_rows
+                                ]
+                                break_values = [
+                                    int(row.get("break_minutes") or 0)
+                                    for row in attendance_rows
+                                ]
+                                row_count_ok = (
+                                    attendance_response.status == 200
+                                    and isinstance(attendance_payload, dict)
+                                    and attendance_payload.get("total") == 20
+                                    and len(attendance_rows) == 20
+                                    and len(demo_codes) == 20
+                                    and all(code in employee_codes for code in expected_codes)
+                                )
+                                statuses_ok = expected_statuses.issubset(statuses)
+                                extra_ok = True
+                                extra_details = ""
+                                if attendance_date == "2026-09-19":
+                                    extra_ok = any(value > 0 for value in overtime_values) and any(value > 0 for value in break_values)
+                                    extra_details = f", overtime_rows={sum(value > 0 for value in overtime_values)}, break_rows={sum(value > 0 for value in break_values)}"
+                                record(
+                                    f"attendance {attendance_date}: {label}",
+                                    row_count_ok and statuses_ok and extra_ok,
+                                    f"HTTP {attendance_response.status}, rows={len(attendance_rows)}, demo={len(demo_codes)}, statuses={','.join(sorted(statuses))}{extra_details}",
+                                )
+                                await attendance_response.dispose()
+                            except Exception as exc:
+                                record(f"attendance {attendance_date}: {label}", False, str(exc)[:250])
+
                         # Validate the second month independently; the primary suite above
                         # checks September calculations and preflight shape.
                         try:
