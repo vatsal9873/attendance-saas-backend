@@ -326,9 +326,10 @@ async function transitionLeave(req,status,leaveId){
       if(configuredPaid&&deductsBalance&&balanceRow){
         // Reallocate the full policy/year by date, not approval order. This ensures an older leave
         // request approved later takes paid balance priority over later-dated approvals.
+        const allocationYearRange=yearRange(yearOf(existing.start_date));
         const priorRowsRes=await client.query(
           "SELECT id,start_date,end_date,days_count,is_paid,leave_type,leave_policy_id FROM leave_requests WHERE tenant_id=$1 AND employee_id=$2 AND status='Approved' AND start_date >= $3::date AND start_date < $4::date AND (leave_policy_id=$5 OR (leave_policy_id IS NULL AND (leave_type=$6 OR leave_type=$7))) AND id<>$8",
-          [req.tenantId,existing.employee_id,range.start,range.end,policy.id,policy.name,'Unpaid Leave',leaveId]
+          [req.tenantId,existing.employee_id,allocationYearRange.start,allocationYearRange.end,policy.id,policy.name,'Unpaid Leave',leaveId]
         );
         const priorRows=priorRowsRes.rows;
         const priorIds=priorRows.map(row=>row.id);
