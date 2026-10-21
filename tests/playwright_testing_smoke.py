@@ -198,7 +198,7 @@ async def main():
                             preview_response.status == 200
                             and isinstance(rows, list)
                             and preview.get("month") == MONTH
-                            and isinstance(preview.get("rules"), dict),
+                            and isinstance(preview.get("rules") or preview.get("ruleSnapshot"), dict),
                             f"HTTP {preview_response.status}, rows={len(rows) if isinstance(rows, list) else 'invalid'}",
                         )
 
