@@ -139,10 +139,11 @@ async def main():
                 "Set both PLAYWRIGHT_TEST_EMAIL and PLAYWRIGHT_TEST_PASSWORD GitHub Actions secrets.",
             )
         elif not TEST_EMAIL:
-            skip(
-                "authenticated payroll calculations and approval safeguards",
-                "GitHub Actions secrets PLAYWRIGHT_TEST_EMAIL and PLAYWRIGHT_TEST_PASSWORD are not configured yet.",
-            )
+            missing_auth = "GitHub Actions secrets PLAYWRIGHT_TEST_EMAIL and PLAYWRIGHT_TEST_PASSWORD must be configured for authenticated checks."
+            if os.getenv("PLAYWRIGHT_REQUIRE_AUTH", "").lower() == "true":
+                record("authenticated test credentials are configured", False, missing_auth)
+            else:
+                skip("authenticated payroll calculations and approval safeguards", missing_auth)
         else:
             # All authenticated calls use an isolated browser context and a
             # dedicated test identity. No mutation endpoints are used except
@@ -207,8 +208,9 @@ async def main():
                                 len(rows) > 0,
                                 f"row_count={len(rows)}",
                             )
-                            basis = preview.get("rules", {}).get("salary", {}).get("salaryBasis", "scheduled_days")
-                            final_rounding = preview.get("rules", {}).get("salary", {}).get("finalRounding", "1")
+                            rules_payload = preview.get("rules") or preview.get("ruleSnapshot") or {}
+                            basis = rules_payload.get("salary", {}).get("salaryBasis", "scheduled_days")
+                            final_rounding = rules_payload.get("salary", {}).get("finalRounding", "1")
                             record(
                                 "payroll salary-basis setting is supported",
                                 basis in ("scheduled_days", "calendar_days", "fixed_days"),
