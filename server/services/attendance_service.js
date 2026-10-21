@@ -210,7 +210,9 @@ async function ensureDailyAttendanceForDate(tenantId,dateStr){
   const ruleMap=await getRulesForDate(tenantId,['attendance','break'],dateStr);
   const attendanceSettings=ruleMap.attendance?.settings||{};
   const breakSettings=ruleMap.break?.settings||{};
-  const employees=(await db.query("SELECT e.id,e.shift_id,e.branch_id,s.schedule,s.grace_period_minutes FROM employees e LEFT JOIN shifts s ON s.id=e.shift_id WHERE e.tenant_id=$1 AND e.status='Active'",[tenantId])).rows;
+  // Never materialize attendance before an employee's joining date. Keep legacy
+  // rows with no date_joined eligible, but exclude future hires from past days.
+  const employees=(await db.query("SELECT e.id,e.shift_id,e.branch_id,s.schedule,s.grace_period_minutes FROM employees e LEFT JOIN shifts s ON s.id=e.shift_id WHERE e.tenant_id=$1 AND e.status='Active' AND (e.date_joined IS NULL OR e.date_joined <= $2::date)",[tenantId,dateStr])).rows;
   const existing=(await db.query('SELECT employee_id,status,correction_requested,correction_reviewed_at FROM daily_attendance WHERE tenant_id=$1 AND work_date=$2::date',[tenantId,dateStr])).rows;
   const existingBy=new Map(existing.map(r=>[String(r.employee_id),r]));
   const leaves=(await db.query("SELECT employee_id FROM leave_requests WHERE tenant_id=$1 AND status='Approved' AND start_date <= $2::date AND end_date >= $2::date",[tenantId,dateStr])).rows;
