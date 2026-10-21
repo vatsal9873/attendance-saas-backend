@@ -69,7 +69,7 @@ function render(){
  }).join('');
  root.innerHTML=
  '<div class="sf-titlebar"><div><h1 class="sf-page-title">Payroll</h1><p>Review attendance-based salary, resolve exceptions, approve employee rows and finalize a closed pay period.</p></div>'+
- '<div class="flex flex-wrap items-center gap-2"><label class="text-xs font-semibold text-slate-600" for="payroll-month">Pay period</label><input id="payroll-month" type="month" value="'+esc(selectedMonth)+'" class="h-10 rounded-xl border border-slate-300 px-3 text-sm" onchange="changeMonth(this.value)"><button class="sf-secondary-btn" type="button" onclick="exportPayrollCsv()">Export CSV</button>'+(can?'<button class="sf-secondary-btn" type="button" onclick="openAdvanceModal()">Salary advance</button>':'')+'</div></div>'+
+ '<div class="flex flex-wrap items-center gap-2"><label class="text-xs font-semibold text-slate-600" for="payroll-month">Pay period</label><input id="payroll-month" type="month" value="'+esc(selectedMonth)+'" class="h-10 rounded-xl border border-slate-300 px-3 text-sm" onchange="changeMonth(this.value)"><label class="text-xs text-slate-600 flex items-center gap-2">Export<select id="payroll-export-mode" class="h-10 rounded-xl border border-slate-300 px-2 text-sm"><option value="ready">Ready rows only</option><option value="all">All rows</option><option value="filter">Current filter</option></select></label><button class="sf-secondary-btn" type="button" onclick="exportPayrollCsv()">Export CSV</button>'+(can?'<button class="sf-secondary-btn" type="button" onclick="openAdvanceModal()">Salary advance</button>':'')+'</div></div>'+
  '<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-5">'+
  '<div class="payroll-metric bg-white border border-slate-200 rounded-2xl p-5"><p class="text-xs text-slate-500">Approved net payroll</p><p class="mt-2 text-2xl font-extrabold text-slate-900">'+money(payrollState.totalPayroll)+'</p><p class="mt-1 text-xs text-slate-500">'+Number(payrollState.readyCount||0)+' employee rows marked ready</p></div>'+
  '<div class="payroll-metric bg-white border border-slate-200 rounded-2xl p-5"><p class="text-xs text-slate-500">Pending review</p><p class="mt-2 text-2xl font-extrabold text-slate-900">'+Number(payrollState.pendingCount||0)+'</p><p class="mt-1 text-xs text-slate-500">Rows not yet approved</p></div>'+
@@ -108,15 +108,25 @@ async function runPayroll(){
  const flagged=ready.filter(r=>r.flagged).length;
  const message='Finalize '+selectedMonth+' payroll for '+ready.length+' employee(s), total '+money(ready.reduce((sum,r)=>sum+Number(r.finalSalary||0),0))+'.'+(flagged?' '+flagged+' approved row(s) have review flags.':'')+' This permanently locks the period. Continue?';
  if(!confirm(message))return;
- try{const result=await Api.post('/api/v1/payroll/run',{month:selectedMonth});UI.toast('Payroll finalized. '+Number(result.paidCount||0)+' employee row(s) included.');await load()}
- catch(err){UI.toast(err.message,'error')}
+ try{
+  const checks=await Api.get('/api/v1/payroll/checks?month='+encodeURIComponent(selectedMonth));
+  if((checks.hardBlocks||[]).length){const details=checks.hardBlocks.slice(0,8).map(x=>x.employeeName+': '+x.message).join('\n');alert('Payroll cannot be finalized until hard-blocking issues are fixed:\n'+details);return}
+  const warnings=checks.warnings||[];
+  if(warnings.length){const details=warnings.slice(0,8).map(x=>x.employeeName?x.employeeName+': '+x.message:x.message).join('\n');if(!confirm('Payroll checks found '+warnings.length+' warning(s):\n\n'+details+(warnings.length>8?'\n…plus '+(warnings.length-8)+' more.':'')+'\n\nAcknowledge and record these warnings, then continue?'))return}
+  const result=await Api.post('/api/v1/payroll/run',{month:selectedMonth,acknowledgeWarnings:warnings.length>0});
+  UI.toast('Payroll finalized. '+Number(result.paidCount||0)+' employee row(s) included.');
+  if(result.changedSinceApproval?.length)UI.toast(result.changedSinceApproval.length+' row(s) changed after approval and were returned to Pending.','warning');
+  await load();
+ }catch(err){UI.toast(err.message,'error');await load()}
 }
 function exportPayrollCsv(){
- const rows=filteredRows();if(!rows.length)return UI.toast('There are no payroll rows to export.','error');
+ const mode=$('payroll-export-mode')?.value||'ready';
+ const rows=mode==='all'?payrollState.rows.slice():mode==='filter'?filteredRows():payrollState.rows.filter(r=>r.approvalStatus==='Ready');
+ if(!rows.length)return UI.toast('There are no payroll rows in the selected export scope.','error');
  const headers=['Employee','Employee Code','Department','Salary Unit','Calculation Mode','Monthly CTC','Payable Base Earnings','Payable Days','Payable Hours','Scheduled Days','Present Days','Half Days','Absent Days','Leave Days','Incomplete Days','Gross Salary','Attendance Deductions','Employee Statutory Deductions','Employer Contributions','Employer Cost','Advance Deduction','Overtime Pay','Total Deductions','Net Salary','Salary Structure Warning','Approval','Flagged'];
  const value=(v)=>'"'+String(v??'').replace(/"/g,'""')+'"';
  const lines=[headers.map(value).join(',')].concat(rows.map(r=>[r.employeeName,r.empCode,r.department,r.salaryUnit||'month',r.salaryStructureMode,r.monthlyCtc,r.payableBaseEarnings,r.payableDays,r.payableHours,r.scheduledDays,r.daysPresent,r.daysHalf,r.daysAbsent,r.daysLeave,r.daysIncomplete,r.grossSalary,r.attendanceDeductions,r.statutoryDeductions,r.statutory?.employerTotal||0,r.employerCost,r.advanceDeduction,r.overtimePay,r.totalDeductions,r.finalSalary,r.salaryStructureMessage||'',r.approvalStatus,r.flagged?'Yes':'No'].map(value).join(',')));
- const blob=new Blob(['\uFEFF'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='salarysathi-payroll-'+selectedMonth+'.csv';a.click();URL.revokeObjectURL(url);
+ const blob=new Blob(['\uFEFF'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='salarysathi-payroll-'+selectedMonth+'-'+mode+'.csv';a.click();URL.revokeObjectURL(url);
 }
 function openInfoModal(title,body){
  $('payroll-info-modal')?.remove();const overlay=document.createElement('div');overlay.id='payroll-info-modal';overlay.className='fixed inset-0 z-[100] bg-slate-950/50 p-4 flex items-center justify-center overflow-y-auto';
