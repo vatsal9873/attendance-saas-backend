@@ -19,6 +19,7 @@
 const DAY_LABELS = { mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday', sat: 'Saturday', sun: 'Sunday' };
 const DAY_ORDER = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 let editingShiftId = null;
+let shiftSearch = new URLSearchParams(window.location.search).get('globalSearch') || '';
 
 function minutes(t) { const [h,m] = String(t || '').split(':').map(Number); return h * 60 + m; }
 function isOvernight(cfg) { return !!(cfg && cfg.working && minutes(cfg.end) < minutes(cfg.start)); }
@@ -40,7 +41,9 @@ function summarizeDays(days) {
 async function load() {
   const el = document.getElementById('page-content');
   const data = await Api.get('/api/v1/shifts');
-  const cards = data.shifts.map(s => {
+  const query = String(shiftSearch || '').trim().toLowerCase();
+  const filteredShifts = data.shifts.filter(s => !query || String(s.name || '').toLowerCase().includes(query));
+  const cards = filteredShifts.map(s => {
     const count = assignedCount(s);
     return `
     <div class="bg-white border border-slate-200 rounded-xl p-5">
@@ -74,7 +77,7 @@ async function load() {
       <div><h1 class="text-2xl font-bold text-slate-900">Shifts</h1><p class="text-sm text-slate-500">Define custom time slots, then assign each employee to one from their profile in Employees</p></div>
       <button onclick="openCreateModal()" class="h-10 px-4 inline-flex items-center bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg">+ Create Shift</button>
     </div>
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">${cards || '<p class="text-sm text-slate-400 col-span-2">No shifts yet — create your first one.</p>'}</div>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">${cards || (query ? '<p class="text-sm text-slate-400 col-span-2">No shifts match &quot;' + esc(shiftSearch) + '&quot;.</p>' : '<p class="text-sm text-slate-400 col-span-2">No shifts yet — create your first one.</p>')}</div>
     <div id="shift-modal" class="hidden fixed inset-0 bg-slate-900/40 flex items-center justify-center z-50 p-4">
       <div class="bg-white rounded-xl p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto">
         <h2 id="modal-title" class="text-lg font-semibold text-slate-900 mb-2">Create Shift</h2>
@@ -155,6 +158,10 @@ async function deleteShift(id,assignedCountValue) {
   if(!confirm('Delete this shift?'))return;
   try{await Api.del(`/api/v1/shifts/${id}`);UI.toast('Shift deleted.');await load();}catch(err){UI.toast(err.message,'error');}
 }
+document.addEventListener('salary-sathi:search', event => {
+  shiftSearch = String(event.detail?.query || '').trim();
+  load().catch(err => UI.toast(err.message || 'Could not search shifts.', 'error'));
+});
 UI.run(()=>load());
 </script>
 </body>
