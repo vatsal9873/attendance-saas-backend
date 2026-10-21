@@ -19,11 +19,12 @@
 const DAY_LABELS = { mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday', sat: 'Saturday', sun: 'Sunday' };
 const DAY_ORDER = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 let editingShiftId = null;
-let shiftSearch = new URLSearchParams(window.location.search).get('globalSearch') || '';
 
 function minutes(t) { const [h,m] = String(t || '').split(':').map(Number); return h * 60 + m; }
 function isOvernight(cfg) { return !!(cfg && cfg.working && minutes(cfg.end) < minutes(cfg.start)); }
 function assignedCount(s) { return Number(s.assigned_employee_count ?? s.assignedEmployeeCount ?? 0); }
+
+let shiftSearch = new URLSearchParams(window.location.search).get('globalSearch') || '';
 
 function summarizeDays(days) {
   const working = DAY_ORDER.filter(k => days[k] && days[k].working);
@@ -42,8 +43,9 @@ async function load() {
   const el = document.getElementById('page-content');
   const data = await Api.get('/api/v1/shifts');
   const query = String(shiftSearch || '').trim().toLowerCase();
-  const filteredShifts = data.shifts.filter(s => !query || String(s.name || '').toLowerCase().includes(query));
-  const cards = filteredShifts.map(s => {
+  const allShifts = Array.isArray(data.shifts) ? data.shifts : [];
+  const visibleShifts = allShifts.filter(s => !query || [s.name, summarizeDays(s.days || {})].some(value => String(value || '').toLowerCase().includes(query)));
+  const cards = visibleShifts.map(s => {
     const count = assignedCount(s);
     return `
     <div class="bg-white border border-slate-200 rounded-xl p-5">
@@ -101,13 +103,26 @@ function dayRowHtml(key, cfg) {
   const start = (cfg && cfg.start) || '09:00';
   const end = (cfg && cfg.end) || '18:00';
   const isHalfDay = !!(cfg && cfg.isHalfDay);
-  return `<div class="day-row flex flex-wrap items-center gap-3 p-3 rounded-lg border border-slate-200 transition-colors" data-day="${key}">
-    <label class="flex items-center gap-2 w-32 text-sm font-medium text-slate-700 cursor-pointer"><input type="checkbox" class="day-working h-4 w-4 accent-indigo-600" ${working ? 'checked' : ''} onchange="toggleDayRow('${key}')" /> <span>${DAY_LABELS[key]}</span><span class="day-status text-[10px] px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-500">${working ? 'Working' : 'Off'}</span></label>
-    <input type="time" class="day-start h-8 px-2 border border-slate-300 rounded text-xs" value="${start}" ${working ? '' : 'disabled'} />
-    <span class="text-xs text-slate-400">to</span>
-    <input type="time" class="day-end h-8 px-2 border border-slate-300 rounded text-xs" value="${end}" ${working ? '' : 'disabled'} />
-    <span class="overnight-label hidden text-[11px] font-medium text-indigo-600">Next day</span>
-    <label class="flex items-center gap-1 text-xs text-slate-500 ml-auto"><input type="checkbox" class="day-halfday" ${isHalfDay ? 'checked' : ''} ${working ? '' : 'disabled'} /> Half day</label>
+  return `<div class="day-row shift-day-row" data-day="${key}">
+    <label class="shift-day-label text-sm font-medium text-slate-700 cursor-pointer">
+      <input type="checkbox" class="day-working h-4 w-4 accent-indigo-600" ${working ? 'checked' : ''} onchange="toggleDayRow('${key}')" />
+      <span>${DAY_LABELS[key]}</span>
+      <span class="day-status text-[10px] px-1.5 py-0.5 rounded-full ${working ? 'bg-indigo-50 text-indigo-700' : 'bg-slate-100 text-slate-500'}">${working ? 'Working' : 'Off'}</span>
+    </label>
+    <div class="shift-time-field shift-start-field">
+      <label class="shift-time-label" for="shift-start-${key}">From</label>
+      <input id="shift-start-${key}" type="time" class="day-start" value="${start}" ${working ? '' : 'disabled'} />
+    </div>
+    <span class="shift-time-separator text-xs text-slate-400" aria-hidden="true">to</span>
+    <div class="shift-time-field shift-end-field">
+      <label class="shift-time-label" for="shift-end-${key}">To</label>
+      <input id="shift-end-${key}" type="time" class="day-end" value="${end}" ${working ? '' : 'disabled'} />
+      <span class="overnight-label hidden text-[11px] font-medium text-indigo-600">Next day</span>
+    </div>
+    <label class="day-halfday-label text-xs text-slate-500">
+      <input type="checkbox" class="day-halfday" ${isHalfDay ? 'checked' : ''} ${working ? '' : 'disabled'} />
+      <span>Half day</span>
+    </label>
   </div>`;
 }
 
@@ -160,7 +175,7 @@ async function deleteShift(id,assignedCountValue) {
 }
 document.addEventListener('salary-sathi:search', event => {
   shiftSearch = String(event.detail?.query || '').trim();
-  load().catch(err => UI.toast(err.message || 'Could not search shifts.', 'error'));
+  UI.run(() => load());
 });
 UI.run(()=>load());
 </script>
