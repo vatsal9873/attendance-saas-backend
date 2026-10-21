@@ -291,9 +291,9 @@ async function transitionLeave(req,status,leaveId){
            LEFT JOIN leave_policies p ON p.id=l.leave_policy_id AND p.tenant_id=l.tenant_id
            WHERE l.tenant_id=$1 AND l.employee_id=$2 AND l.status='Approved'
              AND l.start_date >= $3::date AND l.start_date < $4::date
-             AND (l.leave_policy_id=$5 OR (l.leave_policy_id IS NULL AND l.leave_type=ANY($6::text[])))
-             AND l.id<>$7\`,
-          [req.tenantId,existing.employee_id,range.start,range.end,policy.id,[policy.name,'Unpaid Leave'],leaveId]
+             AND (l.leave_policy_id=$5 OR (l.leave_policy_id IS NULL AND (l.leave_type=$6 OR l.leave_type=$7)))
+             AND l.id<>$8\`,
+          [req.tenantId,existing.employee_id,range.start,range.end,policy.id,policy.name,'Unpaid Leave',leaveId]
         );
         syncedUsed=Math.max(number(balanceRow.used_days),number(priorUsage.rows[0]?.used_days));
         if(syncedUsed!==number(balanceRow.used_days))await client.query('UPDATE leave_balances SET used_days=$1,updated_at=NOW() WHERE id=$2',[syncedUsed,balanceRow.id]);
@@ -308,13 +308,11 @@ async function transitionLeave(req,status,leaveId){
         if(configuredPaid&&deductsBalance){
           isPaid=remainingPaidBalance>=1;
           if(isPaid){remainingPaidBalance-=1;balanceUsageIncrement+=1;}
-        }else if(deductsBalance&&!configuredPaid){
-          // Preserve legacy behavior for explicitly unpaid policies that also consume a balance.
-          balanceUsageIncrement+=1;
         }
         allocations.push({workDate,isPaid,units:1});
       }
       const paidUnits=allocations.filter(x=>x.isPaid).reduce((sum,x)=>sum+x.units,0);
+      if(deductsBalance&&!configuredPaid)balanceUsageIncrement=Math.min(leaveDates.length,Math.floor(available));
       const allPaid=allocations.length>0&&allocations.every(x=>x.isPaid);
       requestIsPaid=allPaid;
       if(deductsBalance){
