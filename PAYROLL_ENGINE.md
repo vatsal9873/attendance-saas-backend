@@ -269,7 +269,7 @@ Rules are versioned and payroll snapshots remain immutable. Any rule change that
 
 ## 17. Known gaps — do not claim implemented
 
-- Supplementary payroll for employees left Pending is not implemented. After a run finalizes and locks the month, a pending employee cannot be added to the same period. Needs a confirmed run_no/per-employee uniqueness design.
+- Supplementary payroll for employees left Pending is not implemented. After a run finalizes and locks the month, a pending employee cannot be added to the same period. Proposed schema/API shape is in PAYROLL_PHASE3_DESIGN.md; this remains design-only pending product-owner confirmation.
 - Payroll adjustments for bonuses, deductions, arrears, fines and post-lock corrections are not implemented. Do not mutate finalized snapshots to simulate them.
 - Employee exit/termination date and final settlement are not implemented. Payroll selects status Active employees only.
 - Effective-dated salary profile and shift history are not implemented. Current employee salary/profile and current shift are used for selected month; expected_minutes is not a complete shift-history source.
