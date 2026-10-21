@@ -7,6 +7,7 @@ const { getISTDateStr, formatISTTime, getISTMinutesOfDay } = require('../utils/i
 const { audit } = require('../services/audit_service');
 const { evaluateDayAttendance, ensureDailyAttendanceForDate } = require('../services/attendance_service');
 const { getRulesForDate } = require('../services/rules_service');
+const { assertPayrollMonthUnlocked } = require('../services/payroll_lock_service');
 
 function monthRange(month) {
   if (!/^\d{4}-\d{2}$/.test(String(month || ''))) throw new Error('Invalid month.');
@@ -73,7 +74,7 @@ router.post('/:id/manual-correction', requireRoles('owner','admin','manager'), a
   try{
     const existing=await query('SELECT a.*,s.schedule,s.grace_period_minutes,e.branch_id FROM daily_attendance a JOIN employees e ON e.id=a.employee_id LEFT JOIN shifts s ON s.id=a.shift_id WHERE a.id=$1 AND a.tenant_id=$2',[req.params.id,req.tenantId]);
     if(!existing.rows.length)return res.status(404).json({error:'Attendance record not found.'});
-    const record=existing.rows[0];const workDate=record.work_date instanceof Date?record.work_date.toISOString().slice(0,10):String(record.work_date).slice(0,10);
+    const record=existing.rows[0];const workDate=record.work_date instanceof Date?record.work_date.toISOString().slice(0,10):String(record.work_date).slice(0,10);await assertPayrollMonthUnlocked(req.tenantId,workDate);
     const toDateTime=(value,base)=>{const dt=new Date(base+'T'+String(value).trim()+':00+05:30');if(Number.isNaN(dt.getTime()))throw new Error('Invalid correction time.');return dt.toISOString()};
     const newIn=hasFirstIn?toDateTime(firstIn,workDate):record.first_in;
     const newOut=hasLastOut?proposedOutDate(workDate,newIn,lastOut.trim()).toISOString():record.last_out;
@@ -83,7 +84,7 @@ router.post('/:id/manual-correction', requireRoles('owner','admin','manager'), a
     const upd=await query(`UPDATE daily_attendance SET first_in=$1,last_out=$2,status=$3,effective_minutes=$4,expected_minutes=$5,overtime_minutes=$6,late_minutes=$7,early_leave_minutes=$8,is_half_day=$9,is_weekly_off=$10,is_holiday=$11,holiday_name=$12,holiday_paid=$13,week_of_month=$14,correction_requested=FALSE,correction_reviewed_by=$15,correction_reviewed_at=NOW(),correction_reason=$16,break_minutes=$17,excess_break_minutes=$18,open_break=$19,updated_at=NOW() WHERE id=$20 AND tenant_id=$21 RETURNING *`,[newIn,newOut,evaluated.status,evaluated.effectiveMinutes,evaluated.expectedMinutes,evaluated.overtimeMinutes,evaluated.lateMinutes,evaluated.earlyLeaveMinutes,evaluated.isHalfDay,evaluated.isWeeklyOff,evaluated.isHoliday,evaluated.holidayName,evaluated.holidayPaid,evaluated.weekOfMonth,req.user.id,normalizedReason,evaluated.breakMinutes,evaluated.excessBreakMinutes,evaluated.openBreak,req.params.id,req.tenantId]);
     await audit({tenantId:req.tenantId,userId:req.user.id,action:'attendance.manual_correction',entityType:'attendance',entityId:req.params.id,metadata:{originalFirstIn:record.first_in,originalLastOut:record.last_out,newFirstIn:newIn,newLastOut:newOut,reason:normalizedReason,changedBy:req.user.id,changedAt:new Date().toISOString()},ipAddress:req.ip});
     res.json({attendance:upd.rows[0]});
-  }catch(err){console.error('[Manual Attendance Correction Error]',err);res.status(400).json({error:err.message||'Failed to correct attendance.'})}
+  }catch(err){console.error('[Manual Attendance Correction Error]',err);res.status(err.statusCode||400).json({error:err.message||'Failed to correct attendance.'})}
 });
 
 
@@ -96,12 +97,13 @@ router.post('/:id/correction', requireRoles('owner', 'admin', 'manager'), async 
     if (!existing.rows.length) return res.status(404).json({ error: 'Record not found.' });
     if (existing.rows[0].correction_requested) return res.status(409).json({ error: 'This attendance record already has a pending correction.' });
     const workDate = existing.rows[0].work_date instanceof Date ? existing.rows[0].work_date.toISOString().slice(0, 10) : String(existing.rows[0].work_date).slice(0, 10);
+    await assertPayrollMonthUnlocked(req.tenantId,workDate);
     const proposedDateTime = proposedOutDate(workDate, existing.rows[0].first_in, proposedOut);
     const result = await query(`UPDATE daily_attendance SET correction_requested = TRUE, correction_reason = $1, proposed_out = $2, correction_requested_by = $3, correction_reviewed_by = NULL, correction_reviewed_at = NULL, updated_at = NOW() WHERE id = $4 AND tenant_id = $5 AND correction_requested = FALSE RETURNING *`, [String(reason || '').trim() || null, proposedDateTime, req.user.id, req.params.id, req.tenantId]);
     if (!result.rows.length) return res.status(409).json({ error: 'Correction was already requested. Refresh and try again.' });
     await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'attendance.correction_requested', entityType: 'attendance', entityId: req.params.id, metadata: { originalOut: existing.rows[0].last_out, proposedOut: proposedDateTime.toISOString(), reason: String(reason || '').trim() || null, changedAt: new Date().toISOString() }, ipAddress: req.ip });
     res.json({ attendance: result.rows[0] });
-  } catch (err) { console.error('[Request Correction Error]', err); res.status(400).json({ error: err.message || 'Failed to request correction.' }); }
+  } catch (err) { console.error('[Request Correction Error]', err); res.status(err.statusCode||400).json({ error: err.message || 'Failed to request correction.' }); }
 });
 
 router.post('/:id/approve-correction', requireRoles('owner', 'admin', 'manager'), async (req, res) => {
@@ -114,6 +116,7 @@ router.post('/:id/approve-correction', requireRoles('owner', 'admin', 'manager')
     );
     if (existing.rows.length === 0) return res.status(404).json({ error: 'Record not found.' });
     const record = existing.rows[0];
+     await assertPayrollMonthUnlocked(req.tenantId,record.work_date);
     if (!record.correction_requested || !record.proposed_out) return res.status(400).json({ error: 'No pending proposed out time is available.' });
     if (record.correction_requested_by && String(record.correction_requested_by) === String(req.user.id)) return res.status(403).json({ error: 'The person who requested a correction cannot approve the same correction.' });
     const proposedOut = new Date(record.proposed_out);
@@ -146,7 +149,7 @@ router.post('/:id/approve-correction', requireRoles('owner', 'admin', 'manager')
     if (!result.rows.length) return res.status(409).json({ error: 'Correction was already processed. Refresh and try again.' });
     await audit({ tenantId: req.tenantId, userId: req.user.id, action: 'attendance.correction_approved', entityType: 'attendance', entityId: req.params.id, metadata: { requestedBy: record.correction_requested_by || null, originalOut: record.last_out, newOut: proposedOut.toISOString(), reason: record.correction_reason || null, effectiveMinutes: evaluated.effectiveMinutes, overtimeMinutes: evaluated.overtimeMinutes, status: evaluated.status, changedAt: new Date().toISOString() }, ipAddress: req.ip });
     res.json({ attendance: result.rows[0] });
-  } catch (err) { console.error('[Approve Correction Error]', err); res.status(500).json({ error: 'Failed to approve correction.' }); }
+  } catch (err) { console.error('[Approve Correction Error]', err); res.status(err.statusCode||500).json({ error: err.message||'Failed to approve correction.' }); }
 });
 
 router.get('/daily', async (req, res) => {
@@ -330,28 +333,28 @@ router.put('/breaks/:id', requireRoles('owner','admin','manager'), async(req,res
   try{
     const r=await query('SELECT * FROM attendance_breaks WHERE id=$1 AND tenant_id=$2',[req.params.id,req.tenantId]);
     if(!r.rows.length)return res.status(404).json({error:'Break not found.'});
-    const row=r.rows[0],workDate=row.work_date instanceof Date?row.work_date.toISOString().slice(0,10):String(row.work_date).slice(0,10);
+    const row=r.rows[0],workDate=row.work_date instanceof Date?row.work_date.toISOString().slice(0,10):String(row.work_date).slice(0,10);await assertPayrollMonthUnlocked(req.tenantId,workDate);
     const ended=new Date(workDate+'T'+endedAt+':00+05:30');
     if(Number.isNaN(ended.getTime())||ended<=new Date(row.started_at))return res.status(400).json({error:'Break end must be after its start.'});
     const upd=await query('UPDATE attendance_breaks SET ended_at=$1,ended_by=$2 WHERE id=$3 AND tenant_id=$4 RETURNING *',[ended.toISOString(),req.user.id,req.params.id,req.tenantId]);
     await audit({tenantId:req.tenantId,userId:req.user.id,action:'attendance.break_corrected',entityType:'attendance_break',entityId:req.params.id,metadata:{originalEndedAt:row.ended_at,newEndedAt:ended.toISOString(),reason,changedAt:new Date().toISOString()},ipAddress:req.ip});
     await ensureDailyAttendanceForDate(req.tenantId,workDate);
     res.json({break:upd.rows[0]});
-  }catch(err){console.error('[Break Correction Error]',err);res.status(400).json({error:err.message||'Failed to correct break.'})}
+  }catch(err){console.error('[Break Correction Error]',err);res.status(err.statusCode||400).json({error:err.message||'Failed to correct break.'})}
 });
 
 router.post('/overtime/:id/approve', requireRoles('owner','admin','manager'), async(req,res)=>{
   try{
     const r=await query('SELECT a.*,e.name AS employee_name FROM daily_attendance a JOIN employees e ON e.id=a.employee_id WHERE a.id=$1 AND a.tenant_id=$2',[req.params.id,req.tenantId]);
     if(!r.rows.length)return res.status(404).json({error:'Attendance record not found.'});
-    const row=r.rows[0];const minutes=Number(row.overtime_minutes||0);
+    const row=r.rows[0];await assertPayrollMonthUnlocked(req.tenantId,row.work_date);const minutes=Number(row.overtime_minutes||0);
     const updated=await query(`INSERT INTO overtime_approvals(tenant_id,employee_id,work_date,overtime_minutes,status,reason,approved_by,approved_at,updated_at)
       VALUES($1,$2,$3,$4,'Approved',$5,$6,NOW(),NOW())
       ON CONFLICT(tenant_id,employee_id,work_date) DO UPDATE SET overtime_minutes=$4,status='Approved',reason=$5,approved_by=$6,approved_at=NOW(),updated_at=NOW()
       RETURNING *`,[req.tenantId,row.employee_id,row.work_date,minutes,String(req.body?.reason||'Approved by manager').slice(0,500),req.user.id]);
     await audit({tenantId:req.tenantId,userId:req.user.id,action:'overtime.approved',entityType:'attendance',entityId:row.id,metadata:{workDate:row.work_date,overtimeMinutes:minutes},ipAddress:req.ip});
     res.json({approval:updated.rows[0]});
-  }catch(err){console.error('[Overtime Approval Error]',err);res.status(500).json({error:'Failed to approve overtime.'})}
+  }catch(err){console.error('[Overtime Approval Error]',err);res.status(err.statusCode||500).json({error:err.message||'Failed to approve overtime.'})}
 });
 
 module.exports = router;

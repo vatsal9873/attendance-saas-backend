@@ -4,6 +4,7 @@ const { verifyToken, requireRoles } = require('../middleware/auth');
 const { tenantContext } = require('../middleware/tenant_context');
 const { getISTDateStr } = require('../utils/istTime');
 const { audit } = require('../services/audit_service');
+const { assertPayrollMonthUnlocked, assertPayrollRangeUnlocked } = require('../services/payroll_lock_service');
 const {
   ensureDefaultLeavePolicies,
   initializeBalances,
@@ -27,8 +28,22 @@ function parseDateOnly(value) {
   return Number.isNaN(dt.getTime()) || dt.toISOString().slice(0, 10) !== value ? null : dt;
 }
 function inclusiveDays(start, end) { return Math.round((end - start) / 86400000) + 1; }
+function nextDate(value) {
+  const d=parseDateOnly(String(value||'').slice(0,10));
+  if(!d)throw Object.assign(new Error('A valid ISO work date is required.'),{statusCode:400});
+  d.setUTCDate(d.getUTCDate()+1);
+  return d.toISOString().slice(0,10);
+}
+function dateRange(startValue,endExclusiveValue) {
+  const start=parseDateOnly(startValue),end=parseDateOnly(endExclusiveValue);
+  if(!start||!end||end<start)return [];
+  const dates=[];
+  for(const d=new Date(start);d<end;d.setUTCDate(d.getUTCDate()+1))dates.push(d.toISOString().slice(0,10));
+  return dates;
+}
 function yearRange(year) { return { start: `${year}-01-01`, end: `${Number(year) + 1}-01-01` }; }
 function cleanDate(value) { return value instanceof Date ? value.toISOString().slice(0, 10) : String(value || '').slice(0, 10); }
+function dateOnly(value) { const date=cleanDate(value); return parseDateOnly(date) ? date : ''; }
 function normalizeLegacyBalances(value) {
   if (!value) return {};
   if (typeof value === 'object') return value;
@@ -225,7 +240,7 @@ router.post('/', requireRoles('owner','admin','manager'), async (req,res) => {
     if(!(await employeeEligible(req.tenantId,employeeId,policy,cleanDate(start))))return res.status(400).json({error:'Employee is not eligible for this leave policy or it is outside the policy effective dates.'});
     const overlapRes=await query(`SELECT id FROM leave_requests WHERE tenant_id=$1 AND employee_id=$2 AND status IN ('Pending','Approved') AND start_date <= $4::date AND end_date >= $3::date LIMIT 1`,[req.tenantId,employeeId,startDate,endDate]);
     if(overlapRes.rows.length)return res.status(409).json({error:'This employee already has a pending or approved leave overlapping these dates.'});
-    if(policy.deductsBalance){const balanceRow=await ensureBalance(req.tenantId,employeeId,policy,yearOf(start));const usage=await approvedUsageForBalance(req.tenantId,employeeId,policy,`${yearOf(start)}-01-01`,`${yearOf(start)+1}-01-01`);const available=number(balanceRow?.allocated_days)+number(balanceRow?.adjustment_days)-Math.max(number(balanceRow?.used_days),usage);if(finalDays>available)return res.status(400).json({error:`Insufficient ${policy.name} balance. Available: ${available} day(s).`});}
+    if(policy.deductsBalance)await ensureBalance(req.tenantId,employeeId,policy,yearOf(start)); // Excess requested days are allocated unpaid at approval, in date order.
     const storedLeaveType=policy.paid?policy.name:'Unpaid Leave';
     const insertRes=await query(`INSERT INTO leave_requests(tenant_id,employee_id,leave_type,leave_policy_id,is_paid,start_date,end_date,days_count,reason,status,applied_on) VALUES($1,$2,$3,$4,$5,$6::date,$7::date,$8,$9,'Pending',$10::date) RETURNING *`,[req.tenantId,employeeId,storedLeaveType,policy.id,policy.paid,startDate,endDate,finalDays,String(reason||'').trim(),getISTDateStr()]);
     if(!policy.requiresApproval){const transition=await transitionLeave(req,'Approved',insertRes.rows[0].id);return res.status(transition.code).json(transition.body);}
@@ -247,7 +262,7 @@ async function transitionLeave(req,status,leaveId){
       if(policyMeta.rows.length)Object.assign(existing,policyMeta.rows[0]);
     }
     if(existing.status===status){await client.query('ROLLBACK');return{code:409,body:{error:`Leave request is already ${status}.`}};} if(existing.status!=='Pending'){await client.query('ROLLBACK');return{code:409,body:{error:'Only pending leave requests can be approved or rejected.'}};}
-    let balanceBefore=null,balanceAfter=null;
+    let balanceBefore=null,balanceAfter=null,requestIsPaid=null;
     if(status==='Approved'){
       let policy = null;
       if (existing.policy_id_actual) {
@@ -255,33 +270,214 @@ async function transitionLeave(req,status,leaveId){
         if (policyRes.rows.length) policy = mapPolicy(policyRes.rows[0]);
       }
       if (!policy) policy = await getPolicyForLeave(req.tenantId, { leaveType: existing.leave_type });
-      const deducts=policy?Boolean(policy.deductsBalance):existing.leave_type!=='Unpaid Leave';
-      if(deducts){
-        const year=yearOf(existing.start_date); let balanceRes=await client.query('SELECT * FROM leave_balances WHERE tenant_id=$1 AND employee_id=$2 AND policy_id=$3 AND leave_year=$4 FOR UPDATE',[req.tenantId,existing.employee_id,policy.id,year]);
-        if(!balanceRes.rows.length){await client.query('INSERT INTO leave_balances(tenant_id,employee_id,policy_id,leave_year,allocated_days,used_days,adjustment_days) VALUES($1,$2,$3,$4,$5,0,0) ON CONFLICT DO NOTHING',[req.tenantId,existing.employee_id,policy.id,year,policy.annualAllowance]);balanceRes=await client.query('SELECT * FROM leave_balances WHERE tenant_id=$1 AND employee_id=$2 AND policy_id=$3 AND leave_year=$4 FOR UPDATE',[req.tenantId,existing.employee_id,policy.id,year]);}
-        const balanceRow=balanceRes.rows[0]; const range=yearRange(year); const priorUsage=await client.query(`SELECT COALESCE(SUM(days_count),0)::numeric AS used_days FROM leave_requests WHERE tenant_id=$1 AND employee_id=$2 AND status='Approved' AND start_date >= $3::date AND start_date < $4::date AND (leave_policy_id=$5 OR (leave_policy_id IS NULL AND leave_type=$6)) AND id<>$7`,[req.tenantId,existing.employee_id,range.start,range.end,policy.id,policy.paid?policy.name:'Unpaid Leave',leaveId]);
-        const syncedUsed=Math.max(number(balanceRow.used_days),number(priorUsage.rows[0]?.used_days)); if(syncedUsed!==number(balanceRow.used_days))await client.query('UPDATE leave_balances SET used_days=$1,updated_at=NOW() WHERE id=$2',[syncedUsed,balanceRow.id]);
-        balanceBefore=number(balanceRow.allocated_days)+number(balanceRow.adjustment_days)-syncedUsed; if(Number(existing.days_count)>balanceBefore){await client.query('ROLLBACK');return{code:409,body:{error:`Insufficient ${existing.policy_name||existing.leave_type} balance. Available: ${balanceBefore} day(s).`}};} balanceAfter=balanceBefore-Number(existing.days_count); await client.query('UPDATE leave_balances SET used_days=$1,updated_at=NOW() WHERE id=$2',[syncedUsed+Number(existing.days_count),balanceRow.id]);
-        const legacyKey = LEGACY_BALANCE_KEYS[policy.name];
-        if (legacyKey) {
-          const legacyRes = await client.query('SELECT leave_balances FROM employees WHERE id=$1 AND tenant_id=$2 FOR UPDATE', [existing.employee_id, req.tenantId]);
-          if (legacyRes.rows.length) {
-            const legacy = normalizeLegacyBalances(legacyRes.rows[0].leave_balances);
-            const item = legacy[legacyKey] && typeof legacy[legacyKey] === 'object' ? legacy[legacyKey] : { total: number(policy.annualAllowance), used: 0 };
-            item.used = number(item.used) + Number(existing.days_count);
-            if (item.total === undefined) item.total = number(policy.annualAllowance);
-            legacy[legacyKey] = item;
-            await client.query('UPDATE employees SET leave_balances=$1,updated_at=NOW() WHERE id=$2 AND tenant_id=$3', [JSON.stringify(legacy), existing.employee_id, req.tenantId]);
+      const startValue=cleanDate(existing.start_date),endValue=cleanDate(existing.end_date);
+      const start=parseDateOnly(startValue),end=parseDateOnly(endValue);
+      const leaveDates=[];
+      for(let d=new Date(start);d<=end;d.setUTCDate(d.getUTCDate()+1))leaveDates.push(d.toISOString().slice(0,10));
+      const configuredPaid=policy?Boolean(policy.paid):(existing.is_paid===null||existing.is_paid===undefined?true:Boolean(existing.is_paid));
+      const deductsBalance=Boolean(policy&&policy.deductsBalance);
+      let balanceUsageIncrement=0;
+      let available=0;
+      let syncedUsed=0;
+      let priorUsed=0;
+      let balanceRow=null;
+      if(deductsBalance){
+        const year=yearOf(existing.start_date);
+        let balanceRes=await client.query('SELECT * FROM leave_balances WHERE tenant_id=$1 AND employee_id=$2 AND policy_id=$3 AND leave_year=$4 FOR UPDATE',[req.tenantId,existing.employee_id,policy.id,year]);
+        if(!balanceRes.rows.length){
+          await client.query('INSERT INTO leave_balances(tenant_id,employee_id,policy_id,leave_year,allocated_days,used_days,adjustment_days) VALUES($1,$2,$3,$4,$5,0,0) ON CONFLICT DO NOTHING',[req.tenantId,existing.employee_id,policy.id,year,policy.annualAllowance]);
+          balanceRes=await client.query('SELECT * FROM leave_balances WHERE tenant_id=$1 AND employee_id=$2 AND policy_id=$3 AND leave_year=$4 FOR UPDATE',[req.tenantId,existing.employee_id,policy.id,year]);
+        }
+        balanceRow=balanceRes.rows[0];
+        const range=yearRange(year);
+        const priorUsage=await client.query(
+          `SELECT l.id,l.days_count,l.is_paid,p.paid AS policy_paid,p.deducts_balance AS policy_deducts_balance
+           FROM leave_requests l
+           LEFT JOIN leave_policies p ON p.id=l.leave_policy_id AND p.tenant_id=l.tenant_id
+           WHERE l.tenant_id=$1 AND l.employee_id=$2 AND l.status='Approved'
+             AND l.start_date >= $3::date AND l.start_date < $4::date
+             AND (l.leave_policy_id=$5 OR (l.leave_policy_id IS NULL AND (l.leave_type=$6 OR l.leave_type=$7)))
+             AND l.id<>$8`,
+          [req.tenantId,existing.employee_id,range.start,range.end,policy.id,policy.name,'Unpaid Leave',leaveId]
+        );
+        if(priorUsage.rows.length){
+          const priorIds=priorUsage.rows.map(row=>row.id);
+          const allocationPlaceholders=priorIds.map((_,i)=>'$'+(i+3)).join(',');
+          const priorAllocations=await client.query(
+            `SELECT leave_request_id,units,is_paid FROM leave_day_allocations
+             WHERE tenant_id=$1 AND employee_id=$2 AND leave_request_id IN (${allocationPlaceholders})`,
+            [req.tenantId,existing.employee_id,...priorIds]
+          );
+          const allocationsByLeave=new Map();
+          for(const allocation of priorAllocations.rows){
+            const key=String(allocation.leave_request_id);
+            if(!allocationsByLeave.has(key))allocationsByLeave.set(key,[]);
+            allocationsByLeave.get(key).push(allocation);
+          }
+          for(const prior of priorUsage.rows){
+            const allocations=allocationsByLeave.get(String(prior.id))||[];
+            // Stored is_paid is authoritative. For older rows where it is null, use the
+            // configured policy flag; only paid units consume the paid leave balance.
+            const isPaid=prior.is_paid!==null&&prior.is_paid!==undefined
+              ?Boolean(prior.is_paid)
+              :(prior.policy_paid===null||prior.policy_paid===undefined?true:Boolean(prior.policy_paid));
+            if(allocations.length){
+              priorUsed+=allocations.filter(item=>Boolean(item.is_paid)).reduce((sum,item)=>sum+Number(item.units||1),0);
+            }else if(isPaid){
+              priorUsed+=Number(prior.days_count||0);
+            }
+          }
+        }
+        syncedUsed=Math.max(number(balanceRow.used_days),priorUsed);
+        if(syncedUsed!==number(balanceRow.used_days))await client.query('UPDATE leave_balances SET used_days=$1,updated_at=NOW() WHERE id=$2',[syncedUsed,balanceRow.id]);
+        balanceBefore=number(balanceRow.allocated_days)+number(balanceRow.adjustment_days)-syncedUsed;
+        available=Math.max(0,balanceBefore);
+      }
+
+      const allocations=[];
+      let allocationsPersisted=false;
+      let remainingPaidBalance=available;
+      if(configuredPaid&&deductsBalance&&balanceRow){
+        // Reallocate the full policy/year by date, not approval order. This ensures an older leave
+        // request approved later takes paid balance priority over later-dated approvals.
+        const allocationYearRange=yearRange(yearOf(existing.start_date));
+        const priorRowsRes=await client.query(
+          "SELECT id,start_date,end_date,days_count,is_paid,leave_type,leave_policy_id FROM leave_requests WHERE tenant_id=$1 AND employee_id=$2 AND status='Approved' AND start_date >= $3::date AND start_date < $4::date AND (leave_policy_id=$5 OR (leave_policy_id IS NULL AND (leave_type=$6 OR leave_type=$7))) AND id<>$8",
+          [req.tenantId,existing.employee_id,allocationYearRange.start,allocationYearRange.end,policy.id,policy.name,'Unpaid Leave',leaveId]
+        );
+        const priorRows=priorRowsRes.rows;
+        const priorIds=priorRows.map(row=>row.id);
+        let previousAllocationRows=[];
+        if(priorIds.length){
+          const placeholders=priorIds.map((_,i)=>'$'+(i+3)).join(',');
+          const found=await client.query(
+            "SELECT leave_request_id,work_date,units,is_paid FROM leave_day_allocations WHERE tenant_id=$1 AND employee_id=$2 AND leave_request_id IN ("+placeholders+")",
+            [req.tenantId,existing.employee_id,...priorIds]
+          );
+          previousAllocationRows=found.rows;
+        }
+        const previousAllocations=new Map();
+        for(const item of previousAllocationRows){
+          previousAllocations.set(String(item.leave_request_id)+'|'+dateOnly(item.work_date),item);
+        }
+        const currentRequest={id:leaveId,start_date:startValue,end_date:endValue,days_count:leaveDates.length,is_paid:existing.is_paid,leave_type:existing.leave_type,leave_policy_id:policy.id};
+        const allRequests=[...priorRows,currentRequest];
+        const entries=[];
+        for(const request of allRequests){
+          const dates=dateRange(dateOnly(request.start_date),nextDate(dateOnly(request.end_date)));
+          for(const workDate of dates)entries.push({requestId:String(request.id),request,workDate,units:1,isCurrent:String(request.id)===String(leaveId)});
+        }
+        entries.sort((a,b)=>a.workDate.localeCompare(b.workDate)||a.requestId.localeCompare(b.requestId));
+        const balanceLimit=Math.max(0,number(balanceRow.allocated_days)+number(balanceRow.adjustment_days));
+        const untrackedUsed=Math.max(0,syncedUsed-priorUsed);
+        remainingPaidBalance=Math.max(0,balanceLimit-untrackedUsed);
+        let newTotalPaidUnits=0;
+        for(const entry of entries){
+          entry.isPaid=remainingPaidBalance>=entry.units;
+          if(entry.isPaid){remainingPaidBalance-=entry.units;newTotalPaidUnits+=entry.units;}
+        }
+        // If reallocation changes the paid status of any older leave date in a finalized period,
+        // reject it instead of silently changing historical pay.
+        for(const entry of entries.filter(item=>!item.isCurrent)){
+          const key=entry.requestId+'|'+entry.workDate;
+          const old=previousAllocations.get(key);
+          const oldPaid=old?Boolean(old.is_paid):(entry.request.is_paid===null||entry.request.is_paid===undefined?true:Boolean(entry.request.is_paid));
+          if(oldPaid!==entry.isPaid)await assertPayrollMonthUnlocked(req.tenantId,entry.workDate,client.query.bind(client));
+        }
+        const paidByRequest=new Map();
+        for(const entry of entries){
+          const key=entry.requestId;
+          if(!paidByRequest.has(key))paidByRequest.set(key,[]);
+          paidByRequest.get(key).push(entry);
+          await client.query(
+            "INSERT INTO leave_day_allocations(tenant_id,leave_request_id,employee_id,policy_id,work_date,units,is_paid) VALUES($1,$2,$3,$4,$5::date,$6,$7) ON CONFLICT(tenant_id,leave_request_id,work_date) DO UPDATE SET policy_id=EXCLUDED.policy_id,units=EXCLUDED.units,is_paid=EXCLUDED.is_paid",
+            [req.tenantId,entry.requestId,existing.employee_id,entry.request.leave_policy_id||policy.id,entry.workDate,entry.units,entry.isPaid]
+          );
+        }
+        for(const prior of priorRows){
+          const requestEntries=paidByRequest.get(String(prior.id))||[];
+          const fullyPaid=requestEntries.length>0&&requestEntries.every(item=>item.isPaid);
+          if(Boolean(prior.is_paid)!==fullyPaid||prior.is_paid===null||prior.is_paid===undefined){
+            await client.query("UPDATE leave_requests SET is_paid=$1 WHERE id=$2 AND tenant_id=$3 AND status='Approved'",[fullyPaid,prior.id,req.tenantId]);
+          }
+        }
+        const currentAllocations=paidByRequest.get(String(leaveId))||[];
+        for(const entry of currentAllocations)allocations.push({workDate:entry.workDate,isPaid:entry.isPaid,units:entry.units});
+        const allPaid=allocations.length>0&&allocations.every(item=>item.isPaid);
+        requestIsPaid=allPaid;
+        const balanceUsageIncrement=newTotalPaidUnits-priorUsed;
+        balanceBefore=Math.max(0,balanceLimit-untrackedUsed-priorUsed);
+        balanceAfter=Math.max(0,balanceLimit-untrackedUsed-newTotalPaidUnits);
+        await client.query("UPDATE leave_balances SET used_days=$1,updated_at=NOW() WHERE id=$2",[untrackedUsed+newTotalPaidUnits,balanceRow.id]);
+        const legacyKey=LEGACY_BALANCE_KEYS[policy.name];
+        if(legacyKey&&balanceUsageIncrement!==0){
+          const legacyRes=await client.query('SELECT leave_balances FROM employees WHERE id=$1 AND tenant_id=$2 FOR UPDATE',[existing.employee_id,req.tenantId]);
+          if(legacyRes.rows.length){
+            const legacy=normalizeLegacyBalances(legacyRes.rows[0].leave_balances);
+            const item=legacy[legacyKey]&&typeof legacy[legacyKey]==='object'?legacy[legacyKey]:{total:number(policy.annualAllowance),used:0};
+            item.used=Math.max(0,number(item.used)+balanceUsageIncrement);
+            if(item.total===undefined)item.total=number(policy.annualAllowance);
+            legacy[legacyKey]=item;
+            await client.query('UPDATE employees SET leave_balances=$1,updated_at=NOW() WHERE id=$2 AND tenant_id=$3',[JSON.stringify(legacy),existing.employee_id,req.tenantId]);
+          }
+        }
+        allocationsPersisted=true;
+      }else{
+        for(const workDate of leaveDates){
+          let isPaid=configuredPaid;
+          if(configuredPaid&&deductsBalance){
+            isPaid=remainingPaidBalance>=1;
+            if(isPaid){remainingPaidBalance-=1;balanceUsageIncrement+=1;}
+          }
+          allocations.push({workDate,isPaid,units:1});
+        }
+        const paidUnits=allocations.filter(item=>item.isPaid).reduce((sum,item)=>sum+item.units,0);
+        if(deductsBalance&&!configuredPaid)balanceUsageIncrement=Math.min(leaveDates.length,Math.floor(available));
+        requestIsPaid=allocations.length>0&&allocations.every(item=>item.isPaid);
+        if(deductsBalance){
+          if(configuredPaid)balanceUsageIncrement=paidUnits;
+          balanceAfter=Math.max(0,available-balanceUsageIncrement);
+          await client.query('UPDATE leave_balances SET used_days=$1,updated_at=NOW() WHERE id=$2',[syncedUsed+balanceUsageIncrement,balanceRow.id]);
+          const legacyKey=LEGACY_BALANCE_KEYS[policy.name];
+          if(legacyKey&&balanceUsageIncrement>0){
+            const legacyRes=await client.query('SELECT leave_balances FROM employees WHERE id=$1 AND tenant_id=$2 FOR UPDATE',[existing.employee_id,req.tenantId]);
+            if(legacyRes.rows.length){
+              const legacy=normalizeLegacyBalances(legacyRes.rows[0].leave_balances);
+              const item=legacy[legacyKey]&&typeof legacy[legacyKey]==='object'?legacy[legacyKey]:{total:number(policy.annualAllowance),used:0};
+              item.used=number(item.used)+balanceUsageIncrement;
+              if(item.total===undefined)item.total=number(policy.annualAllowance);
+              legacy[legacyKey]=item;
+              await client.query('UPDATE employees SET leave_balances=$1,updated_at=NOW() WHERE id=$2 AND tenant_id=$3',[JSON.stringify(legacy),existing.employee_id,req.tenantId]);
+            }
           }
         }
       }
-      const startValue=cleanDate(existing.start_date),endValue=cleanDate(existing.end_date),start=parseDateOnly(startValue),end=parseDateOnly(endValue);
-      for(let d=new Date(start);d<=end;d.setUTCDate(d.getUTCDate()+1)){const dateStr=d.toISOString().slice(0,10);await client.query(`INSERT INTO daily_attendance(tenant_id,employee_id,work_date,status,updated_at) VALUES($1,$2,$3::date,'On Leave',NOW()) ON CONFLICT(tenant_id,employee_id,work_date) DO UPDATE SET status=CASE WHEN daily_attendance.status IN ('Absent','Off','On Leave') THEN 'On Leave' ELSE daily_attendance.status END,updated_at=NOW()`,[req.tenantId,existing.employee_id,dateStr]);}
+      // Allocation rows are authoritative for mixed paid/unpaid requests; request-level is_paid
+      // remains true only when every day is paid, for compatibility with older readers.
+      if(!allocationsPersisted){
+        for(const allocation of allocations){
+          await client.query(
+            "INSERT INTO leave_day_allocations(tenant_id,leave_request_id,employee_id,policy_id,work_date,units,is_paid) VALUES($1,$2,$3,$4,$5::date,$6,$7) ON CONFLICT(tenant_id,leave_request_id,work_date) DO UPDATE SET policy_id=EXCLUDED.policy_id,units=EXCLUDED.units,is_paid=EXCLUDED.is_paid",
+            [req.tenantId,leaveId,existing.employee_id,policy?.id||existing.leave_policy_id||null,allocation.workDate,allocation.units,allocation.isPaid]
+          );
+        }
+      }
+      await assertPayrollRangeUnlocked(req.tenantId,startValue,endValue,client.query.bind(client));
+      for(const dateStr of leaveDates){
+        await client.query(
+          `INSERT INTO daily_attendance(tenant_id,employee_id,work_date,status,updated_at)
+           VALUES($1,$2,$3::date,'On Leave',NOW())
+           ON CONFLICT(tenant_id,employee_id,work_date) DO UPDATE SET
+             status=CASE WHEN daily_attendance.status IN ('Absent','Off','On Leave') THEN 'On Leave' ELSE daily_attendance.status END,
+             updated_at=NOW()`,
+          [req.tenantId,existing.employee_id,dateStr]
+        );
+      }
     }
-    const updateRes=await client.query(`UPDATE leave_requests SET status=$1,reviewed_by=$2,reviewed_at=NOW(),balance_before=$3,balance_after=$4 WHERE id=$5 AND tenant_id=$6 AND status='Pending' RETURNING *`,[status,req.user.id,balanceBefore,balanceAfter,leaveId,req.tenantId]);
+    const updateRes=await client.query(`UPDATE leave_requests SET status=$1,reviewed_by=$2,reviewed_at=NOW(),balance_before=$3,balance_after=$4,is_paid=COALESCE($5,is_paid) WHERE id=$6 AND tenant_id=$7 AND status='Pending' RETURNING *`,[status,req.user.id,balanceBefore,balanceAfter,requestIsPaid,leaveId,req.tenantId]);
     if(!updateRes.rows.length){await client.query('ROLLBACK');return{code:409,body:{error:'Leave request was changed by another user. Refresh and try again.'}};}
     await client.query('COMMIT');
-    await audit({tenantId:req.tenantId,userId:req.user.id,action:`leave.${status.toLowerCase()}`,entityType:'leave_request',entityId:leaveId,metadata:{employeeId:existing.employee_id,days:Number(existing.days_count)},ipAddress:req.ip});
+    await audit({tenantId:req.tenantId,userId:req.user.id,action:`leave.${status.toLowerCase()}`,entityType:'leave_request',entityId:leaveId,metadata:{employeeId:existing.employee_id,days:Number(existing.days_count),requestIsPaid,status,allocationsCreated:status==='Approved'},ipAddress:req.ip});
     return{code:200,body:{leaveRequest:updateRes.rows[0]}};
   }catch(err){
     if(client){try{await client.query('ROLLBACK');}catch{}}

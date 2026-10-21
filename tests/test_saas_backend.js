@@ -9,6 +9,7 @@ if (process.env.DATABASE_URL || process.env.DATABASE_URL_UNPOOLED) {
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-only-jwt-secret';
 
 const http = require('http');
+const crypto = require('crypto');
 const express = require('express');
 const { io: ClientIO } = require('socket.io-client');
 const { migrate, query } = require('../server/config/database');
@@ -23,6 +24,7 @@ const employeeRoutes = require('../server/routes/employee_routes');
 const shiftRoutes = require('../server/routes/shift_routes');
 const attendanceRoutes = require('../server/routes/attendance_routes');
 const leaveRoutes = require('../server/routes/leave_routes');
+const rulesRoutes = require('../server/routes/rules_routes');
 const payrollRoutes = require('../server/routes/payroll_routes');
 const branchRoutes = require('../server/routes/branch_routes');
 const userRoutes = require('../server/routes/users_routes');
@@ -84,6 +86,7 @@ async function runTests() {
   app.use('/api/v1/shifts', shiftRoutes);
   app.use('/api/v1/attendance', attendanceRoutes);
   app.use('/api/v1/leave', leaveRoutes);
+  app.use('/api/v1/rules', rulesRoutes);
   app.use('/api/v1/payroll', payrollRoutes);
   app.use('/api/v1/branches', branchRoutes);
   app.use('/api/v1/users', userRoutes);
@@ -262,6 +265,27 @@ async function runTests() {
   const tejasAttendance = attendanceOnLeave.data.attendance.find(a => a.employee_id === tejas.id);
   assert(tejasAttendance?.status === 'On Leave', 'Approved leave creates On Leave attendance');
 
+  const chronologyPolicy=await api('/api/v1/leave/settings/policies',{method:'POST',headers:{Authorization:'Bearer '+acme.token},body:{name:'QA Chronology Policy',paid:true,annualAllowance:1,maxConsecutiveDays:null,requiresApproval:true,deductsBalance:true,carryForward:false,carryForwardMax:0,applicability:'all',effectiveFrom:'2026-01-01',effectiveTo:null}});
+  assert(chronologyPolicy.status===201,'A one-day QA leave policy can be created for chronological allocation testing');
+  const laterLeave=await api('/api/v1/leave',{method:'POST',headers:{Authorization:'Bearer '+acme.token},body:{employeeId:tejas.id,leaveType:'QA Chronology Policy',startDate:'2026-09-05',endDate:'2026-09-06',daysCount:2,reason:'Chronology test: approve later dates first'}});
+  assert(laterLeave.status===201,'Later-dated leave request is created');
+  const approveLaterLeave=await api('/api/v1/leave/'+laterLeave.data.leaveRequest.id+'/status',{method:'PATCH',headers:{Authorization:'Bearer '+acme.token},body:{status:'Approved'}});
+  assert(approveLaterLeave.status===200,'Later-dated leave can be approved first');
+  const earlierLeave=await api('/api/v1/leave',{method:'POST',headers:{Authorization:'Bearer '+acme.token},body:{employeeId:tejas.id,leaveType:'QA Chronology Policy',startDate:'2026-09-02',endDate:'2026-09-03',daysCount:2,reason:'Chronology test: older leave approved second'}});
+  assert(earlierLeave.status===201,'Earlier-dated leave request is created without overlap');
+  const approveEarlierLeave=await api('/api/v1/leave/'+earlierLeave.data.leaveRequest.id+'/status',{method:'PATCH',headers:{Authorization:'Bearer '+acme.token},body:{status:'Approved'}});
+  assert(approveEarlierLeave.status===200,'Earlier-dated leave can be approved second');
+  const allocations=await query('SELECT work_date,is_paid FROM leave_day_allocations WHERE tenant_id=$1 AND employee_id=$2 AND policy_id=$3 AND work_date >= $4::date AND work_date <= $5::date ORDER BY work_date',[acme.user.tenantId,tejas.id,chronologyPolicy.data.policy.id,'2026-09-02','2026-09-06']);
+  const allocationMap=new Map(allocations.rows.map(row=>[row.work_date instanceof Date?row.work_date.toISOString().slice(0,10):String(row.work_date).slice(0,10),Boolean(row.is_paid)]));
+  assert(allocationMap.get('2026-09-02')===true,'Oldest leave day receives the paid balance even when its request was approved later: '+JSON.stringify({rows:allocations.rows,map:[...allocationMap]}));
+  assert(allocationMap.get('2026-09-03')===false&&allocationMap.get('2026-09-05')===false&&allocationMap.get('2026-09-06')===false,'Later leave days become unpaid after the one-day balance is allocated chronologically');
+  const chronologyBalance=await query('SELECT used_days FROM leave_balances WHERE tenant_id=$1 AND employee_id=$2 AND policy_id=$3 AND leave_year=2026',[acme.user.tenantId,tejas.id,chronologyPolicy.data.policy.id]);
+  assert(Number(chronologyBalance.rows[0]?.used_days)===1,'Chronological reallocation preserves the one-day leave balance');
+  const pendingLeaveLock=await api('/api/v1/leave',{method:'POST',headers:{Authorization:'Bearer '+acme.token},body:{employeeId:tejas.id,leaveType:'Sick Leave',startDate:'2026-09-21',endDate:'2026-09-21',daysCount:1,reason:'QA lock regression'}});
+  assert(pendingLeaveLock.status===201&&pendingLeaveLock.data.leaveRequest?.status==='Pending','A separate leave request remains pending for the finalized-period lock test');
+  const qaPayrollHoliday=await api('/api/v1/rules/holidays',{method:'POST',headers:{Authorization:'Bearer '+acme.token},body:{holidayDate:'2026-09-25',name:'QA payroll lock regression holiday',paid:true,overtimeEnabled:true}});
+  assert(qaPayrollHoliday.status===201,'Owner can set up a holiday fixture before payroll finalization');
+
   console.log('\n[Test Step 6] Payroll workflow');
   const payrollPreview = await api('/api/v1/payroll?month=2026-09', {
     headers: { Authorization: `Bearer ${acme.token}` }
@@ -279,18 +303,50 @@ async function runTests() {
   });
   assert(payrollApprove.status === 200, `Payroll employee can be marked Ready: ${JSON.stringify(payrollApprove.data)}`);
 
+  const payrollChecks = await api('/api/v1/payroll/checks?month=2026-09', {
+    headers: { Authorization: `Bearer ${acme.token}` }
+  });
+  assert(payrollChecks.status===200,'Owner can inspect payroll preflight checks');
+  assert(Array.isArray(payrollChecks.data.hardBlocks)&&Array.isArray(payrollChecks.data.warnings),'Payroll checks separate hard blocks from warnings');
+  assert(payrollChecks.data.hardBlocks.length===0,'Seeded payroll rows have no hard-blocking salary issue');
+  const mutateApprovedRow=await query(
+    "UPDATE daily_attendance SET overtime_minutes=COALESCE(overtime_minutes,0)+15,updated_at=NOW() WHERE tenant_id=$1 AND employee_id=$2 AND work_date='2026-09-10' RETURNING id",
+    [acme.user.tenantId,tejas.id]
+  );
+  assert(mutateApprovedRow.rows.length===1,'Pay-relevant attendance can be changed in the test fixture after approval');
+  const staleRun=await api('/api/v1/payroll/run',{
+    method:'POST',
+    headers:{Authorization:`Bearer ${acme.token}`},
+    body:{month:'2026-09',acknowledgeWarnings:true}
+  });
+  assert(staleRun.status===409&&staleRun.data.changedSinceApproval?.some(row=>row.employeeId===tejas.id),'Finalization rejects a Ready row whose pay changed after approval');
+  const staleApproval=await query('SELECT status,approved_net,approved_hash FROM payroll_approvals WHERE tenant_id=$1 AND employee_id=$2 AND period_month=$3',[acme.user.tenantId,tejas.id,'2026-09']);
+  assert(staleApproval.rows[0]?.status==='Pending'&&staleApproval.rows[0]?.approved_net==null&&staleApproval.rows[0]?.approved_hash==null,'A stale Ready row is returned to Pending and its approval fingerprint is cleared');
+  const refreshedApproval=await api('/api/v1/payroll/approve',{
+    method:'PUT',
+    headers:{Authorization:`Bearer ${acme.token}`},
+    body:{month:'2026-09',employeeIds:[tejas.id],status:'Ready'}
+  });
+  assert(refreshedApproval.status===200,'Owner can approve the recalculated payroll row after reviewing the change');
   const payrollRun = await api('/api/v1/payroll/run', {
     method: 'POST',
     headers: { Authorization: `Bearer ${acme.token}` },
-    body: { month: '2026-09' }
+    body: { month: '2026-09', acknowledgeWarnings: true }
   });
-  assert(payrollRun.status === 200, `Approved payroll can be finalized: ${JSON.stringify(payrollRun.data)}`);
+  assert(payrollRun.status === 200, `Approved payroll can be finalized after refreshed approval: ${JSON.stringify(payrollRun.data)}`);
   assert(payrollRun.data.paidCount === 1, 'Only the Ready employee is finalized for payout');
 
   const lockedPreview = await api('/api/v1/payroll?month=2026-09', {
     headers: { Authorization: `Bearer ${acme.token}` }
   });
   assert(lockedPreview.status === 200 && lockedPreview.data.locked === true, 'Finalized payroll month is locked');
+  assert(lockedPreview.data.rows.some(r=>r.employeeId===tejas.id),'Finalized payroll preview is served from the saved employee snapshot');
+  const lockedCorrection=await api('/api/v1/attendance/'+manualId+'/manual-correction',{method:'POST',headers:{Authorization:'Bearer '+acme.token},body:{firstIn:'08:57',lastOut:'18:26',reason:'Post-finalization correction must be blocked'}});
+  assert(lockedCorrection.status===409,'Attendance correction is blocked after the pay period is finalized');
+  const lockedLeaveApproval=await api('/api/v1/leave/'+pendingLeaveLock.data.leaveRequest.id+'/status',{method:'PATCH',headers:{Authorization:'Bearer '+acme.token},body:{status:'Approved'}});
+  assert(lockedLeaveApproval.status===409,'Approving leave for a finalized payroll period is blocked');
+  const lockedHolidayEdit=await api('/api/v1/rules/holidays/'+qaPayrollHoliday.data.holiday.id,{method:'PUT',headers:{Authorization:'Bearer '+acme.token},body:{name:'Must not change after payroll finalization'}});
+  assert(lockedHolidayEdit.status===409,'A holiday affecting a finalized payroll period cannot be edited');
   const payrollHistory=await api('/api/v1/payroll/runs',{headers:{Authorization:'Bearer '+acme.token}});
   assert(payrollHistory.status===200&&payrollHistory.data.runs.some(r=>(r.periodMonth||r.period_month)==='2026-09'),'Payroll history exposes the finalized period');
   const monthParts=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit'}).formatToParts(new Date());
@@ -327,13 +383,39 @@ async function runTests() {
   const branchDeleted=await api('/api/v1/branches/'+branchCreated.data.branch.id,{method:'DELETE',headers:{Authorization:'Bearer '+globex.token}});
   assert(branchDeleted.status===204,'Unreferenced branch can be deleted');
 
-  const teamCreated=await api('/api/v1/users',{method:'POST',headers:{Authorization:'Bearer '+globex.token},body:{name:'QA Password Test',email:'qa-password-'+Date.now()+'@example.test',password:'InitialQaPass2026!',role:'Manager',title:'Regression test'}});
-  assert(teamCreated.status===201,'Owner can create a temporary QA login');
+  const initialQaPassword=crypto.randomBytes(24).toString('base64url');
+  const rotatedQaPassword=crypto.randomBytes(24).toString('base64url');
+  const teamCreated=await api('/api/v1/users',{method:'POST',headers:{Authorization:'Bearer '+globex.token},body:{name:'QA Payroll Role Test',email:'qa-payroll-role-'+Date.now()+'@example.test',password:initialQaPassword,role:'Manager',title:'Automated role regression'}});
+  assert(teamCreated.status===201,'Owner can create a temporary isolated role-test user');
   const teamId=teamCreated.data.user.id;
-  const teamReset=await api('/api/v1/users/'+teamId+'/reset-password',{method:'POST',headers:{Authorization:'Bearer '+globex.token},body:{newPassword:'ResetQaPass2026!'}});
+  const teamReset=await api('/api/v1/users/'+teamId+'/reset-password',{method:'POST',headers:{Authorization:'Bearer '+globex.token},body:{newPassword:rotatedQaPassword}});
   assert(teamReset.status===200,'Owner/admin password reset endpoint succeeds for another user');
-  const teamLogin=await api('/api/v1/auth/login',{method:'POST',body:{email:teamCreated.data.user.email,password:'ResetQaPass2026!'}});
+  const teamLogin=await api('/api/v1/auth/login',{method:'POST',body:{email:teamCreated.data.user.email,password:rotatedQaPassword}});
   assert(teamLogin.status===200,'Reset user can sign in with the new password');
+  const salaryRoutes=[
+    ['/api/v1/payroll?month=2026-09','payroll preview'],
+    ['/api/v1/payroll/checks?month=2026-09','payroll preflight checks'],
+    ['/api/v1/payroll/runs','payroll run history'],
+    ['/api/v1/payroll/advances','salary advances']
+  ];
+  for(const [endpoint,label] of salaryRoutes){
+    const denied=await api(endpoint,{headers:{Authorization:'Bearer '+teamLogin.data.token}});
+    assert(denied.status===403,'Manager cannot access '+label);
+  }
+  await query("UPDATE users SET role='viewer' WHERE id=$1 AND tenant_id=$2",[teamId,globex.user.tenantId]);
+  const viewerLogin=await api('/api/v1/auth/login',{method:'POST',body:{email:teamCreated.data.user.email,password:rotatedQaPassword}});
+  assert(viewerLogin.status===200,'Role-updated QA user can sign in as Viewer');
+  for(const [endpoint,label] of salaryRoutes){
+    const denied=await api(endpoint,{headers:{Authorization:'Bearer '+viewerLogin.data.token}});
+    assert(denied.status===403,'Viewer cannot access '+label);
+  }
+  await query("UPDATE users SET role='admin' WHERE id=$1 AND tenant_id=$2",[teamId,globex.user.tenantId]);
+  const adminLogin=await api('/api/v1/auth/login',{method:'POST',body:{email:teamCreated.data.user.email,password:rotatedQaPassword}});
+  assert(adminLogin.status===200,'Role-updated QA user can sign in as Admin');
+  for(const [endpoint,label] of salaryRoutes){
+    const allowed=await api(endpoint,{headers:{Authorization:'Bearer '+adminLogin.data.token}});
+    assert(allowed.status===200,'Admin can access '+label);
+  }
 
   console.log('\n[Test Step 8.5] Permanent employee deletion safety and cascade audit');
   const deletionEmployeeRes = await query(

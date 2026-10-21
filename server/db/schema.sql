@@ -246,3 +246,27 @@ CREATE TABLE IF NOT EXISTS overtime_approvals (
 );
 CREATE INDEX IF NOT EXISTS idx_overtime_approvals_tenant_period
   ON overtime_approvals(tenant_id, work_date, status);
+
+
+-- Payroll approval evidence: additive migration for detecting rows changed after approval.
+ALTER TABLE payroll_approvals ADD COLUMN IF NOT EXISTS approved_net NUMERIC(14,2);
+ALTER TABLE payroll_approvals ADD COLUMN IF NOT EXISTS approved_hash VARCHAR(128);
+
+-- Per-day leave allocation preserves mixed paid/unpaid days without rewriting historical requests.
+CREATE TABLE IF NOT EXISTS leave_day_allocations (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    leave_request_id UUID NOT NULL REFERENCES leave_requests(id) ON DELETE CASCADE,
+    employee_id UUID NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    policy_id UUID REFERENCES leave_policies(id) ON DELETE SET NULL,
+    work_date DATE NOT NULL,
+    units NUMERIC(4,2) NOT NULL DEFAULT 1,
+    is_paid BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT unique_leave_day_allocation UNIQUE (tenant_id, leave_request_id, work_date),
+    CONSTRAINT leave_day_allocation_units_positive CHECK (units > 0 AND units <= 1)
+);
+CREATE INDEX IF NOT EXISTS idx_leave_allocations_tenant_date
+    ON leave_day_allocations(tenant_id, work_date);
+CREATE INDEX IF NOT EXISTS idx_leave_allocations_employee_date
+    ON leave_day_allocations(tenant_id, employee_id, work_date);

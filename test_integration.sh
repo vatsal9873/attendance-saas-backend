@@ -389,8 +389,8 @@ console.log(d.totalPayroll === readyRow.finalSalary ? 'yes' : 'no');
 ")
 check "Total Payroll reflects ONLY the Ready-marked employee's salary" "yes" "$TOTAL_MATCHES_READY_ONLY"
 
-CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/payroll/run -H "$AUTH" -H "Content-Type: application/json" -d '{"month":"2026-01"}')
-check "run payroll succeeds" 200 "$CODE"
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/payroll/run -H "$AUTH" -H "Content-Type: application/json" -d '{"month":"2026-01","acknowledgeWarnings":true}')
+check "run payroll succeeds after acknowledging preflight warnings" 200 "$CODE"
 PAID_COUNT=$(node -e "console.log(require('/tmp/r.json').paidCount)")
 check "run payroll pays only the 1 Ready employee, leaves rest Pending" 1 "$PAID_COUNT"
 
