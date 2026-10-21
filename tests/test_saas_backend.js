@@ -345,6 +345,7 @@ async function runTests() {
   assert(teamLogin.status===200,'Reset user can sign in with the new password');
   const salaryRoutes=[
     ['/api/v1/payroll?month=2026-09','payroll preview'],
+    ['/api/v1/payroll/checks?month=2026-09','payroll preflight checks'],
     ['/api/v1/payroll/runs','payroll run history'],
     ['/api/v1/payroll/advances','salary advances']
   ];
@@ -352,7 +353,7 @@ async function runTests() {
     const denied=await api(endpoint,{headers:{Authorization:'Bearer '+teamLogin.data.token}});
     assert(denied.status===403,'Manager cannot access '+label);
   }
-  await query("UPDATE users SET role='Viewer' WHERE id=$1 AND tenant_id=$2",[teamId,globex.user.tenantId]);
+  await query("UPDATE users SET role='viewer' WHERE id=$1 AND tenant_id=$2",[teamId,globex.user.tenantId]);
   const viewerLogin=await api('/api/v1/auth/login',{method:'POST',body:{email:teamCreated.data.user.email,password:rotatedQaPassword}});
   assert(viewerLogin.status===200,'Role-updated QA user can sign in as Viewer');
   for(const [endpoint,label] of salaryRoutes){
