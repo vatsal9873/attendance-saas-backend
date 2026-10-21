@@ -276,17 +276,7 @@ async function transitionLeave(req,status,leaveId){
         balanceRow=balanceRes.rows[0];
         const range=yearRange(year);
         const priorUsage=await client.query(
-          `SELECT COALESCE(SUM(
-             CASE
-               WHEN EXISTS(SELECT 1 FROM leave_day_allocations lda WHERE lda.tenant_id=l.tenant_id AND lda.leave_request_id=l.id)
-                 THEN CASE WHEN COALESCE(p.paid,l.is_paid,TRUE) THEN
-                   COALESCE((SELECT SUM(lda.units) FROM leave_day_allocations lda WHERE lda.tenant_id=l.tenant_id AND lda.leave_request_id=l.id AND lda.is_paid=TRUE),0)
-                 ELSE COALESCE((SELECT SUM(lda.units) FROM leave_day_allocations lda WHERE lda.tenant_id=l.tenant_id AND lda.leave_request_id=l.id),0) END
-               WHEN COALESCE(p.deducts_balance,FALSE) AND COALESCE(p.paid,l.is_paid,TRUE)=FALSE THEN l.days_count
-               WHEN COALESCE(p.paid,l.is_paid,TRUE) THEN l.days_count
-               ELSE 0
-             END
-           ),0)::numeric AS used_days
+          `SELECT l.id,l.days_count,l.is_paid,p.paid AS policy_paid,p.deducts_balance AS policy_deducts_balance
            FROM leave_requests l
            LEFT JOIN leave_policies p ON p.id=l.leave_policy_id AND p.tenant_id=l.tenant_id
            WHERE l.tenant_id=$1 AND l.employee_id=$2 AND l.status='Approved'
@@ -295,7 +285,36 @@ async function transitionLeave(req,status,leaveId){
              AND l.id<>$8`,
           [req.tenantId,existing.employee_id,range.start,range.end,policy.id,policy.name,'Unpaid Leave',leaveId]
         );
-        syncedUsed=Math.max(number(balanceRow.used_days),number(priorUsage.rows[0]?.used_days));
+        let priorUsed=0;
+        if(priorUsage.rows.length){
+          const priorIds=priorUsage.rows.map(row=>row.id);
+          const allocationPlaceholders=priorIds.map((_,i)=>'$'+(i+3)).join(',');
+          const priorAllocations=await client.query(
+            `SELECT leave_request_id,units,is_paid FROM leave_day_allocations
+             WHERE tenant_id=$1 AND employee_id=$2 AND leave_request_id IN (${allocationPlaceholders})`,
+            [req.tenantId,existing.employee_id,...priorIds]
+          );
+          const allocationsByLeave=new Map();
+          for(const allocation of priorAllocations.rows){
+            const key=String(allocation.leave_request_id);
+            if(!allocationsByLeave.has(key))allocationsByLeave.set(key,[]);
+            allocationsByLeave.get(key).push(allocation);
+          }
+          for(const prior of priorUsage.rows){
+            const allocations=allocationsByLeave.get(String(prior.id))||[];
+            const isPaid=prior.policy_paid===null||prior.policy_paid===undefined
+              ?(prior.is_paid===null||prior.is_paid===undefined?true:Boolean(prior.is_paid))
+              :Boolean(prior.policy_paid);
+            const deducts=Boolean(prior.policy_deducts_balance);
+            if(allocations.length){
+              if(isPaid)priorUsed+=allocations.filter(item=>Boolean(item.is_paid)).reduce((sum,item)=>sum+Number(item.units||1),0);
+              else if(deducts)priorUsed+=allocations.reduce((sum,item)=>sum+Number(item.units||1),0);
+            }else if(isPaid||deducts){
+              priorUsed+=Number(prior.days_count||0);
+            }
+          }
+        }
+        syncedUsed=Math.max(number(balanceRow.used_days),priorUsed);
         if(syncedUsed!==number(balanceRow.used_days))await client.query('UPDATE leave_balances SET used_days=$1,updated_at=NOW() WHERE id=$2',[syncedUsed,balanceRow.id]);
         balanceBefore=number(balanceRow.allocated_days)+number(balanceRow.adjustment_days)-syncedUsed;
         available=Math.max(0,balanceBefore);
