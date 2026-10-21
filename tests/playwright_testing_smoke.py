@@ -199,6 +199,63 @@ async def main():
                     )
 
                     if role in ("owner", "admin"):
+                        # Verify all requested demo employees and their onboarding
+                        # profiles through the app's tenant-scoped, read-only APIs.
+                        try:
+                            employee_response = await context.request.get(
+                                BASE_URL + "/api/v1/employees?search=DEMO-",
+                                timeout=45000,
+                            )
+                            employee_payload = await read_json(employee_response)
+                            employee_items = employee_payload.get("employees") if isinstance(employee_payload, dict) else None
+                            employee_items = employee_items if isinstance(employee_items, list) else []
+                            demo_items = [
+                                item for item in employee_items
+                                if str(item.get("emp_code") or "").startswith("DEMO-")
+                            ]
+                            expected_codes = {f"DEMO-{number}" for number in range(2001, 2021)}
+                            actual_codes = {str(item.get("emp_code")) for item in demo_items}
+                            record(
+                                "employee API returns all 20 seeded demo employees",
+                                employee_response.status == 200 and expected_codes.issubset(actual_codes),
+                                f"HTTP {employee_response.status}, matched={len(expected_codes & actual_codes)}/20",
+                            )
+                            complete_profiles = 0
+                            profile_failures = 0
+                            for employee in demo_items:
+                                employee_id = employee.get("id")
+                                if not employee_id:
+                                    profile_failures += 1
+                                    continue
+                                profile_response = await context.request.get(
+                                    BASE_URL + f"/api/v1/employees/{employee_id}/profile",
+                                    timeout=30000,
+                                )
+                                profile_payload = await read_json(profile_response)
+                                profile = profile_payload.get("profile") if isinstance(profile_payload, dict) else None
+                                if (
+                                    profile_response.status == 200
+                                    and isinstance(profile, dict)
+                                    and profile.get("date_of_birth")
+                                    and profile.get("current_address")
+                                    and profile.get("city")
+                                    and profile.get("state")
+                                    and profile.get("monthly_ctc") is not None
+                                    and isinstance(profile.get("documents_received"), dict)
+                                ):
+                                    complete_profiles += 1
+                                else:
+                                    profile_failures += 1
+                                await profile_response.dispose()
+                            record(
+                                "all seeded employee profiles load through the app",
+                                len(demo_items) == 20 and complete_profiles == 20 and profile_failures == 0,
+                                f"complete_profiles={complete_profiles}/20, failures={profile_failures}",
+                            )
+                            await employee_response.dispose()
+                        except Exception as exc:
+                            record("employee and profile APIs return the seeded roster", False, str(exc)[:250])
+
                         # Exercise the actual protected payroll page in Chromium
                         # with the authenticated cookie, without clicking any
                         # approval, advance, run, or finalization controls.
@@ -350,6 +407,73 @@ async def main():
                             advances_response.status == 200 and isinstance(advances.get("advances"), list),
                             f"HTTP {advances_response.status}",
                         )
+
+                        # Read recent synthetic punches from the app API. This endpoint
+                        # does not regenerate attendance or write records.
+                        try:
+                            punches_response = await context.request.get(
+                                BASE_URL + "/api/v1/attendance/punches?limit=200",
+                                timeout=30000,
+                            )
+                            punches_payload = await read_json(punches_response)
+                            punch_items = punches_payload if isinstance(punches_payload, list) else []
+                            synthetic_punches = [
+                                item for item in punch_items
+                                if str(item.get("external_event_id") or "").startswith("DEMO:")
+                                and str(item.get("verify_mode") or "") == "manual_web"
+                            ]
+                            record(
+                                "attendance API exposes synthetic test punches",
+                                punches_response.status == 200 and len(synthetic_punches) > 0,
+                                f"HTTP {punches_response.status}, synthetic_punches_in_latest_200={len(synthetic_punches)}",
+                            )
+                            await punches_response.dispose()
+                        except Exception as exc:
+                            record("attendance API exposes synthetic test punches", False, str(exc)[:250])
+
+                        # Validate the second month independently; the primary suite above
+                        # checks September calculations and preflight shape.
+                        try:
+                            august_response = await context.request.get(
+                                BASE_URL + "/api/v1/payroll?month=2026-08",
+                                timeout=60000,
+                            )
+                            august_payload = await read_json(august_response)
+                            august_rows = august_payload.get("rows") if isinstance(august_payload, dict) else None
+                            august_ok = (
+                                august_response.status == 200
+                                and isinstance(august_rows, list)
+                                and len(august_rows) >= 20
+                                and august_payload.get("month") == "2026-08"
+                                and isinstance(august_payload.get("rules") or august_payload.get("ruleSnapshot"), dict)
+                            )
+                            record(
+                                "August payroll preview includes company-scale roster",
+                                august_ok,
+                                f"HTTP {august_response.status}, rows={len(august_rows) if isinstance(august_rows, list) else 'invalid'}",
+                            )
+                            august_checks_response = await context.request.get(
+                                BASE_URL + "/api/v1/payroll/checks?month=2026-08",
+                                timeout=60000,
+                            )
+                            august_checks = await read_json(august_checks_response)
+                            august_checks_shape = (
+                                august_checks_response.status == 200
+                                and isinstance(august_checks, dict)
+                                and isinstance(august_checks.get("hardBlocks"), list)
+                                and isinstance(august_checks.get("warnings"), list)
+                                and isinstance(august_checks.get("canFinalize"), bool)
+                                and isinstance(august_checks.get("requiresAcknowledgement"), bool)
+                            )
+                            record(
+                                "August payroll preflight API loads",
+                                august_checks_shape,
+                                f"HTTP {august_checks_response.status}",
+                            )
+                            await august_response.dispose()
+                            await august_checks_response.dispose()
+                        except Exception as exc:
+                            record("August payroll preview and preflight APIs load", False, str(exc)[:250])
 
                         # These are intentional non-writing requests. The server
                         # validates the month/empty selection and returns 400
