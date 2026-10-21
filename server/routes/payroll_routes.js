@@ -503,13 +503,13 @@ router.post('/run',requireRoles('owner','admin'),async(req,res)=>{
     const changedIds=new Set(changedSinceApproval.map(row=>String(row.employeeId)));
     const ready=data.rows.filter(row=>row.approvalStatus==='Ready'&&!changedIds.has(String(row.employeeId)));
     const pendingEmployees=data.rows.filter(row=>row.approvalStatus!=='Ready'||changedIds.has(String(row.employeeId))).map(row=>({employeeId:row.employeeId,employeeName:row.employeeName}));
+    if(changedSinceApproval.length){
+      await client.query('COMMIT');
+      await audit({tenantId:req.tenantId,userId:req.user.id,action:'payroll.approval.stale',entityType:'payroll',metadata:{month,changedSinceApproval:changedSinceApproval.map(row=>({employeeId:row.employeeId,employeeName:row.employeeName,approvedNet:row.approvedNet,currentNet:row.finalSalary})),reason:'Payroll changed after approval; affected rows returned to Pending and the period was not finalized.'},ipAddress:req.ip});
+      const changedDetails=changedSinceApproval.map(row=>row.employeeName+' (approved ₹'+Number(row.approvedNet||0).toFixed(2)+', current ₹'+Number(row.finalSalary||0).toFixed(2)+')').join('; ');
+      return res.status(409).json({error:'Payroll changed after approval for '+changedDetails+'. Affected rows were returned to Pending; no rows were finalized. Review and approve the updated rows, then try again.',changedSinceApproval:changedSinceApproval.map(row=>({employeeId:row.employeeId,employeeName:row.employeeName,approvedNet:row.approvedNet,currentNet:row.finalSalary})),paidCount:0});
+    }
     if(!ready.length){
-      if(changedSinceApproval.length){
-        await client.query('COMMIT');
-        await audit({tenantId:req.tenantId,userId:req.user.id,action:'payroll.approval.stale',entityType:'payroll',metadata:{month,changedSinceApproval:changedSinceApproval.map(row=>({employeeId:row.employeeId,employeeName:row.employeeName,approvedNet:row.approvedNet,currentNet:row.finalSalary})),reason:'Payroll changed after approval; rows returned to Pending.'},ipAddress:req.ip});
-        const changedDetails=changedSinceApproval.map(row=>row.employeeName+' (approved ₹'+Number(row.approvedNet||0).toFixed(2)+', current ₹'+Number(row.finalSalary||0).toFixed(2)+')').join('; ');
-        return res.status(409).json({error:'Payroll changed after approval for '+changedDetails+'. The affected rows were returned to Pending; review and approve them again.',changedSinceApproval:changedSinceApproval.map(row=>({employeeId:row.employeeId,employeeName:row.employeeName,approvedNet:row.approvedNet,currentNet:row.finalSalary})),paidCount:0});
-      }
       await client.query('ROLLBACK');
       return res.status(400).json({error:'No payroll rows are marked Ready. Review and approve at least one employee first.'});
     }
