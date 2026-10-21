@@ -830,3 +830,7 @@ html[data-theme="dark"] .sf-mobile-search-toggle{background:#1b2638!important}
 @media(prefers-reduced-motion:reduce){
   .sf-global-search-area,.sf-global-search,.sf-search-result{transition:none!important}
 }
+
+
+/* Keep the Salary Sathi brand name readable in dark mode. */
+html[data-theme="dark"] .sf-brand-name{color:#f8fafc!important}
