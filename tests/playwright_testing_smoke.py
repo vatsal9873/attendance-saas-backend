@@ -187,10 +187,15 @@ async def main():
                     # The current-user endpoint identifies role without exposing
                     # personal details in logs.
                     role = str(user.get("role") or "").lower()
+                    tenant_id = user.get("tenantId") or user.get("tenant_id")
+                    tenant_obj = user.get("tenant") if isinstance(user.get("tenant"), dict) else {}
+                    tenant_id = tenant_id or tenant_obj.get("id")
+                    # Log only the tenant UUID needed to target test data;
+                    # never emit email, name, tokens, or credentials here.
                     record(
                         "test account has payroll read access role",
                         me_response.status == 200 and role in ("owner", "admin"),
-                        f"role={role or '(unknown)'}",
+                        f"role={role or '(unknown)'}, tenant_id={tenant_id or '(not returned)'}",
                     )
 
                     if role in ("owner", "admin"):
