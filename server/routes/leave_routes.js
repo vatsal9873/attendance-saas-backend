@@ -28,6 +28,19 @@ function parseDateOnly(value) {
   return Number.isNaN(dt.getTime()) || dt.toISOString().slice(0, 10) !== value ? null : dt;
 }
 function inclusiveDays(start, end) { return Math.round((end - start) / 86400000) + 1; }
+function nextDate(value) {
+  const d=parseDateOnly(String(value||'').slice(0,10));
+  if(!d)throw Object.assign(new Error('A valid ISO work date is required.'),{statusCode:400});
+  d.setUTCDate(d.getUTCDate()+1);
+  return d.toISOString().slice(0,10);
+}
+function dateRange(startValue,endExclusiveValue) {
+  const start=parseDateOnly(startValue),end=parseDateOnly(endExclusiveValue);
+  if(!start||!end||end<start)return [];
+  const dates=[];
+  for(const d=new Date(start);d<end;d.setUTCDate(d.getUTCDate()+1))dates.push(d.toISOString().slice(0,10));
+  return dates;
+}
 function yearRange(year) { return { start: `${year}-01-01`, end: `${Number(year) + 1}-01-01` }; }
 function cleanDate(value) { return value instanceof Date ? value.toISOString().slice(0, 10) : String(value || '').slice(0, 10); }
 function normalizeLegacyBalances(value) {
