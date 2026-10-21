@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Read-only Playwright smoke tests for the Salary Sathi testing deployment.
 
-This script intentionally uses no credentials and performs no writes. It verifies
-public routes and that sensitive payroll APIs reject unauthenticated requests.
+When PLAYWRIGHT_TEST_EMAIL and PLAYWRIGHT_TEST_PASSWORD are provided as GitHub
+Actions secrets, the suite also signs in as a dedicated test Owner/Admin and
+checks payroll calculation invariants and safe pre-write validation responses.
+It never approves rows, edits business data, or finalizes payroll.
 """
 import asyncio
 import os
+from decimal import Decimal, ROUND_HALF_UP
 from urllib.parse import urlparse
 
 from playwright.async_api import async_playwright
@@ -14,18 +17,32 @@ BASE_URL = os.getenv(
     "PLAYWRIGHT_BASE_URL",
     "https://attendance-saas-backend-c7sb.onrender.com",
 ).rstrip("/")
-MONTH = os.getenv("PLAYWRIGHT_TEST_MONTH", "2026-10")
+MONTH = os.getenv("PLAYWRIGHT_TEST_MONTH", "2026-09")
+TEST_EMAIL = os.getenv("PLAYWRIGHT_TEST_EMAIL", "").strip()
+TEST_PASSWORD = os.getenv("PLAYWRIGHT_TEST_PASSWORD", "")
+
+
+async def read_json(response):
+    try:
+        return await response.json()
+    except Exception:
+        return {}
 
 
 async def main():
     failures = []
     results = []
+    skips = []
 
     def record(name, passed, details=""):
         results.append((name, passed, details))
         print(f"{'PASS' if passed else 'FAIL'}: {name}" + (f" — {details}" if details else ""))
         if not passed:
             failures.append(name)
+
+    def skip(name, details=""):
+        skips.append((name, details))
+        print(f"SKIP: {name}" + (f" — {details}" if details else ""))
 
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True)
@@ -37,9 +54,10 @@ async def main():
         page_errors = []
         page.on("pageerror", lambda exc: page_errors.append(str(exc)))
 
-        # The host root should redirect to the login page.
         try:
-            root_response = await context.request.get(BASE_URL + "/", max_redirects=0, timeout=30000)
+            root_response = await context.request.get(
+                BASE_URL + "/", max_redirects=0, timeout=30000
+            )
             location = root_response.headers.get("location", "")
             record(
                 "root redirects to login",
@@ -51,19 +69,25 @@ async def main():
         except Exception as exc:
             record("root redirects to login", False, str(exc))
 
-        # Login screen renders, with no credential submission.
         try:
-            response = await page.goto(BASE_URL + "/login.html", wait_until="domcontentloaded", timeout=45000)
+            response = await page.goto(
+                BASE_URL + "/login.html",
+                wait_until="domcontentloaded",
+                timeout=45000,
+            )
             await page.locator("#email").wait_for(state="visible", timeout=15000)
             await page.locator("#password").wait_for(state="visible", timeout=5000)
             title = await page.title()
             brand = await page.get_by_text("Salary Sathi", exact=True).count()
             passed = bool(response and response.status == 200) and "Login" in title and brand > 0
-            record("login page renders", passed, f"HTTP {response.status if response else 'none'}, title={title!r}")
+            record(
+                "login page renders",
+                passed,
+                f"HTTP {response.status if response else 'none'}, title={title!r}",
+            )
         except Exception as exc:
             record("login page renders", False, str(exc))
 
-        # A fresh, unauthenticated context must not be able to read payroll data.
         for endpoint, label in (
             (f"/api/v1/payroll?month={MONTH}", "payroll preview API denies unauthenticated access"),
             (f"/api/v1/payroll/checks?month={MONTH}", "payroll preflight API denies unauthenticated access"),
@@ -72,28 +96,27 @@ async def main():
         ):
             try:
                 response = await context.request.get(BASE_URL + endpoint, timeout=30000)
-                # 401 means unauthenticated; 403 means recognized but forbidden.
-                # A 404 is not accepted because it could hide a broken route.
                 record(label, response.status in (401, 403), f"HTTP {response.status}")
                 await response.dispose()
             except Exception as exc:
                 record(label, False, str(exc))
 
-        # Public HTML may be served, but must not expose employee/pay data unauthenticated.
         try:
             payroll_page = await context.new_page()
-            response = await payroll_page.goto(BASE_URL + "/payroll.html", wait_until="domcontentloaded", timeout=45000)
+            response = await payroll_page.goto(
+                BASE_URL + "/payroll.html",
+                wait_until="domcontentloaded",
+                timeout=45000,
+            )
             await payroll_page.wait_for_timeout(1800)
             url_path = urlparse(payroll_page.url).path.lower()
             visible_text = (await payroll_page.locator("body").inner_text())[:5000].lower()
-            # Either the route returns the user to login, or the preview displays
-            # an error/loading shell; detailed payroll values must not be shown.
             returned_to_login = url_path.endswith("/login.html")
-            has_auth_error = any(term in visible_text for term in (
-                "unauthorized", "log in", "login", "payroll could not be loaded"
-            ))
+            has_auth_error = any(
+                term in visible_text
+                for term in ("unauthorized", "log in", "login", "payroll could not be loaded")
+            )
             has_employee_rows = await payroll_page.locator(".payroll-table tbody tr").count() > 0
-            # An authenticated payroll table is never expected in a new context.
             passed = bool(response and response.status == 200) and (
                 returned_to_login or has_auth_error or not has_employee_rows
             )
@@ -106,16 +129,238 @@ async def main():
         except Exception as exc:
             record("unauthenticated payroll page does not render employee rows", False, str(exc))
 
-        record("no uncaught browser JavaScript errors", len(page_errors) == 0, "; ".join(page_errors[:3]))
+        record("no uncaught browser JavaScript errors on public login page", len(page_errors) == 0,
+               "; ".join(page_errors[:3]))
+
+        if bool(TEST_EMAIL) != bool(TEST_PASSWORD):
+            record(
+                "authenticated test credentials are configured as a pair",
+                False,
+                "Set both PLAYWRIGHT_TEST_EMAIL and PLAYWRIGHT_TEST_PASSWORD GitHub Actions secrets.",
+            )
+        elif not TEST_EMAIL:
+            skip(
+                "authenticated payroll calculations and approval safeguards",
+                "GitHub Actions secrets PLAYWRIGHT_TEST_EMAIL and PLAYWRIGHT_TEST_PASSWORD are not configured yet.",
+            )
+        else:
+            # All authenticated calls use an isolated browser context and a
+            # dedicated test identity. No mutation endpoints are used except
+            # validation-only requests that must return 400 before any DB write.
+            auth_page = await context.new_page()
+            try:
+                login_response_holder = {}
+                await auth_page.goto(
+                    BASE_URL + "/login.html",
+                    wait_until="domcontentloaded",
+                    timeout=45000,
+                )
+                await auth_page.locator("#email").fill(TEST_EMAIL)
+                await auth_page.locator("#password").fill(TEST_PASSWORD)
+                async with auth_page.expect_response(
+                    lambda r: r.url.endswith("/api/v1/auth/login")
+                    and r.request.method == "POST",
+                    timeout=30000,
+                ) as login_info:
+                    await auth_page.locator("#submit-btn").click()
+                login_response = await login_info.value
+                login_payload = await read_json(login_response)
+                logged_in = login_response.status == 200 and isinstance(login_payload.get("user"), dict)
+                record(
+                    "dedicated test account authenticates",
+                    logged_in,
+                    f"HTTP {login_response.status}",
+                )
+
+                if logged_in:
+                    # Confirm server-side role and tenant-scoped authentication.
+                    me_response = await context.request.get(BASE_URL + "/api/v1/auth/me", timeout=30000)
+                    me_payload = await read_json(me_response)
+                    user = me_payload.get("user") if isinstance(me_payload, dict) else None
+                    if not isinstance(user, dict):
+                        user = login_payload.get("user", {})
+                    role = str(user.get("role") or login_payload.get("user", {}).get("role") or "").lower()
+                    record(
+                        "test account has payroll read access role",
+                        me_response.status == 200 and role in ("owner", "admin"),
+                        f"role={role or '(unknown)'}",
+                    )
+
+                    if role in ("owner", "admin"):
+                        preview_response = await context.request.get(
+                            BASE_URL + f"/api/v1/payroll?month={MONTH}", timeout=60000
+                        )
+                        preview = await read_json(preview_response)
+                        rows = preview.get("rows") if isinstance(preview, dict) else None
+                        record(
+                            "authenticated payroll preview loads",
+                            preview_response.status == 200
+                            and isinstance(rows, list)
+                            and preview.get("month") == MONTH
+                            and isinstance(preview.get("rules"), dict),
+                            f"HTTP {preview_response.status}, rows={len(rows) if isinstance(rows, list) else 'invalid'}",
+                        )
+
+                        if preview_response.status == 200 and isinstance(rows, list):
+                            record(
+                                "test tenant has at least one employee payroll row",
+                                len(rows) > 0,
+                                f"row_count={len(rows)}",
+                            )
+                            basis = preview.get("rules", {}).get("salary", {}).get("salaryBasis", "scheduled_days")
+                            final_rounding = preview.get("rules", {}).get("salary", {}).get("finalRounding", "1")
+                            record(
+                                "payroll salary-basis setting is supported",
+                                basis in ("scheduled_days", "calendar_days", "fixed_days"),
+                                f"basis={basis}",
+                            )
+
+                            calculation_errors = []
+                            for idx, row in enumerate(rows):
+                                if not isinstance(row, dict):
+                                    calculation_errors.append(f"row {idx + 1} is not an object")
+                                    continue
+                                unit = str(row.get("salaryUnit") or "").lower()
+                                if unit not in ("month", "day", "hour"):
+                                    calculation_errors.append(f"row {idx + 1} has invalid salary unit")
+                                    continue
+                                try:
+                                    gross = Decimal(str(row["grossSalary"]))
+                                    deductions = Decimal(str(row["totalDeductions"]))
+                                    net = Decimal(str(row["finalSalary"]))
+                                    if gross < 0 or deductions < 0 or net < 0:
+                                        calculation_errors.append(f"row {idx + 1} has a negative payroll amount")
+                                        continue
+                                    raw_net = max(Decimal("0"), gross - deductions)
+                                    rounding_step = Decimal(str(final_rounding or "0.01"))
+                                    if rounding_step <= 0:
+                                        rounding_step = Decimal("0.01")
+                                    expected = (raw_net / rounding_step).quantize(
+                                        Decimal("1"), rounding=ROUND_HALF_UP
+                                    ) * rounding_step
+                                    if abs(net - expected) > Decimal("0.02"):
+                                        calculation_errors.append(f"row {idx + 1} net does not reconcile to gross less deductions")
+                                    advance = Decimal(str(row.get("advanceDeduction") or 0))
+                                    scheduled_advance = Decimal(str(row.get("scheduledAdvanceDeduction") or 0))
+                                    attendance_deductions = Decimal(str(row.get("attendanceDeductions") or 0))
+                                    statutory = Decimal(str(row.get("statutoryDeductions") or 0))
+                                    net_before_advance = max(
+                                        Decimal("0"), gross - attendance_deductions - statutory
+                                    )
+                                    if advance < 0 or advance > scheduled_advance + Decimal("0.02"):
+                                        calculation_errors.append(f"row {idx + 1} advance recovery exceeds scheduled/balance cap")
+                                    if advance > net_before_advance + Decimal("0.02"):
+                                        calculation_errors.append(f"row {idx + 1} advance recovery exceeds available net pay")
+                                except Exception:
+                                    calculation_errors.append(f"row {idx + 1} has missing/non-numeric payroll totals")
+                            record(
+                                "payroll calculation and advance-recovery invariants",
+                                len(rows) > 0 and not calculation_errors,
+                                f"checked_rows={len(rows)}, issues={len(calculation_errors)}"
+                                + (f"; first_issue={calculation_errors[0]}" if calculation_errors else ""),
+                            )
+
+                        checks_response = await context.request.get(
+                            BASE_URL + f"/api/v1/payroll/checks?month={MONTH}", timeout=60000
+                        )
+                        checks = await read_json(checks_response)
+                        checks_shape = (
+                            checks_response.status == 200
+                            and isinstance(checks.get("hardBlocks"), list)
+                            and isinstance(checks.get("warnings"), list)
+                            and isinstance(checks.get("canFinalize"), bool)
+                            and isinstance(checks.get("requiresAcknowledgement"), bool)
+                            and checks.get("canFinalize") == (len(checks.get("hardBlocks", [])) == 0)
+                            and checks.get("requiresAcknowledgement") == (len(checks.get("warnings", [])) > 0)
+                        )
+                        record(
+                            "payroll preflight checks return consistent hard-block/warning flags",
+                            checks_shape,
+                            f"HTTP {checks_response.status}",
+                        )
+
+                        history_response = await context.request.get(
+                            BASE_URL + "/api/v1/payroll/runs", timeout=30000
+                        )
+                        history = await read_json(history_response)
+                        record(
+                            "authenticated payroll history API loads",
+                            history_response.status == 200 and isinstance(history.get("runs"), list),
+                            f"HTTP {history_response.status}",
+                        )
+
+                        advances_response = await context.request.get(
+                            BASE_URL + "/api/v1/payroll/advances", timeout=30000
+                        )
+                        advances = await read_json(advances_response)
+                        record(
+                            "authenticated advances API loads",
+                            advances_response.status == 200 and isinstance(advances.get("advances"), list),
+                            f"HTTP {advances_response.status}",
+                        )
+
+                        # These are intentional non-writing requests. The server
+                        # validates the month/empty selection and returns 400
+                        # before opening a transaction or updating any records.
+                        validation_cases = [
+                            (
+                                "PUT",
+                                "/api/v1/payroll/approve",
+                                {"month": MONTH, "employeeIds": [], "status": "Ready"},
+                                "approval rejects an empty employee selection",
+                                400,
+                            ),
+                            (
+                                "PUT",
+                                "/api/v1/payroll/approve",
+                                {"month": "2099-01", "employeeIds": [], "status": "Ready"},
+                                "approval rejects future pay periods",
+                                400,
+                            ),
+                            (
+                                "POST",
+                                "/api/v1/payroll/run",
+                                {"month": "2099-01"},
+                                "finalization rejects future pay periods before writes",
+                                400,
+                            ),
+                        ]
+                        for method, endpoint, payload, label, expected_status in validation_cases:
+                            try:
+                                response = await context.request.fetch(
+                                    BASE_URL + endpoint,
+                                    method=method,
+                                    headers={"Content-Type": "application/json"},
+                                    data=payload,
+                                    timeout=30000,
+                                )
+                                details = f"HTTP {response.status}"
+                                passed = response.status == expected_status
+                                if not passed:
+                                    body = await read_json(response)
+                                    details += f", response_error={str(body.get('error', ''))[:120]}"
+                                record(label, passed, details)
+                                await response.dispose()
+                            except Exception as exc:
+                                record(label, False, str(exc))
+                    else:
+                        skip("authenticated payroll data checks", "Test identity is not Owner/Admin; no business data was changed.")
+            except Exception as exc:
+                record("authenticated payroll test session completes", False, str(exc)[:300])
+            finally:
+                await auth_page.close()
+
         await context.close()
         await browser.close()
 
     print("\nPlaywright smoke-test summary:")
     for name, passed, details in results:
         print(f"  {'PASS' if passed else 'FAIL'}  {name}" + (f" — {details}" if details else ""))
+    for name, details in skips:
+        print(f"  SKIP  {name}" + (f" — {details}" if details else ""))
     if failures:
         raise SystemExit(f"{len(failures)} Playwright smoke test(s) failed: {', '.join(failures)}")
-    print(f"All {len(results)} Playwright smoke tests passed.")
+    print(f"All {len(results)} executed Playwright assertions passed; {len(skips)} check group(s) skipped.")
 
 
 if __name__ == "__main__":
