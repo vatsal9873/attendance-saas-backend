@@ -531,6 +531,7 @@ async def main():
                                     and len(attendance_rows) == 20
                                     and len(demo_codes) == 20
                                     and all(code in employee_codes for code in expected_codes)
+                                    and not any(code.startswith("EMP-") for code in employee_codes)
                                 )
                                 statuses_ok = expected_statuses.issubset(statuses)
                                 extra_ok = True
