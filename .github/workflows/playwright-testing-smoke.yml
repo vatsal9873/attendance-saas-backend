@@ -23,6 +23,7 @@ jobs:
       PLAYWRIGHT_TEST_MONTH: "2026-09"
       PLAYWRIGHT_TEST_EMAIL: ${{ secrets.PLAYWRIGHT_TEST_EMAIL }}
       PLAYWRIGHT_TEST_PASSWORD: ${{ secrets.PLAYWRIGHT_TEST_PASSWORD }}
+      PLAYWRIGHT_REQUIRE_AUTH: "true"
     steps:
       - name: Check out testing repository
         uses: actions/checkout@v4
