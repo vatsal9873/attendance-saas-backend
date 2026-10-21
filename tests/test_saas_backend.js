@@ -9,6 +9,7 @@ if (process.env.DATABASE_URL || process.env.DATABASE_URL_UNPOOLED) {
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-only-jwt-secret';
 
 const http = require('http');
+const crypto = require('crypto');
 const express = require('express');
 const { io: ClientIO } = require('socket.io-client');
 const { migrate, query } = require('../server/config/database');
@@ -327,13 +328,38 @@ async function runTests() {
   const branchDeleted=await api('/api/v1/branches/'+branchCreated.data.branch.id,{method:'DELETE',headers:{Authorization:'Bearer '+globex.token}});
   assert(branchDeleted.status===204,'Unreferenced branch can be deleted');
 
-  const teamCreated=await api('/api/v1/users',{method:'POST',headers:{Authorization:'Bearer '+globex.token},body:{name:'QA Password Test',email:'qa-password-'+Date.now()+'@example.test',password:'InitialQaPass2026!',role:'Manager',title:'Regression test'}});
-  assert(teamCreated.status===201,'Owner can create a temporary QA login');
+  const initialQaPassword=crypto.randomBytes(24).toString('base64url');
+  const rotatedQaPassword=crypto.randomBytes(24).toString('base64url');
+  const teamCreated=await api('/api/v1/users',{method:'POST',headers:{Authorization:'Bearer '+globex.token},body:{name:'QA Payroll Role Test',email:'qa-payroll-role-'+Date.now()+'@example.test',password:initialQaPassword,role:'Manager',title:'Automated role regression'}});
+  assert(teamCreated.status===201,'Owner can create a temporary isolated role-test user');
   const teamId=teamCreated.data.user.id;
-  const teamReset=await api('/api/v1/users/'+teamId+'/reset-password',{method:'POST',headers:{Authorization:'Bearer '+globex.token},body:{newPassword:'ResetQaPass2026!'}});
+  const teamReset=await api('/api/v1/users/'+teamId+'/reset-password',{method:'POST',headers:{Authorization:'Bearer '+globex.token},body:{newPassword:rotatedQaPassword}});
   assert(teamReset.status===200,'Owner/admin password reset endpoint succeeds for another user');
-  const teamLogin=await api('/api/v1/auth/login',{method:'POST',body:{email:teamCreated.data.user.email,password:'ResetQaPass2026!'}});
+  const teamLogin=await api('/api/v1/auth/login',{method:'POST',body:{email:teamCreated.data.user.email,password:rotatedQaPassword}});
   assert(teamLogin.status===200,'Reset user can sign in with the new password');
+  const salaryRoutes=[
+    ['/api/v1/payroll?month=2026-09','payroll preview'],
+    ['/api/v1/payroll/runs','payroll run history'],
+    ['/api/v1/payroll/advances','salary advances']
+  ];
+  for(const [endpoint,label] of salaryRoutes){
+    const denied=await api(endpoint,{headers:{Authorization:'Bearer '+teamLogin.data.token}});
+    assert(denied.status===403,'Manager cannot access '+label);
+  }
+  await query("UPDATE users SET role='Viewer' WHERE id=$1 AND tenant_id=$2",[teamId,globex.user.tenantId]);
+  const viewerLogin=await api('/api/v1/auth/login',{method:'POST',body:{email:teamCreated.data.user.email,password:rotatedQaPassword}});
+  assert(viewerLogin.status===200,'Role-updated QA user can sign in as Viewer');
+  for(const [endpoint,label] of salaryRoutes){
+    const denied=await api(endpoint,{headers:{Authorization:'Bearer '+viewerLogin.data.token}});
+    assert(denied.status===403,'Viewer cannot access '+label);
+  }
+  await query("UPDATE users SET role='admin' WHERE id=$1 AND tenant_id=$2",[teamId,globex.user.tenantId]);
+  const adminLogin=await api('/api/v1/auth/login',{method:'POST',body:{email:teamCreated.data.user.email,password:rotatedQaPassword}});
+  assert(adminLogin.status===200,'Role-updated QA user can sign in as Admin');
+  for(const [endpoint,label] of salaryRoutes){
+    const allowed=await api(endpoint,{headers:{Authorization:'Bearer '+adminLogin.data.token}});
+    assert(allowed.status===200,'Admin can access '+label);
+  }
 
   console.log('\n[Test Step 8.5] Permanent employee deletion safety and cascade audit');
   const deletionEmployeeRes = await query(
