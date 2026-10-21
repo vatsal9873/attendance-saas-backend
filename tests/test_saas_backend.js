@@ -24,6 +24,7 @@ const employeeRoutes = require('../server/routes/employee_routes');
 const shiftRoutes = require('../server/routes/shift_routes');
 const attendanceRoutes = require('../server/routes/attendance_routes');
 const leaveRoutes = require('../server/routes/leave_routes');
+const rulesRoutes = require('../server/routes/rules_routes');
 const payrollRoutes = require('../server/routes/payroll_routes');
 const branchRoutes = require('../server/routes/branch_routes');
 const userRoutes = require('../server/routes/users_routes');
@@ -85,6 +86,7 @@ async function runTests() {
   app.use('/api/v1/shifts', shiftRoutes);
   app.use('/api/v1/attendance', attendanceRoutes);
   app.use('/api/v1/leave', leaveRoutes);
+  app.use('/api/v1/rules', rulesRoutes);
   app.use('/api/v1/payroll', payrollRoutes);
   app.use('/api/v1/branches', branchRoutes);
   app.use('/api/v1/users', userRoutes);
@@ -263,6 +265,11 @@ async function runTests() {
   const tejasAttendance = attendanceOnLeave.data.attendance.find(a => a.employee_id === tejas.id);
   assert(tejasAttendance?.status === 'On Leave', 'Approved leave creates On Leave attendance');
 
+  const pendingLeaveLock=await api('/api/v1/leave',{method:'POST',headers:{Authorization:'Bearer '+acme.token},body:{employeeId:tejas.id,leaveType:'Sick Leave',startDate:'2026-09-21',endDate:'2026-09-21',daysCount:1,reason:'QA lock regression'}});
+  assert(pendingLeaveLock.status===201&&pendingLeaveLock.data.leaveRequest?.status==='Pending','A separate leave request remains pending for the finalized-period lock test');
+  const qaPayrollHoliday=await api('/api/v1/rules/holidays',{method:'POST',headers:{Authorization:'Bearer '+acme.token},body:{holidayDate:'2026-09-25',name:'QA payroll lock regression holiday',paid:true,overtimeEnabled:true}});
+  assert(qaPayrollHoliday.status===201,'Owner can set up a holiday fixture before payroll finalization');
+
   console.log('\n[Test Step 6] Payroll workflow');
   const payrollPreview = await api('/api/v1/payroll?month=2026-09', {
     headers: { Authorization: `Bearer ${acme.token}` }
@@ -298,6 +305,13 @@ async function runTests() {
     headers: { Authorization: `Bearer ${acme.token}` }
   });
   assert(lockedPreview.status === 200 && lockedPreview.data.locked === true, 'Finalized payroll month is locked');
+  assert(lockedPreview.data.rows.some(r=>r.employeeId===tejas.id),'Finalized payroll preview is served from the saved employee snapshot');
+  const lockedCorrection=await api('/api/v1/attendance/'+manualId+'/manual-correction',{method:'POST',headers:{Authorization:'Bearer '+acme.token},body:{firstIn:'08:57',lastOut:'18:26',reason:'Post-finalization correction must be blocked'}});
+  assert(lockedCorrection.status===409,'Attendance correction is blocked after the pay period is finalized');
+  const lockedLeaveApproval=await api('/api/v1/leave/'+pendingLeaveLock.data.leaveRequest.id+'/status',{method:'PATCH',headers:{Authorization:'Bearer '+acme.token},body:{status:'Approved'}});
+  assert(lockedLeaveApproval.status===409,'Approving leave for a finalized payroll period is blocked');
+  const lockedHolidayEdit=await api('/api/v1/rules/holidays/'+qaPayrollHoliday.data.holiday.id,{method:'PUT',headers:{Authorization:'Bearer '+acme.token},body:{name:'Must not change after payroll finalization'}});
+  assert(lockedHolidayEdit.status===409,'A holiday affecting a finalized payroll period cannot be edited');
   const payrollHistory=await api('/api/v1/payroll/runs',{headers:{Authorization:'Bearer '+acme.token}});
   assert(payrollHistory.status===200&&payrollHistory.data.runs.some(r=>(r.periodMonth||r.period_month)==='2026-09'),'Payroll history exposes the finalized period');
   const monthParts=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit'}).formatToParts(new Date());
