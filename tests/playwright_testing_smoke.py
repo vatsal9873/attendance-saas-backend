@@ -225,6 +225,14 @@ async def main():
                                 employee_response.status == 200 and expected_codes.issubset(actual_codes),
                                 f"HTTP {employee_response.status}, matched={len(expected_codes & actual_codes)}/20",
                             )
+                            assigned_shift_count = sum(
+                                1 for item in demo_items if item.get("shift_id") or item.get("shiftId")
+                            )
+                            record(
+                                "all 20 demo employees have a shift assigned",
+                                employee_response.status == 200 and assigned_shift_count == 20,
+                                f"assigned={assigned_shift_count}/20",
+                            )
                             complete_profiles = 0
                             profile_failures = 0
                             for employee in demo_items:
@@ -456,12 +464,15 @@ async def main():
                                 None,
                             )
                             record(
-                                "shift API returns assigned business-hour policy",
+                                "shift API returns the business-hour schedule",
                                 shifts_response.status == 200
                                 and business_shift is not None
                                 and isinstance(business_shift.get("days"), dict)
-                                and int(business_shift.get("assigned_employee_count") or 0) >= 20,
-                                f"HTTP {shifts_response.status}, shifts={len(shift_items)}, assigned={business_shift.get('assigned_employee_count') if business_shift else 'missing'}",
+                                and sum(
+                                    1 for day in business_shift.get("days", {}).values()
+                                    if isinstance(day, dict) and day.get("working") is True
+                                ) >= 5,
+                                f"HTTP {shifts_response.status}, shifts={len(shift_items)}, business_shift_found={business_shift is not None}",
                             )
                             await shifts_response.dispose()
                         except Exception as exc:
