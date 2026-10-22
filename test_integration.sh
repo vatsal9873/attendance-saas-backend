@@ -44,7 +44,7 @@ echo "  -> first employee's shift: $SHIFT_NAME"
 
 echo ""
 echo "=== EMPLOYEES: add without empCode (like the real Add Employee form does) ==="
-CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/employees -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"Test Person","department":"QA","role":"Tester","baseSalary":30000}')
+CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -X POST $BASE/api/v1/employees -H "$AUTH" -H "Content-Type: application/json" -d '{"name":"Test Person","department":"QA","role":"Tester","baseSalary":30000,"dateJoined":"2026-01-01"}')
 check "create employee without an empCode (auto-generated)" 201 "$CODE"
 NEW_EMP_ID=$(node -e "console.log(require('/tmp/r.json').employee.id)")
 NEW_EMP_CODE=$(node -e "console.log(require('/tmp/r.json').employee.empCode)")
