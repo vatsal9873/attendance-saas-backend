@@ -413,6 +413,94 @@ async def main():
                             f"HTTP {advances_response.status}",
                         )
 
+                        # Cross-check related HR modules against the same synthetic roster.
+                        try:
+                            leave_response = await context.request.get(
+                                BASE_URL + "/api/v1/leave",
+                                timeout=45000,
+                            )
+                            leave_payload = await read_json(leave_response)
+                            leave_items = leave_payload.get("leaveRequests") if isinstance(leave_payload, dict) else None
+                            leave_items = leave_items if isinstance(leave_items, list) else []
+                            demo_leaves = [
+                                item for item in leave_items
+                                if str((item.get("employee") or {}).get("empCode") or "").startswith("DEMO-")
+                                and str(item.get("reason") or "").startswith("DEMO-SEED-20261022")
+                            ]
+                            leave_statuses = {}
+                            for item in demo_leaves:
+                                status = str(item.get("status") or "")
+                                leave_statuses[status] = leave_statuses.get(status, 0) + 1
+                            record(
+                                "leave API returns seeded approved and pending requests",
+                                leave_response.status == 200
+                                and len(demo_leaves) == 16
+                                and leave_statuses.get("Approved") == 12
+                                and leave_statuses.get("Pending") == 4,
+                                f"HTTP {leave_response.status}, demo_requests={len(demo_leaves)}, statuses={leave_statuses}",
+                            )
+                            await leave_response.dispose()
+                        except Exception as exc:
+                            record("leave API returns seeded approved and pending requests", False, str(exc)[:250])
+
+                        try:
+                            shifts_response = await context.request.get(
+                                BASE_URL + "/api/v1/shifts",
+                                timeout=30000,
+                            )
+                            shifts_payload = await read_json(shifts_response)
+                            shift_items = shifts_payload.get("shifts") if isinstance(shifts_payload, dict) else None
+                            shift_items = shift_items if isinstance(shift_items, list) else []
+                            business_shift = next(
+                                (item for item in shift_items if item.get("name") == "Regular Business Hours"),
+                                None,
+                            )
+                            record(
+                                "shift API returns assigned business-hour policy",
+                                shifts_response.status == 200
+                                and business_shift is not None
+                                and isinstance(business_shift.get("days"), dict)
+                                and int(business_shift.get("assigned_employee_count") or 0) >= 20,
+                                f"HTTP {shifts_response.status}, shifts={len(shift_items)}, assigned={business_shift.get('assigned_employee_count') if business_shift else 'missing'}",
+                            )
+                            await shifts_response.dispose()
+                        except Exception as exc:
+                            record("shift API returns assigned business-hour policy", False, str(exc)[:250])
+
+                        try:
+                            report_response = await context.request.get(
+                                BASE_URL + "/api/v1/reports/summary?start=2026-08-01&end=2026-09-30",
+                                timeout=60000,
+                            )
+                            report_payload = await read_json(report_response)
+                            report_rows = report_payload.get("rows") if isinstance(report_payload, dict) else None
+                            report_rows = report_rows if isinstance(report_rows, list) else []
+                            demo_report_rows = [
+                                item for item in report_rows
+                                if str(item.get("empCode") or "").startswith("DEMO-")
+                            ]
+                            report_data_ok = (
+                                report_response.status == 200
+                                and isinstance(report_payload, dict)
+                                and len(demo_report_rows) == 20
+                                and all(
+                                    all(key in item for key in ("daysPresent", "daysAbsent", "daysLate", "lateMinutes", "earlyLeaveMinutes", "overtimeHours", "daysLeave", "totalHours"))
+                                    for item in demo_report_rows
+                                )
+                                and any(float(item.get("totalHours") or 0) > 0 for item in demo_report_rows)
+                                and any(float(item.get("daysAbsent") or 0) > 0 for item in demo_report_rows)
+                                and any(float(item.get("daysLate") or 0) > 0 for item in demo_report_rows)
+                                and any(float(item.get("overtimeHours") or 0) > 0 for item in demo_report_rows)
+                            )
+                            record(
+                                "two-month attendance report has metrics for all 20 demo employees",
+                                report_data_ok,
+                                f"HTTP {report_response.status}, demo_rows={len(demo_report_rows)}",
+                            )
+                            await report_response.dispose()
+                        except Exception as exc:
+                            record("two-month attendance report has metrics for all 20 demo employees", False, str(exc)[:250])
+
                         # Read recent synthetic punches from the app API. This endpoint
                         # does not regenerate attendance or write records.
                         try:
