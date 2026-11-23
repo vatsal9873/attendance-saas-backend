@@ -59,7 +59,7 @@ async function load() {
       <button onclick="openAddModal()" class="h-10 px-4 inline-flex items-center bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg">+ Add Device</button>
     </div>
 
-    <p class="text-xs text-slate-400 mb-4 max-w-2xl">The Punch In/Punch Out button stands in for a real biometric machine's SDK/webhook call — in production, your fingerprint/face device pushes to this exact same <code class="bg-slate-100 px-1 rounded">POST /api/devices/:id/punch</code> endpoint when someone clocks in or out.</p>
+    <p class="text-xs text-slate-500 mb-4 max-w-2xl">The Punch In/Punch Out controls below are for manual simulation only. They are not the biometric terminal callback URL. Terminals using the generic JSON push integration should send authenticated events to <code class="bg-slate-100 px-1 rounded">POST /api/v1/devices/punch</code> with the registered device serial and API key headers. ADMS-compatible terminals use <code class="bg-slate-100 px-1 rounded">/iclock/cdata.aspx</code>. Follow the setup guide for the protocol supported by your device.</p>
 
     <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">${cards}</div>
 

@@ -199,6 +199,45 @@ async def main():
                     )
 
                     if role in ("owner", "admin"):
+                        # Exercise the Rules page's real Edit settings link. The
+                        # config page requires a rule query parameter, so loading
+                        # /rule-config.html without one is not a valid navigation test.
+                        try:
+                            rules_response = await auth_page.goto(
+                                BASE_URL + "/rules.html",
+                                wait_until="domcontentloaded",
+                                timeout=45000,
+                            )
+                            first_rule = auth_page.locator("details[data-rule-details]").first
+                            await first_rule.wait_for(state="visible", timeout=20000)
+                            await first_rule.evaluate("(el) => { el.open = true; }")
+                            edit_link = auth_page.locator('a[href^="/rule-config.html?rule="]').first
+                            await edit_link.wait_for(state="visible", timeout=15000)
+                            target_href = await edit_link.get_attribute("href")
+                            await edit_link.click()
+                            await auth_page.wait_for_url("**/rule-config.html?rule=*", timeout=20000)
+                            await auth_page.locator("#rule-config-form").wait_for(
+                                state="visible", timeout=20000
+                            )
+                            config_title = await auth_page.title()
+                            config_ok = (
+                                bool(rules_response and rules_response.status == 200)
+                                and urlparse(auth_page.url).path == "/rule-config.html"
+                                and bool(urlparse(auth_page.url).query)
+                                and "Configure" in config_title
+                            )
+                            record(
+                                "Rules Edit settings opens the selected rule configuration",
+                                config_ok,
+                                f"rules HTTP {rules_response.status if rules_response else 'none'}, target={target_href}, final_path={urlparse(auth_page.url).path}, title={config_title!r}",
+                            )
+                        except Exception as exc:
+                            record(
+                                "Rules Edit settings opens the selected rule configuration",
+                                False,
+                                str(exc)[:250],
+                            )
+
                         # Verify all requested demo employees and their onboarding
                         # profiles through the app's tenant-scoped, read-only APIs.
                         try:
@@ -306,6 +345,66 @@ async def main():
                             "authenticated payroll UI has no uncaught JavaScript errors",
                             len(ui_errors) == 0,
                             "; ".join(ui_errors[:3]),
+                        )
+
+                        # Read-only navigation smoke test for every customer-facing
+                        # authenticated page. No buttons or forms are submitted.
+                        customer_pages = [
+                            "/dashboard.html",
+                            "/employees.html",
+                            "/attendance.html",
+                            "/devices.html",
+                            "/branches.html",
+                            "/calendar.html",
+                            "/holiday-calendar.html",
+                            "/shift-policies.html",
+                            "/shifts.html",
+                            "/leave.html",
+                            "/leave-types.html",
+                            "/leave-settings.html",
+                            "/rules.html",
+                            "/rule-config.html",
+                            "/reports.html",
+                            "/settings.html",
+                            "/payroll.html",
+                        ]
+                        navigation_errors = []
+                        for route in customer_pages:
+                            route_errors = []
+                            nav_page = await context.new_page()
+                            nav_page.on("pageerror", lambda exc, bucket=route_errors: bucket.append(str(exc)))
+                            try:
+                                nav_response = await nav_page.goto(
+                                    BASE_URL + route,
+                                    wait_until="domcontentloaded",
+                                    timeout=45000,
+                                )
+                                await nav_page.wait_for_timeout(650)
+                                final_path = urlparse(nav_page.url).path.lower()
+                                title = await nav_page.title()
+                                login_form_visible = await nav_page.locator("#email").count() > 0
+                                route_ok = (
+                                    bool(nav_response and nav_response.status == 200)
+                                    and final_path == route
+                                    and not login_form_visible
+                                    and "Login" not in title
+                                    and len(route_errors) == 0
+                                )
+                                details = (
+                                    f"HTTP {nav_response.status if nav_response else 'none'}, "
+                                    f"path={final_path}, title={title!r}, "
+                                    f"page_errors={len(route_errors)}"
+                                )
+                                record(f"authenticated page loads: {route}", route_ok, details)
+                                navigation_errors.extend(route_errors)
+                            except Exception as exc:
+                                record(f"authenticated page loads: {route}", False, str(exc)[:250])
+                            finally:
+                                await nav_page.close()
+                        record(
+                            "no uncaught JavaScript errors across authenticated page navigation",
+                            len(navigation_errors) == 0,
+                            "; ".join(navigation_errors[:5]),
                         )
 
                         preview_response = await context.request.get(

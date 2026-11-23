@@ -57,6 +57,9 @@ jobs:
       - name: eSSL ADMS parser regression
         run: npm run test:adms
 
+      - name: Tenant-local device serial authentication regression
+        run: npm run test:device-auth-tenant-serial
+
       - name: Phase 1 regression
         run: npm run test:phase1
 

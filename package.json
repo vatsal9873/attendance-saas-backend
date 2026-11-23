@@ -12,6 +12,7 @@
     "test:platform-admin": "node tests/platform_admin.test.js",
     "test:integration": "sh test_integration.sh",
     "test:adms": "node tests/adms_service.test.js",
+    "test:device-auth-tenant-serial": "node tests/device_auth_tenant_serial.test.js",
     "test:phase1": "node tests/alpha_phase1.test.js",
     "test:phase2": "node tests/alpha_phase2.test.js",
     "test:phase3": "node tests/alpha_phase3.test.js",
