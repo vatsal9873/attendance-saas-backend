@@ -308,6 +308,66 @@ async def main():
                             "; ".join(ui_errors[:3]),
                         )
 
+                        # Read-only navigation smoke test for every customer-facing
+                        # authenticated page. No buttons or forms are submitted.
+                        customer_pages = [
+                            "/dashboard.html",
+                            "/employees.html",
+                            "/attendance.html",
+                            "/devices.html",
+                            "/branches.html",
+                            "/calendar.html",
+                            "/holiday-calendar.html",
+                            "/shift-policies.html",
+                            "/shifts.html",
+                            "/leave.html",
+                            "/leave-types.html",
+                            "/leave-settings.html",
+                            "/rules.html",
+                            "/rule-config.html",
+                            "/reports.html",
+                            "/settings.html",
+                            "/payroll.html",
+                        ]
+                        navigation_errors = []
+                        for route in customer_pages:
+                            route_errors = []
+                            nav_page = await context.new_page()
+                            nav_page.on("pageerror", lambda exc, bucket=route_errors: bucket.append(str(exc)))
+                            try:
+                                nav_response = await nav_page.goto(
+                                    BASE_URL + route,
+                                    wait_until="domcontentloaded",
+                                    timeout=45000,
+                                )
+                                await nav_page.wait_for_timeout(650)
+                                final_path = urlparse(nav_page.url).path.lower()
+                                title = await nav_page.title()
+                                login_form_visible = await nav_page.locator("#email").count() > 0
+                                route_ok = (
+                                    bool(nav_response and nav_response.status == 200)
+                                    and final_path == route
+                                    and not login_form_visible
+                                    and "Login" not in title
+                                    and len(route_errors) == 0
+                                )
+                                details = (
+                                    f"HTTP {nav_response.status if nav_response else 'none'}, "
+                                    f"path={final_path}, title={title!r}, "
+                                    f"page_errors={len(route_errors)}"
+                                )
+                                record(f"authenticated page loads: {route}", route_ok, details)
+                                navigation_errors.extend(route_errors)
+                            except Exception as exc:
+                                record(f"authenticated page loads: {route}", False, str(exc)[:250])
+                            finally:
+                                await nav_page.close()
+                        record(
+                            "no uncaught JavaScript errors across authenticated page navigation",
+                            len(navigation_errors) == 0,
+                            "; ".join(navigation_errors[:5]),
+                        )
+
                         preview_response = await context.request.get(
                             BASE_URL + f"/api/v1/payroll?month={MONTH}", timeout=60000
                         )
