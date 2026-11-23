@@ -199,6 +199,45 @@ async def main():
                     )
 
                     if role in ("owner", "admin"):
+                        # Exercise the Rules page's real Edit settings link. The
+                        # config page requires a rule query parameter, so loading
+                        # /rule-config.html without one is not a valid navigation test.
+                        try:
+                            rules_response = await auth_page.goto(
+                                BASE_URL + "/rules.html",
+                                wait_until="domcontentloaded",
+                                timeout=45000,
+                            )
+                            first_rule = auth_page.locator("details[data-rule-details]").first
+                            await first_rule.wait_for(state="visible", timeout=20000)
+                            await first_rule.evaluate("(el) => { el.open = true; }")
+                            edit_link = auth_page.locator('a[href^="/rule-config.html?rule="]').first
+                            await edit_link.wait_for(state="visible", timeout=15000)
+                            target_href = await edit_link.get_attribute("href")
+                            await edit_link.click()
+                            await auth_page.wait_for_url("**/rule-config.html?rule=*", timeout=20000)
+                            await auth_page.locator("#rule-config-form").wait_for(
+                                state="visible", timeout=20000
+                            )
+                            config_title = await auth_page.title()
+                            config_ok = (
+                                bool(rules_response and rules_response.status == 200)
+                                and urlparse(auth_page.url).path == "/rule-config.html"
+                                and bool(urlparse(auth_page.url).query)
+                                and "Configure" in config_title
+                            )
+                            record(
+                                "Rules Edit settings opens the selected rule configuration",
+                                config_ok,
+                                f"rules HTTP {rules_response.status if rules_response else 'none'}, target={target_href}, final_path={urlparse(auth_page.url).path}, title={config_title!r}",
+                            )
+                        except Exception as exc:
+                            record(
+                                "Rules Edit settings opens the selected rule configuration",
+                                False,
+                                str(exc)[:250],
+                            )
+
                         # Verify all requested demo employees and their onboarding
                         # profiles through the app's tenant-scoped, read-only APIs.
                         try:
