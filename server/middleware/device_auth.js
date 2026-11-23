@@ -6,9 +6,14 @@ function hashApiKey(rawKey) {
   return crypto.createHash('sha256').update(rawKey).digest('hex');
 }
 
+function apiKeyMatches(storedHash, suppliedHash) {
+  const stored = Buffer.from(String(storedHash || ''), 'hex');
+  const supplied = Buffer.from(String(suppliedHash || ''), 'hex');
+  return stored.length > 0 && stored.length === supplied.length && crypto.timingSafeEqual(stored, supplied);
+}
+
 async function deviceAuth(req, res, next) {
-  // Device sends identification headers
-  const serial = req.headers['x-device-serial'];
+  const serial = String(req.headers['x-device-serial'] || '').trim();
   const rawKey = req.headers['x-device-key'];
 
   if (!serial || !rawKey) {
@@ -16,10 +21,16 @@ async function deviceAuth(req, res, next) {
       error: 'Biometric device authentication required. Provide "X-Device-Serial" and "X-Device-Key" headers.'
     });
   }
+  if (serial.length > 100 || String(rawKey).length > 200) {
+    return res.status(401).json({ error: 'Invalid device credentials.' });
+  }
 
-  const expectedHash = hashApiKey(rawKey);
+  const expectedHash = hashApiKey(String(rawKey));
 
   try {
+    // Hardware serials are unique per tenant, not globally. A serial can
+    // legitimately exist in more than one customer organization, so resolve
+    // the device by verifying the supplied key against every serial candidate.
     const deviceRes = await query(
       `SELECT d.id, d.name, d.serial_number, d.api_key_hash, d.tenant_id, d.status,
               t.status AS tenant_status, t.name AS tenant_name
@@ -29,31 +40,21 @@ async function deviceAuth(req, res, next) {
       [serial]
     );
 
-    if (deviceRes.rows.length === 0) {
-      return res.status(401).json({ error: 'Device not registered with this SaaS platform.' });
+    const device = deviceRes.rows.find(candidate => apiKeyMatches(candidate.api_key_hash, expectedHash));
+    if (!device) {
+      return res.status(401).json({ error: 'Device not registered or invalid device credentials.' });
     }
 
-    const device = deviceRes.rows[0];
-
-    // Verify key hash using a constant-time comparison.
-    const stored = Buffer.from(String(device.api_key_hash || ''), 'hex');
-    const supplied = Buffer.from(expectedHash, 'hex');
-    if (stored.length !== supplied.length || !crypto.timingSafeEqual(stored, supplied)) {
-      return res.status(401).json({ error: 'Invalid device secret key.' });
-    }
-
-    // Verify tenant is active
     if (device.tenant_status === 'suspended') {
       return res.status(403).json({ error: 'Device organization is suspended.' });
     }
 
-    // Update heartbeat and status
-    const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || null;
+    const clientIp = req.ip || req.socket?.remoteAddress || null;
     await query(
-      `UPDATE devices 
-       SET status = 'online', last_heartbeat = NOW(), ip_address = $1, updated_at = NOW() 
-       WHERE id = $2`,
-      [clientIp, device.id]
+      `UPDATE devices
+       SET status = 'online', last_heartbeat = NOW(), ip_address = $1, updated_at = NOW()
+       WHERE id = $2 AND tenant_id = $3`,
+      [String(clientIp || '').slice(0, 45) || null, device.id, device.tenant_id]
     );
 
     req.device = {
